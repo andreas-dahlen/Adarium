@@ -3,19 +3,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-const EXCLUDED_FOLDERS: &[&str] = &[
-    ".git",
-    ".vitest",
-    ".vite",
-    "node_modules",
-    "target",
-    "dist",
-    "build",
-    "coverage",
-    ".next",
-    ".nuxt",
-];
-
 #[derive(Default)]
 pub struct Discovery {
     pub files: HashMap<String, Vec<PathBuf>>,
@@ -41,7 +28,13 @@ impl Discovery {
     }
 }
 
-fn load_node(current: &Path, root: &Path, file_names: &[&str], folder_names: &[&str]) -> Discovery {
+fn load_node(
+    current: &Path,
+    root: &Path,
+    file_names: &[&str],
+    folder_names: &[&str],
+    excluded_folders: &[&str],
+) -> Discovery {
     let mut discovery = Discovery::default();
 
     let Some(name) = current.file_name() else {
@@ -67,7 +60,10 @@ fn load_node(current: &Path, root: &Path, file_names: &[&str], folder_names: &[&
         return discovery;
     }
 
-    if EXCLUDED_FOLDERS.iter().any(|excluded| name == *excluded) {
+    if name
+        .to_str()
+        .is_some_and(|name| excluded_folders.contains(&name))
+    {
         return discovery;
     }
 
@@ -93,14 +89,19 @@ fn load_node(current: &Path, root: &Path, file_names: &[&str], folder_names: &[&
 
     let children = paths
         .into_par_iter()
-        .map(|path| load_node(&path, root, file_names, folder_names));
+        .map(|path| load_node(&path, root, file_names, folder_names, excluded_folders));
 
     discovery.merge(Discovery::merge_parallel(children));
 
     discovery
 }
 
-pub fn discover(root: &Path, file_names: &[&str], folder_names: &[&str]) -> io::Result<Discovery> {
+pub fn discover(
+    root: &Path,
+    file_names: &[&str],
+    folder_names: &[&str],
+    excluded_folders: &[&str],
+) -> io::Result<Discovery> {
     let entries = fs::read_dir(root)?;
 
     let paths: Vec<PathBuf> = entries
@@ -110,7 +111,7 @@ pub fn discover(root: &Path, file_names: &[&str], folder_names: &[&str]) -> io::
 
     let discoveries = paths
         .into_par_iter()
-        .map(|path| load_node(&path, root, file_names, folder_names));
+        .map(|path| load_node(&path, root, file_names, folder_names, excluded_folders));
 
     Ok(Discovery::merge_parallel(discoveries))
 }
@@ -138,6 +139,7 @@ mod tests {
             root,
             &["Cargo.toml", "main.rs", "Button.vue"],
             &["src", "components", "tests"],
+            &["node_modules"],
         )
         .unwrap();
 
@@ -181,6 +183,7 @@ mod tests {
             root,
             &["package.json", "main.rs"],
             &["node_modules", "package", "src"],
+            &["node_modules"],
         )
         .unwrap();
 
@@ -205,7 +208,7 @@ mod tests {
         fs::write(root.join("src/components/mod.rs"), "").unwrap();
         fs::write(root.join("tests/main.rs"), "").unwrap();
 
-        let discovery = discover(root, &["main.rs", "mod.rs"], &["components"]).unwrap();
+        let discovery = discover(root, &["main.rs", "mod.rs"], &["components"], &[]).unwrap();
 
         assert_eq!(discovery.files["main.rs"].len(), 2);
 
@@ -224,7 +227,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let root = temp.path().join("missing");
 
-        let result = discover(&root, &["Cargo.toml"], &["src"]);
+        let result = discover(&root, &["Cargo.toml"], &["src"], &[]);
 
         assert!(result.is_err());
     }

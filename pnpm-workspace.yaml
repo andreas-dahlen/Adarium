@@ -16,5 +16,5 @@ permissions:
     skills: [reactivity-diagnostics, solid-2.0, solid-2.0-cheatsheet]
 skills:
   dirs:
-    - .agents/skills
+    - .claude/skills
 strictPeerDependencies: true

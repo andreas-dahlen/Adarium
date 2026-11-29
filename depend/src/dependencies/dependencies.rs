@@ -1,41 +1,40 @@
 mod build_graph;
+mod process_source;
+#[path = "project_source/project_source.rs"]
+mod project_source;
 mod resolve_dependencies;
-#[path = "source/source.rs"]
-mod source;
 
 pub use build_graph::{DependencyEdge, DependencyGraph};
 
 pub use resolve_dependencies::ResolvedDependency;
 
-pub use source::{Dependency, SourceLocation, SourcePosition};
+pub use process_source::{Dependency, SourceLocation, SourcePosition};
 #[cfg(test)]
-pub use source::{DependencyKind, SourceExcerpt};
+pub use process_source::{DependencyKind, SourceExcerpt};
 
 use std::path::{Path, PathBuf};
 
-use crate::dependencies::{
-    resolve_dependencies::resolve_file_dependencies,
-    source::{
-        build_project_source_data,
-        process_file::{process_file, process_source},
-    },
-};
+use process_source::process_source;
+use project_source::build_project_source_data;
+use resolve_dependencies::resolve_file_dependencies;
 
 use build_graph::build_graph;
 use resolve_dependencies::resolve_dependencies;
 
-pub fn create_dependency_graph(root: &Path) -> Result<DependencyGraph, Box<dyn std::error::Error>> {
-    let exclusions = [".git", "target"];
+/// `exclusions` are folder or file names skipped anywhere in the tree.
+/// `excluded_paths` are paths relative to `root` whose whole subtree is
+/// skipped; imports that resolve into them are ignored like imports that
+/// resolve outside `root`.
+pub fn create_dependency_graph(
+    root: &Path,
+    exclusions: &[&str],
+    excluded_paths: &[PathBuf],
+) -> Result<DependencyGraph, Box<dyn std::error::Error + Send + Sync>> {
+    let project_data = build_project_source_data(root, exclusions, excluded_paths)?;
 
-    let project_data = build_project_source_data(root, &exclusions)?;
-    //     log::debug!("project source data: {project_data:#?}");
-
-    let dependencies = resolve_dependencies(root, &project_data);
+    let dependencies = resolve_dependencies(root, &project_data, excluded_paths);
 
     Ok(build_graph(&project_data, &dependencies))
-
-    // let dependencies = resolve_dependencies(root, &project_data);
-    // log::debug!("Resolved dependencies: {dependencies:#?}");
 }
 
 pub struct FileDependencies {
@@ -43,28 +42,16 @@ pub struct FileDependencies {
     pub dependencies: Vec<ResolvedDependency>,
 }
 
-pub fn create_file_dependency_graph(
-    root: &Path,
-    relative_path: &Path,
-) -> Result<FileDependencies, Box<dyn std::error::Error>> {
-    let file_data = process_file(root, relative_path)?;
-
-    let dependencies = resolve_file_dependencies(root, relative_path, &file_data.dependencies);
-
-    Ok(FileDependencies {
-        source: relative_path.to_path_buf(),
-        dependencies,
-    })
-}
-
 pub fn create_file_dependency_graph_from_source(
     root: &Path,
     relative_path: &Path,
     source: &str,
-) -> Result<FileDependencies, Box<dyn std::error::Error>> {
+    excluded_paths: &[PathBuf],
+) -> Result<FileDependencies, Box<dyn std::error::Error + Send + Sync>> {
     let file_data = process_source(source, relative_path);
 
-    let dependencies = resolve_file_dependencies(root, relative_path, &file_data.dependencies);
+    let dependencies =
+        resolve_file_dependencies(root, relative_path, &file_data.dependencies, excluded_paths);
 
     Ok(FileDependencies {
         source: relative_path.to_path_buf(),

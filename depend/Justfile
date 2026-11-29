@@ -1,7 +1,12 @@
-install-extension:
+build-vscode:
     bash scripts/package-vscode.sh
-    cd depend-vscode && pnpm run package
-    code --install-extension depend-vscode/depend-0.0.1.vsix --force
+    cd depend-vscode && pnpm run build
+
+package-vscode: build-vscode
+    cd depend-vscode && pnpm exec vsce package --allow-missing-repository --no-dependencies
+
+install-extension: package-vscode
+    code --install-extension depend-vscode/depend-vscode-0.0.1.vsix --force
 
 build:
-    bash scripts/package-vscode.sh
+    cargo build

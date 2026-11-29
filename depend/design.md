@@ -60,3 +60,11 @@ A namespace is included only once in the resulting membership collection.
 Paths that do not match any namespace remain unclassified.
 
 Unclassified files and dependencies are not implicitly allowed. Dependencies involving undefined namespaces are disallowed.
+
+## Project Boundaries
+
+A directory containing a `depend.json` file is a project. Discovery finds every `depend.json` under the workspace root, including nested ones.
+
+A nested project owns its entire subtree. An enclosing project does not traverse into a nested project's directory, and none of the files beneath it are classified or evaluated with the enclosing project's configuration.
+
+Imports that resolve into a nested project are ignored by the enclosing project, in the same way as imports that resolve outside the project root. Likewise, imports from a nested project into its enclosing project resolve outside the nested root and are ignored.

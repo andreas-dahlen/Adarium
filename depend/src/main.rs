@@ -10,81 +10,101 @@ mod graphviz;
 mod lsp;
 #[path = "namespaces/namespaces.rs"]
 mod namespaces;
+#[path = "project/project.rs"]
+mod project;
 #[path = "violations/violations.rs"]
 mod violations;
 
-use std::path::Path;
+use rayon::prelude::*;
 use std::process::ExitCode;
 
 use crate::cli::handle_cli;
-use crate::config::load_config;
+
+use crate::config::process_args;
 use crate::dependencies::create_dependency_graph;
 use crate::graphviz::build_graphviz;
-use crate::namespaces::resolve_namespaces;
-use crate::violations::find_violations;
+use crate::project::{DiscoveredProject, analyze_project, discover_projects};
+use crate::violations::Violation;
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let command = args.first().map(String::as_str).unwrap_or("analyze-rules");
 
-    let verbose = args.iter().any(|arg| arg == "--verbose");
-
-    let log_level = if verbose { "debug" } else { "error" };
-
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(log_level)).init();
-
-    let root = match resolve_root(&args) {
-        Ok(root) => root,
+    let config = match process_args(&args) {
+        Ok(config) => config,
         Err(error) => {
-            eprintln!("Failed to resolve project directory: {error}");
+            eprintln!("Invalid arguments: {error}");
             return ExitCode::from(2);
         }
     };
 
-    let result: Result<ExitCode, Box<dyn std::error::Error>> = async {
-        match command {
+    let log_level = if config.verbose { "debug" } else { "error" };
+
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(log_level)).init();
+
+    let exclusions: Vec<&str> = config.exclusions.iter().map(String::as_str).collect();
+
+    let root = config.root;
+    let command = config.command;
+
+    let result: Result<ExitCode, Box<dyn std::error::Error + Send + Sync>> = async {
+        match command.as_str() {
             "build-graph" => {
-                let _graph = create_dependency_graph(&root)?;
+                let _graph = create_dependency_graph(&root, &exclusions, &[])?;
                 // Export or otherwise output the graph
                 Ok(std::process::ExitCode::SUCCESS)
             }
             "build-graphviz" => {
-                let graph = create_dependency_graph(&root)?;
+                let graph = create_dependency_graph(&root, &exclusions, &[])?;
                 build_graphviz(&root, &graph)?;
                 Ok(std::process::ExitCode::SUCCESS)
             }
-            "analyze-rules" => {
-                let graph = create_dependency_graph(&root)?;
+            "init" => {
+                let projects = discover_projects(&root, &exclusions)?;
+                let is_succesful_build = create_project_json(&root, &projects);
 
-                let config = load_config(&root)?;
-                let namespaces = resolve_namespaces(&config.folders, &config.files, &graph)?;
-                let violations = find_violations(&config.rules, &namespaces.namespace_edges);
-                let has_violations = handle_cli(&violations)?;
-
-                if has_violations {
-                    Ok(std::process::ExitCode::FAILURE)
-                } else {
+                if is_succesful_build {
                     Ok(std::process::ExitCode::SUCCESS)
+                } else {
+                    Ok(std::process::ExitCode::FAILURE)
                 }
             }
-            "e2e" => {
-                let graph = create_dependency_graph(&root)?;
-                build_graphviz(&root, &graph)?;
+            "analyze-rules" => {
+                let projects = discover_projects(&root, &exclusions)?;
 
-                let config = load_config(&root)?;
-                let namespaces = resolve_namespaces(&config.folders, &config.files, &graph)?;
-                let violations = find_violations(&config.rules, &namespaces.namespace_edges);
+                let analyze = |project: &DiscoveredProject| {
+                    analyze_project(&project.root, &exclusions, &project.nested_roots)
+                };
+
+                let results: Vec<_> = if projects.len() == 1 {
+                    vec![analyze(&projects[0])]
+                } else {
+                    projects.par_iter().map(analyze).collect()
+                };
+
+                let mut violations: Vec<Violation> = Vec::new();
+                let mut analysis_failed = false;
+
+                for (project, result) in projects.iter().zip(results) {
+                    match result {
+                        Ok(mut project_violations) => violations.append(&mut project_violations),
+                        Err(error) => {
+                            log::error!("Failed to analyze project {:?}: {error}", project.root);
+                            analysis_failed = true;
+                        }
+                    }
+                }
+
                 let has_violations = handle_cli(&violations)?;
 
-                if has_violations {
+                if has_violations || analysis_failed {
                     Ok(std::process::ExitCode::FAILURE)
                 } else {
                     Ok(std::process::ExitCode::SUCCESS)
                 }
             }
             "lsp" => {
-                lsp::lsp_start(&root).await;
+                lsp::lsp_start(&root, &exclusions).await;
 
                 Ok(ExitCode::SUCCESS)
             }
@@ -100,18 +120,4 @@ async fn main() -> std::process::ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-fn resolve_root(args: &[String]) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-    let root = match args.iter().position(|arg| arg == "--root") {
-        Some(index) => args
-            .get(index + 1)
-            .filter(|value| !value.starts_with("--"))
-            .ok_or("--root requires a directory argument")?,
-        None => {
-            return Ok(Path::new(".").canonicalize()?);
-        }
-    };
-
-    Ok(Path::new(root).canonicalize()?)
 }

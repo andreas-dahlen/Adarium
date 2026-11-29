@@ -6,11 +6,11 @@ import {
 
 export function createLanguageClient(
   serverPath: string,
-  projectRoot: string,
+  projectRoot: string
 ): LanguageClient {
   const serverOptions = {
     command: serverPath,
-    args: ['lsp', '--root', projectRoot],
+    args: ['lsp', '--root', projectRoot, '--verbose'],
     transport: TransportKind.stdio,
   }
 
@@ -19,6 +19,7 @@ export function createLanguageClient(
       { scheme: 'file', language: 'javascript' },
       { scheme: 'file', language: 'typescript' },
     ],
+    outputChannelName: 'Depend Language Server',
   }
 
   const client = new LanguageClient(

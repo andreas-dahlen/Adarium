@@ -1,6 +1,8 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use crate::dependencies::{resolve_dependencies::ResolvedDependency, source::ProjectSourceData};
+use crate::dependencies::{
+    project_source::ProjectSourceData, resolve_dependencies::ResolvedDependency,
+};
 
 #[derive(Debug)]
 pub struct DependencyGraph {
@@ -42,11 +44,9 @@ pub(super) fn build_graph(
 mod tests {
     use super::*;
     use crate::dependencies::{
+        Dependency, SourceLocation, SourcePosition,
+        process_source::{DependencyKind, FileData, SourceExcerpt},
         resolve_dependencies::ResolvedDependency,
-        source::{
-            Dependency, FileData,
-            process_file::{DependencyKind, SourceExcerpt, SourceLocation, SourcePosition},
-        },
     };
 
     fn create_dependency(source: &str, resolved_path: &str) -> ResolvedDependency {

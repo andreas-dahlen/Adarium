@@ -37,3 +37,5 @@ target/
 
 # Archived project
 /repos/ad-web-launcher/archive/web/
+.claude/worktrees
+.claude/settings.local.json

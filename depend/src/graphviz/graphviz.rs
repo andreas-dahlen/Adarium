@@ -11,7 +11,7 @@ use crate::dependencies::DependencyGraph;
 pub fn build_graphviz(
     root: &Path,
     graph: &DependencyGraph,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cluster_dot = create_cluster(graph);
     let tree_dot = create_tree(graph);
 
@@ -21,7 +21,11 @@ pub fn build_graphviz(
     Ok(())
 }
 
-fn write_dot(root: &Path, name: &str, content: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn write_dot(
+    root: &Path,
+    name: &str,
+    content: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let dot = root.join(format!("{name}.dot"));
     let svg = root.join(format!("{name}.svg"));
 

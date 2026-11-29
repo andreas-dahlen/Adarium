@@ -25,7 +25,7 @@ pub(super) fn resolve_namespaces(
     folders: &[NamespacePattern],
     files: &[NamespacePattern],
     graph: &DependencyGraph,
-) -> Result<ResolvedNamespaces, Box<dyn std::error::Error>> {
+) -> Result<ResolvedNamespaces, Box<dyn std::error::Error + Send + Sync>> {
     let namespaces = resolve_memberships(folders, files, &graph.nodes, &graph.folders)?;
 
     let namespace_edges = resolve_dependencies(&graph.edges, &namespaces.files);
@@ -40,7 +40,7 @@ pub(super) fn resolve_namespace_file(
     folders: &[NamespacePattern],
     files: &[NamespacePattern],
     file_dependencies: &FileDependencies,
-) -> Result<ResolvedNamespaces, Box<dyn std::error::Error>> {
+) -> Result<ResolvedNamespaces, Box<dyn std::error::Error + Send + Sync>> {
     let mut file_paths = vec![file_dependencies.source.clone()];
 
     file_paths.extend(

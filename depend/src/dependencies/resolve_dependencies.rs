@@ -5,7 +5,7 @@ use std::{
 
 use oxc_resolver::{ResolveOptions, Resolver};
 
-use crate::dependencies::source::{Dependency, ProjectSourceData};
+use crate::dependencies::{process_source::Dependency, project_source::ProjectSourceData};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedDependency {
@@ -35,20 +35,28 @@ pub(super) fn resolve_file_dependencies(
     root: &Path,
     source_path: &Path,
     dependencies: &[Dependency],
+    excluded_paths: &[PathBuf],
 ) -> Vec<ResolvedDependency> {
     let resolver = create_resolver();
-    resolve_dependencies_for_file(root, source_path, dependencies, &resolver)
+    resolve_dependencies_for_file(root, source_path, dependencies, excluded_paths, &resolver)
 }
 
 pub(super) fn resolve_dependencies(
     root: &Path,
     project_data: &ProjectSourceData,
+    excluded_paths: &[PathBuf],
 ) -> HashMap<PathBuf, Vec<ResolvedDependency>> {
     let resolver = create_resolver();
     let mut dependencies: HashMap<PathBuf, Vec<ResolvedDependency>> = HashMap::new();
 
     for (path, data) in &project_data.files {
-        let resolved = resolve_dependencies_for_file(root, path, &data.dependencies, &resolver);
+        let resolved = resolve_dependencies_for_file(
+            root,
+            path,
+            &data.dependencies,
+            excluded_paths,
+            &resolver,
+        );
 
         if !resolved.is_empty() {
             dependencies.insert(path.clone(), resolved);
@@ -62,6 +70,7 @@ fn resolve_dependencies_for_file(
     root: &Path,
     source_path: &Path,
     dependencies: &[Dependency],
+    excluded_paths: &[PathBuf],
     resolver: &Resolver,
 ) -> Vec<ResolvedDependency> {
     let mut resolved_dependencies = Vec::new();
@@ -84,6 +93,14 @@ fn resolve_dependencies_for_file(
                 let Ok(relative_path) = absolute_path.strip_prefix(root) else {
                     continue;
                 };
+
+                // Excluded subtrees are treated like paths outside the root.
+                if excluded_paths
+                    .iter()
+                    .any(|excluded| relative_path.starts_with(excluded))
+                {
+                    continue;
+                }
 
                 let resolved_path = relative_path.to_path_buf();
 
@@ -112,9 +129,10 @@ fn resolve_dependencies_for_file(
 
 #[cfg(test)]
 mod tests {
-    use crate::dependencies::source::{
-        FileData,
-        process_file::{DependencyKind, SourceExcerpt, SourceLocation, SourcePosition},
+
+    use crate::dependencies::{
+        SourceLocation, SourcePosition,
+        process_source::{DependencyKind, FileData, SourceExcerpt},
     };
 
     use super::*;
@@ -185,7 +203,7 @@ mod tests {
         let root = temp.path();
         let project_data = create_project_source_data(root);
 
-        let dependencies = resolve_dependencies(root, &project_data);
+        let dependencies = resolve_dependencies(root, &project_data, &[]);
 
         let resolved = dependencies.get(Path::new("src/main.ts")).unwrap();
 
@@ -213,7 +231,7 @@ mod tests {
         let file_data = project_data.files.get(Path::new("src/main.ts")).unwrap();
 
         let resolved =
-            resolve_file_dependencies(root, Path::new("src/main.ts"), &file_data.dependencies);
+            resolve_file_dependencies(root, Path::new("src/main.ts"), &file_data.dependencies, &[]);
 
         assert_eq!(resolved.len(), 2);
 
@@ -243,9 +261,26 @@ mod tests {
             },
         );
 
-        let dependencies = resolve_dependencies(root, &project_data);
+        let dependencies = resolve_dependencies(root, &project_data, &[]);
 
         assert!(dependencies.is_empty());
+    }
+
+    #[test]
+    fn ignores_imports_into_excluded_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let project_data = create_project_source_data(root);
+
+        let dependencies = resolve_dependencies(root, &project_data, &[PathBuf::from("src/utils")]);
+
+        let resolved = dependencies.get(Path::new("src/main.ts")).unwrap();
+
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(
+            resolved[0].resolved_path,
+            PathBuf::from("src/components/Button.tsx")
+        );
     }
 
     #[test]
@@ -261,7 +296,7 @@ mod tests {
             },
         );
 
-        let dependencies = resolve_dependencies(root, &project_data);
+        let dependencies = resolve_dependencies(root, &project_data, &[]);
 
         assert!(dependencies.is_empty());
     }

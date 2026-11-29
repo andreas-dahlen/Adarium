@@ -1,5 +1,5 @@
 {
-  "publisher": "ad",
+  "publisher": "adarium",
   "name": "depend-vscode",
   "type": "module",
   "displayName": "Depend",
@@ -18,14 +18,14 @@
   ],
   "scripts": {
     "type": "tsc --noEmit",
-    "build": "tsc --noEmit -p tsconfig.src.json && esbuild src/extension.ts --bundle --platform=node --format=esm --external:vscode --external:vscode-languageclient --main-fields=module,main --outfile=dist/extension.js",
+    "build": "tsc --noEmit -p tsconfig.src.json && esbuild src/extension.ts --bundle --platform=node --format=esm --external:vscode --main-fields=module,main --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/extension.js",
     "package": "pnpm run build && vsce package --allow-missing-repository --no-dependencies"
   },
   "dependencies": {
-    "vscode-languageclient": "^11.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "vscode-languageclient": "^11.0.1",
     "@types/node": "^26.6.11",
     "@types/vscode": "^1.134.0",
     "@vitest/coverage-v8": "^5.1.2",

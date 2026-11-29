@@ -12,11 +12,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const client = createLanguageClient(
     resolver.getServerPath(),
-    resolver.getProjectRoot(),
+    resolver.getProjectRoot()
   )
 
   context.subscriptions.push(output, client)
 
-  output.appendLine('Starting language server')
+  output.appendLine('loading rust process...')
   void client.start()
 }
