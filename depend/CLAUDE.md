@@ -19,20 +19,33 @@ The project is deliberately made of small, composable functions, not a framework
 The analysis pipeline passes owned data structs from one stage to the next:
 
 ```
-dependencies ──DependencyGraph──▶ namespaces ──NamespaceDependencyEdge──▶ violations ──Violation──▶ cli / lsp
-                                     ▲ config.folders/files                    ▲ config.rules
+dependencies ──DependencyGraph──▶ namespaces ──NamespaceDependencyEdge──▶ violations ──Violation──────────┐
+     │                               ▲ config.folders/files                    ▲ config.rules                ├─▶ project::ProjectAnalysis ─▶ cli / lsp
+     ├──graph edges (resolved, classified)──▶ specifiers ──SpecifierWarning──────────────────────────────────┤
+     │                                          ▲ config.specifier_policy                                    │
+     └──DependencyGraph.out_of_scope (OutOfScopeImport, not edges) ──────────────────────────────────────────┘
 ```
 
 | Component | Owns | Must not |
 |---|---|---|
-| `dependencies/` | Finding source files, parsing imports (oxc), resolving them to project files, building `DependencyGraph` (paths relative to the project root). It has a whole-project entry point and a single-file one that works on in-memory text. | Know about `depend.json`, namespaces or rules. |
-| `config/` | CLI argument parsing and loading `depend.json`. | Analyse anything. |
-| `namespaces/` | Mapping paths to namespace memberships (globs) and turning graph edges into namespace edges. | Read files or evaluate rules. |
+| `dependencies/` | Finding source files, parsing imports (oxc), resolving them to project files, building `DependencyGraph` (paths relative to the project root). Classifying each resolved import's `SpecifierForm` (`classify_specifier`), and collecting imports that leave the project in `out_of_scope`, never as edges. It has a whole-project entry point and a single-file one that works on in-memory text. | Know about `depend.json`, namespaces, rules or the specifier policy. |
+| `config/` | CLI argument parsing, and loading and writing `depend.json`. | Analyse anything. |
+| `namespaces/` | Mapping paths to namespace memberships (globs), turning graph edges into namespace edges, and generating file declarations from a graph (`generate_file_declarations`, used by `init`). | Read or write files, or evaluate rules. |
 | `violations/` | Evaluating rules against namespace edges and describing violations. | Know about the filesystem, the graph or the output format. |
-| `project/` | Putting the stages together for one project, either the whole project or a single document. | Hold stage logic itself. |
-| `cli/`, `graphviz/` | Presentation of violations and of the graph. | Hold analysis logic. |
-| `lsp/` | LSP lifecycle, project/config state per workspace, mapping violations to diagnostics. | Reimplement analysis. Call into `project/`. |
-| `main.rs` | Command dispatch, exit codes, logger setup. | Grow analysis logic. |
+| `specifiers/` | Evaluating the project's `specifierPolicy` against already-resolved, already-classified imports, producing `SpecifierWarning`s. | Resolve or classify imports, or know about namespaces and rules. |
+| `project/` | Putting the stages together for one project: the whole project, a single document, or initialising a new `depend.json` (`init_project`). Both analysis entry points return a `ProjectAnalysis` (violations, scope warnings, specifier warnings). | Hold stage logic itself. |
+| `cli/`, `graphviz/` | Presentation of violations, warnings and the graph. | Hold analysis logic. |
+| `lsp/` | LSP lifecycle, project/config state per workspace, mapping violations and warnings to diagnostics. | Reimplement analysis. Call into `project/`. |
+| `main.rs` | Command dispatch, exit codes, logger setup. Only rule violations and analysis failures decide the `analyze-rules` exit code; warnings never do. | Grow analysis logic. |
+
+### `depend init`
+
+`depend init [--root <dir>] [--exclude <name>]...` writes a starting `depend.json` at the root, generated from the current dependency graph (format: see `design.md`, *Initialisation*).
+
+- If `<root>/depend.json` already exists, it logs an error and exits `1` without touching anything. The write uses `create_new`, so an existing config is never overwritten, even under a race.
+- Every `depend.json` under the root is a nested project: its subtree is excluded from the graph and from the generated config.
+- On success it prints the path and counts to stdout and exits `0`. Other errors exit `2`, like the other commands.
+- The LSP and the extension don't use `init`.
 
 A project is the directory that contains a `depend.json`. Both the CLI and the LSP discover projects through `project::discover_projects`, which uses `recurse` (a local crate at `~/dev/rust-libs/recurse`) to find every `depend.json` under `--root` and records each project's nested project roots. Read `recurse`'s source before you change how discovery works.
 
@@ -50,8 +63,13 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
 - Each file has an independent *file* membership and *folder* membership, and both take part in rule evaluation.
 - Unclassified sources or dependencies are always violations. Precedence is: both undefined → source undefined → dependency undefined → disallowed import.
 - An import is allowed when any source namespace has a rule whose `allowImports` contains any dependency namespace. Imports within the same namespace are **not** allowed implicitly.
-- Only relative imports are analysed. Package (bare) imports and imports that resolve outside the project root are ignored.
-- A nested project owns its whole subtree. The enclosing project skips it (via path exclusions passed to `dependencies/`) and ignores imports into it. The LSP assigns a document to the one project for which `project::owns_path` holds.
+- Only relative imports are analysed. Package (bare) imports are ignored. Source imports that leave the project (resolved or lexically, outside the root or into a nested project) become scope warnings in `out_of_scope`, not edges (see `design.md`, *Scope Diagnostics*).
+- `.js/.jsx/.mjs/.cjs` specifiers resolve to their TypeScript sources first (oxc `extension_alias`). The alias and extension tables (`EXTENSION_ALIASES`, `EXTENSIONS`) are shared by the resolver and `classify_specifier`; change them in one place.
+- A relative import that doesn't resolve is kept as an edge with `resolved: None`. It gets no namespace and is reported as `UndefinedDependencyNamespace`. It is ignored instead if its specifier has a known non-source extension, or reported as a scope warning if it points lexically outside the root or into a nested project (see `design.md`, *Unresolved imports*). Non-source is checked before scope.
+- Resolved in-project imports carry `ResolvedTarget { path, form }`. `form` is `None` only when the resolution matches no `SpecifierForm` (e.g. symlinks); such imports are exempt from the specifier policy. The policy produces warnings only, never violations (see `design.md`, *Specifier Policy*).
+- `specifierPolicy` is a top-level `depend.json` property: `any` (default, all forms), `explicit` (`exact` + `substituted`) or `source` (`exact` only). It is omitted when writing a config whose policy is `any`, so `init` output is unchanged. An invalid value is an ordinary config load error.
+- The graph contains only supported source files: whatever `dependencies::is_source_file` (oxc's `SourceType::from_path`) accepts, currently `.js .mjs .cjs .jsx .ts .mts .cts .tsx`. Other files are not graph nodes, and imports that resolve to them (`.css`, `.json`, `.svg`, …) are ignored. `require()` is not extracted.
+- A nested project owns its whole subtree. The enclosing project skips it (via path exclusions passed to `dependencies/`) and reports imports into it as scope warnings. The LSP assigns a document to the one project for which `project::owns_path` holds. `dependencies/` only knows "excluded path" (`OutOfScopeReason::ExcludedPath`); the CLI and LSP word it as "nested project" because every analysis caller passes nested roots as the excluded paths.
 
 **Flagged (don't treat as settled):** `design.md` says rules referencing undefined namespaces are disallowed, but the code doesn't validate this. It also says a namespace appears only once per membership; a file can be in the same namespace through both its file and folder membership, so it can appear twice. Ask before you change any of these.
 
@@ -78,7 +96,9 @@ The split of responsibilities is strict:
 
   **Don't add analysis, config parsing or rule logic to the extension.** If the extension needs new behaviour, add it to the server and expose it through LSP.
 - The CLI contract (`lsp` command, `--root`, `--verbose`) is shared between `src/config/resolve_args.rs`, `main.rs` and `depend-vscode/src/lsp/languageClient.ts`. Change them together.
-- Violation wording lives in `violations/violation_description.rs` (CLI) and `lsp/diagnostics.rs` (LSP). Keep them in sync when you add or change a violation kind. Don't unify them without asking.
+- Violation wording lives in `violations/violation_description.rs` (CLI) and `lsp/diagnostics.rs` (LSP). Warning wording lives in `cli/describe_warnings.rs` (CLI) and `lsp/diagnostics.rs` (LSP). Keep each pair in sync when you add or change a kind. Don't unify them without asking.
+- All LSP diagnostics have `WARNING` severity. Scope and specifier warnings carry the code `scope` / `specifier`; rule violations carry no code. Don't add codes to violations without asking (it changes the LSP contract).
+- The CLI prints violations, then scope warnings, then specifier warnings, all as `⚠ depends(<code>): …` blocks. The summary is `Found N violations.` without warnings and `Found N violations, M warnings.` with them.
 - Extension code is ESM TypeScript, bundled by esbuild into one file (`dist/extension.js`, `vscode` external). Because everything is bundled, packaging uses `--no-dependencies`.
 
 ## Build and packaging

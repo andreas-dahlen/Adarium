@@ -44,6 +44,11 @@ pub enum DependencyKind {
     ExportAll,
 }
 
+/// Whether `path` is a JS/TS source file that `process_source` parses.
+pub fn is_source_file(path: &Path) -> bool {
+    SourceType::from_path(path).is_ok()
+}
+
 pub fn process_source(source: &str, relative_path: &Path) -> FileData {
     let allocator = Allocator::default();
     let Ok(source_type) = SourceType::from_path(relative_path) else {

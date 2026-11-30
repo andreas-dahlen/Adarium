@@ -12,6 +12,8 @@ mod lsp;
 mod namespaces;
 #[path = "project/project.rs"]
 mod project;
+#[path = "specifiers/specifiers.rs"]
+mod specifiers;
 #[path = "violations/violations.rs"]
 mod violations;
 
@@ -23,8 +25,10 @@ use crate::cli::handle_cli;
 use crate::config::process_args;
 use crate::dependencies::create_dependency_graph;
 use crate::graphviz::build_graphviz;
-use crate::project::{DiscoveredProject, analyze_project, discover_projects};
-use crate::violations::Violation;
+use crate::project::{
+    DiscoveredProject, InitOutcome, ProjectAnalysis, analyze_project, discover_projects,
+    init_project,
+};
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -59,16 +63,26 @@ async fn main() -> std::process::ExitCode {
                 build_graphviz(&root, &graph)?;
                 Ok(std::process::ExitCode::SUCCESS)
             }
-            "init" => {
-                let projects = discover_projects(&root, &exclusions)?;
-                let is_succesful_build = create_project_json(&root, &projects);
-
-                if is_succesful_build {
+            "init" => match init_project(&root, &exclusions)? {
+                InitOutcome::Created {
+                    config_path,
+                    files,
+                    rules,
+                } => {
+                    println!(
+                        "Created {} with {files} file namespaces and {rules} rules",
+                        config_path.display()
+                    );
                     Ok(std::process::ExitCode::SUCCESS)
-                } else {
+                }
+                InitOutcome::AlreadyExists { config_path } => {
+                    log::error!(
+                        "{} already exists; it was not modified",
+                        config_path.display()
+                    );
                     Ok(std::process::ExitCode::FAILURE)
                 }
-            }
+            },
             "analyze-rules" => {
                 let projects = discover_projects(&root, &exclusions)?;
 
@@ -82,12 +96,20 @@ async fn main() -> std::process::ExitCode {
                     projects.par_iter().map(analyze).collect()
                 };
 
-                let mut violations: Vec<Violation> = Vec::new();
+                let mut analysis = ProjectAnalysis::default();
                 let mut analysis_failed = false;
 
                 for (project, result) in projects.iter().zip(results) {
                     match result {
-                        Ok(mut project_violations) => violations.append(&mut project_violations),
+                        Ok(mut project_analysis) => {
+                            analysis.violations.append(&mut project_analysis.violations);
+                            analysis
+                                .scope_warnings
+                                .append(&mut project_analysis.scope_warnings);
+                            analysis
+                                .specifier_warnings
+                                .append(&mut project_analysis.specifier_warnings);
+                        }
                         Err(error) => {
                             log::error!("Failed to analyze project {:?}: {error}", project.root);
                             analysis_failed = true;
@@ -95,7 +117,8 @@ async fn main() -> std::process::ExitCode {
                     }
                 }
 
-                let has_violations = handle_cli(&violations)?;
+                // Only rule violations decide the exit code; warnings never do.
+                let has_violations = handle_cli(&analysis)?;
 
                 if has_violations || analysis_failed {
                     Ok(std::process::ExitCode::FAILURE)

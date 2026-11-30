@@ -1,23 +1,33 @@
-use crate::violations::{Violation, describe_violation};
+use std::path::Path;
+
+use crate::{
+    dependencies::Dependency,
+    violations::{Violation, describe_violation},
+};
 
 pub(super) fn print_violation(violation: &Violation) {
     let description = describe_violation(violation);
 
-    let location = &violation.metadata.location;
-    let excerpt = &violation.metadata.excerpt;
+    print_diagnostic(
+        description.code,
+        &description.message,
+        &violation.source_file,
+        &violation.metadata,
+    );
+}
+
+/// Prints one diagnostic pointing at an import in `source_file`.
+pub(super) fn print_diagnostic(code: &str, message: &str, source_file: &Path, import: &Dependency) {
+    let location = &import.location;
+    let excerpt = &import.excerpt;
 
     let line = location.start.line;
     let column = location.start.column;
     let underline_length = location.end.column.saturating_sub(column).max(1);
 
-    println!("  ⚠ depends({}): {}", description.code, description.message);
+    println!("  ⚠ depends({code}): {message}");
 
-    println!(
-        "     ╭─[{}:{}:{}]",
-        violation.source_file.display(),
-        line,
-        column
-    );
+    println!("     ╭─[{}:{}:{}]", source_file.display(), line, column);
 
     if let Some(before) = &excerpt.before {
         println!("{:>4} │ {}", line - 1, before);

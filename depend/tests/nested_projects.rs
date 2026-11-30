@@ -57,6 +57,15 @@ fn parent_does_not_analyse_nested_project() {
     let (success, stdout) = analyze(root);
 
     assert!(success, "expected no violations, got:\n{stdout}");
+    // The parent's import into the child is reported, but only as a warning.
+    assert!(
+        stdout.contains("depends(scope): Import is outside the project scope: it points into nested project 'child'."),
+        "got:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("Found 0 violations, 1 warnings."),
+        "got:\n{stdout}"
+    );
 }
 
 #[test]
@@ -78,9 +87,15 @@ fn nested_project_reports_its_own_violations_once() {
 
     assert!(!success);
     assert_eq!(
-        stdout.matches("╭─[").count(),
+        stdout.matches("depends(disallowed-import)").count(),
         1,
         "expected exactly one violation, got:\n{stdout}"
     );
     assert!(stdout.contains("╭─[src/x.ts:"), "got:\n{stdout}");
+    // The parent's import into the child is a scope warning, not a violation.
+    assert_eq!(
+        stdout.matches("depends(scope)").count(),
+        1,
+        "got:\n{stdout}"
+    );
 }

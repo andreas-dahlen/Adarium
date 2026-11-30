@@ -2,27 +2,17 @@ use std::{collections::HashMap, path::PathBuf};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
-use crate::{config::NamespacePattern, dependencies::DependencyGraph};
+use crate::config::NamespacePattern;
 
 #[derive(Debug)]
 pub struct NamespaceMemberships {
     pub files: HashMap<PathBuf, NamespaceMembership>,
-    pub folders: HashMap<PathBuf, String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NamespaceMembership {
     file: Option<String>,
     folder: Option<String>,
-}
-
-impl Default for NamespaceMembership {
-    fn default() -> Self {
-        Self {
-            file: None,
-            folder: None,
-        }
-    }
 }
 
 impl NamespaceMembership {
@@ -57,7 +47,6 @@ pub(super) fn resolve_memberships(
     folders: &[NamespacePattern],
     files: &[NamespacePattern],
     file_paths: &[PathBuf],
-    folder_paths: &[PathBuf],
 ) -> Result<NamespaceMemberships, globset::Error> {
     let mut prelim_folders = Vec::new();
     let mut prelim_files = Vec::new();
@@ -74,7 +63,6 @@ pub(super) fn resolve_memberships(
     }
 
     let resolved_namespaces = NamespaceMemberships {
-        folders: resolve_folder_priority(folder_paths, &prelim_folders),
         files: resolve_file_priority(file_paths, &prelim_files, &prelim_folders),
     };
     Ok(resolved_namespaces)
@@ -110,22 +98,6 @@ fn resolve_file_priority(
 
     resolved
 }
-fn resolve_folder_priority(
-    folder_paths: &[PathBuf],
-    prelim_folders: &[(String, GlobSet)],
-) -> HashMap<PathBuf, String> {
-    let mut resolved = HashMap::new();
-
-    for (namespace, glob_set) in prelim_folders {
-        for path in folder_paths {
-            if glob_set.is_match(path) {
-                resolved.insert(path.clone(), namespace.clone());
-            }
-        }
-    }
-    resolved
-}
-
 fn build_glob_set(patterns: &[String]) -> Result<GlobSet, globset::Error> {
     let mut builder = GlobSetBuilder::new();
 

@@ -5,11 +5,10 @@ use tower_lsp_server::ls_types::{InitializedParams, Uri};
 
 use crate::{
     lsp::{Backend, publish::publish_violations},
-    project::analyze_project,
-    violations::Violation,
+    project::{ProjectAnalysis, analyze_project},
 };
 
-type AnalysisResult = Result<Vec<Violation>, Box<dyn std::error::Error + Send + Sync>>;
+type AnalysisResult = Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>;
 
 impl Backend {
     pub(super) async fn handle_initialized(&self, _: InitializedParams) {
@@ -54,24 +53,39 @@ impl Backend {
         };
 
         for (project_root, result) in results {
-            let violations = match result {
-                Ok(violations) => violations,
+            let analysis = match result {
+                Ok(analysis) => analysis,
                 Err(error) => {
                     log::error!("Failed to analyze project {:?}: {error}", project_root);
                     continue;
                 }
             };
 
-            // Violation source paths are relative to the project root.
-            let mut violations_by_file: BTreeMap<PathBuf, Vec<Violation>> = BTreeMap::new();
-            for violation in violations {
-                violations_by_file
+            // Source paths are relative to the project root.
+            let mut analysis_by_file: BTreeMap<PathBuf, ProjectAnalysis> = BTreeMap::new();
+            for violation in analysis.violations {
+                analysis_by_file
                     .entry(violation.source_file.clone())
                     .or_default()
+                    .violations
                     .push(violation);
             }
+            for warning in analysis.scope_warnings {
+                analysis_by_file
+                    .entry(warning.source.clone())
+                    .or_default()
+                    .scope_warnings
+                    .push(warning);
+            }
+            for warning in analysis.specifier_warnings {
+                analysis_by_file
+                    .entry(warning.source_file.clone())
+                    .or_default()
+                    .specifier_warnings
+                    .push(warning);
+            }
 
-            for (relative_path, file_violations) in violations_by_file {
+            for (relative_path, file_analysis) in analysis_by_file {
                 let absolute_path = project_root.join(&relative_path);
 
                 let Some(uri) = Uri::from_file_path(&absolute_path) else {
@@ -79,7 +93,7 @@ impl Backend {
                     continue;
                 };
 
-                publish_violations(&self.client, uri, &file_violations, None).await;
+                publish_violations(&self.client, uri, &file_analysis, None).await;
             }
         }
     }

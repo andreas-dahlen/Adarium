@@ -1,5 +1,7 @@
-use super::diagnostics::violation_to_diagnostic;
-use crate::violations::Violation;
+use super::diagnostics::{
+    scope_warning_to_diagnostic, specifier_warning_to_diagnostic, violation_to_diagnostic,
+};
+use crate::project::ProjectAnalysis;
 
 use tower_lsp_server::{
     Client,
@@ -9,10 +11,26 @@ use tower_lsp_server::{
 pub async fn publish_violations(
     client: &Client,
     document_uri: Uri,
-    violations: &[Violation],
+    analysis: &ProjectAnalysis,
     version: Option<i32>,
 ) {
-    let diagnostics: Vec<Diagnostic> = violations.iter().map(violation_to_diagnostic).collect();
+    let diagnostics: Vec<Diagnostic> = analysis
+        .violations
+        .iter()
+        .map(violation_to_diagnostic)
+        .chain(
+            analysis
+                .scope_warnings
+                .iter()
+                .map(scope_warning_to_diagnostic),
+        )
+        .chain(
+            analysis
+                .specifier_warnings
+                .iter()
+                .map(specifier_warning_to_diagnostic),
+        )
+        .collect();
 
     client
         .publish_diagnostics(document_uri, diagnostics, version)

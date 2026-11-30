@@ -5,7 +5,7 @@ use crate::{
 
 mod violation_description;
 
-pub use violation_description::{ViolationDescription, describe_violation};
+pub use violation_description::describe_violation;
 
 pub use resolve_violations::Violation;
 

@@ -1,7 +1,8 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use crate::dependencies::{
-    project_source::ProjectSourceData, resolve_dependencies::ResolvedDependency,
+    project_source::ProjectSourceData,
+    resolve_dependencies::{OutOfScopeImport, ResolvedDependency},
 };
 
 #[derive(Debug)]
@@ -9,6 +10,8 @@ pub struct DependencyGraph {
     pub nodes: Vec<PathBuf>,
     pub edges: Vec<DependencyEdge>,
     pub folders: Vec<PathBuf>,
+    /// Imports that leave the project. They are not edges.
+    pub out_of_scope: Vec<OutOfScopeImport>,
 }
 
 #[derive(Debug)]
@@ -20,6 +23,7 @@ pub struct DependencyEdge {
 pub(super) fn build_graph(
     project_data: &ProjectSourceData,
     deps: &HashMap<PathBuf, Vec<ResolvedDependency>>,
+    out_of_scope: Vec<OutOfScopeImport>,
 ) -> DependencyGraph {
     let nodes = project_data.files.keys().cloned().collect();
 
@@ -37,6 +41,7 @@ pub(super) fn build_graph(
         nodes,
         edges,
         folders: project_data.folders.clone(),
+        out_of_scope,
     }
 }
 
@@ -45,8 +50,9 @@ mod tests {
     use super::*;
     use crate::dependencies::{
         Dependency, SourceLocation, SourcePosition,
+        classify_specifier::SpecifierForm,
         process_source::{DependencyKind, FileData, SourceExcerpt},
-        resolve_dependencies::ResolvedDependency,
+        resolve_dependencies::{ResolvedDependency, ResolvedTarget},
     };
 
     fn create_dependency(source: &str, resolved_path: &str) -> ResolvedDependency {
@@ -72,7 +78,10 @@ mod tests {
                     after: None,
                 },
             },
-            resolved_path: PathBuf::from(resolved_path),
+            resolved: Some(ResolvedTarget {
+                path: PathBuf::from(resolved_path),
+                form: Some(SpecifierForm::Inferred),
+            }),
         }
     }
 
@@ -99,7 +108,7 @@ mod tests {
             vec![create_dependency("./utils", "src/utils.ts")],
         );
 
-        let graph = build_graph(&project_data, &deps);
+        let graph = build_graph(&project_data, &deps, Vec::new());
 
         // All project_data files should become nodes.
         assert_eq!(graph.nodes.len(), 3);
@@ -128,7 +137,7 @@ mod tests {
             folders: vec![],
         };
 
-        let graph = build_graph(&project_data, &HashMap::new());
+        let graph = build_graph(&project_data, &HashMap::new(), Vec::new());
 
         assert_eq!(graph.nodes.len(), 1);
         assert!(graph.edges.is_empty());

@@ -3,6 +3,7 @@ packages:
   - 'rust-wasm-js/frontend'
   - 'depend/depend-vscode'
   - 'cascade-compiler/cascade-vscode'
+  - 'depend/depend-frontend'
   - '*'
 allowBuilds:
   '@vscode/vsce-sign': false

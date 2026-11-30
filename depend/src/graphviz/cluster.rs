@@ -24,10 +24,15 @@ pub(super) fn create_cluster(graph: &DependencyGraph) -> String {
     }
 
     for edge in &graph.edges {
+        // Unresolved imports have no target node to draw.
+        let Some(dependency) = edge.dependency.resolved.as_ref().map(|target| &target.path) else {
+            continue;
+        };
+
         output.push_str(&format!(
             "    \"{}\" -> \"{}\"[color=blue, style=dashed, rank=same];\n",
             edge.source.display(),
-            edge.dependency.resolved_path.display()
+            dependency.display()
         ));
     }
 
@@ -42,15 +47,21 @@ mod tests {
 
     use super::*;
     use crate::dependencies::{
-        Dependency, DependencyEdge, DependencyKind, ResolvedDependency, SourceExcerpt,
-        SourceLocation, SourcePosition,
+        Dependency, DependencyEdge, DependencyKind, ResolvedDependency, ResolvedTarget,
+        SourceExcerpt, SourceLocation, SourcePosition,
     };
 
     #[test]
     fn exports_nodes_and_edges() {
+        // As `gather_paths` produces it: every parent folder of a node is listed.
         let graph = DependencyGraph {
-            nodes: vec![PathBuf::from("src/main.ts"), PathBuf::from("src/utils.ts")],
-            folders: vec![],
+            nodes: vec![
+                PathBuf::from("index.ts"),
+                PathBuf::from("src/main.ts"),
+                PathBuf::from("src/utils.ts"),
+            ],
+            folders: vec![PathBuf::from("src")],
+            out_of_scope: vec![],
             edges: vec![DependencyEdge {
                 source: PathBuf::from("src/main.ts"),
                 dependency: ResolvedDependency {
@@ -75,7 +86,10 @@ mod tests {
                             after: None,
                         },
                     },
-                    resolved_path: PathBuf::from("src/utils.ts"),
+                    resolved: Some(ResolvedTarget {
+                        path: PathBuf::from("src/utils.ts"),
+                        form: None,
+                    }),
                 },
             }],
         };
@@ -86,11 +100,53 @@ mod tests {
             output,
             concat!(
                 "digraph Dependencies {\n",
-                "    \"src/main.ts\";\n",
-                "    \"src/utils.ts\";\n",
-                "    \"src/main.ts\" -> \"src/utils.ts\";\n",
+                "    subgraph cluster_0 {\n",
+                "        label = \"src\";\n",
+                "        \"src/main.ts\" [label=\"main.ts\"];\n",
+                "        \"src/utils.ts\" [label=\"utils.ts\"];\n",
+                "    }\n",
+                "    \"index.ts\";\n",
+                "    \"src/main.ts\" -> \"src/utils.ts\"[color=blue, style=dashed, rank=same];\n",
                 "}\n",
             )
         );
+    }
+
+    #[test]
+    fn skips_unresolved_edges() {
+        let position = SourcePosition {
+            offset: 0,
+            line: 1,
+            column: 1,
+        };
+
+        let graph = DependencyGraph {
+            nodes: vec![PathBuf::from("main.ts")],
+            folders: vec![],
+            out_of_scope: vec![],
+            edges: vec![DependencyEdge {
+                source: PathBuf::from("main.ts"),
+                dependency: ResolvedDependency {
+                    dependency: Dependency {
+                        source: "./missing.js".to_owned(),
+                        kind: DependencyKind::Import,
+                        location: SourceLocation {
+                            start: position,
+                            end: position,
+                        },
+                        excerpt: SourceExcerpt {
+                            before: None,
+                            line: String::new(),
+                            after: None,
+                        },
+                    },
+                    resolved: None,
+                },
+            }],
+        };
+
+        let output = create_cluster(&graph);
+
+        assert!(!output.contains("->"), "unexpected edge in:\n{output}");
     }
 }

@@ -10,7 +10,6 @@ use crate::{
 pub struct Violation {
     pub source_file: PathBuf,
     pub source: Option<NamespaceMembership>,
-    pub dependency_file: PathBuf,
     pub dependency: Option<NamespaceMembership>,
     pub reason: ViolationReason,
     pub metadata: Dependency,
@@ -67,7 +66,6 @@ pub(super) fn resolve_violations(
             violations.push(Violation {
                 source_file: edge.source.clone(),
                 source: edge.source_namespaces.as_option(),
-                dependency_file: edge.dependency.clone(),
                 dependency: edge.dependency_namespaces.as_option(),
                 reason,
                 metadata: edge.dependency_metadata.clone(),

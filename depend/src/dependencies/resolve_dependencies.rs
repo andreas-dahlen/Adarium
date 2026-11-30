@@ -5,26 +5,101 @@ use std::{
 
 use oxc_resolver::{ResolveOptions, Resolver};
 
-use crate::dependencies::{process_source::Dependency, project_source::ProjectSourceData};
+use crate::dependencies::{
+    classify_specifier::{SpecifierForm, classify_specifier},
+    lexical_target::lexical_target,
+    process_source::{Dependency, is_source_file},
+    project_source::ProjectSourceData,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedDependency {
     pub dependency: Dependency,
-    pub resolved_path: PathBuf,
+    /// The file the import resolves to, or `None` when the relative import
+    /// could not be resolved to any file.
+    pub resolved: Option<ResolvedTarget>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTarget {
+    /// Project-relative path of the resolved source file.
+    pub path: PathBuf,
+    /// How the specifier was written relative to `path`. `None` when the
+    /// resolution matches none of the known forms (for example because the
+    /// resolver followed a symlink).
+    pub form: Option<SpecifierForm>,
+}
+
+/// A relative import that leaves the project being analysed. It is not a
+/// graph edge and takes no part in namespace analysis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutOfScopeImport {
+    pub source: PathBuf,
+    pub dependency: Dependency,
+    pub reason: OutOfScopeReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutOfScopeReason {
+    OutsideRoot,
+    /// The import points into this excluded path (relative to the root).
+    ExcludedPath(PathBuf),
+}
+
+pub(super) struct FileResolution {
+    pub dependencies: Vec<ResolvedDependency>,
+    pub out_of_scope: Vec<OutOfScopeImport>,
+}
+
+pub(super) struct ProjectResolution {
+    pub dependencies: HashMap<PathBuf, Vec<ResolvedDependency>>,
+    pub out_of_scope: Vec<OutOfScopeImport>,
+}
+
+/// Extensions appended to extensionless specifiers, in priority order.
+pub(super) const EXTENSIONS: &[&str] =
+    &[".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
+
+/// TypeScript-style substitution: a specifier naming the emitted JavaScript
+/// file resolves to its TypeScript source. The original extension comes last
+/// so plain JavaScript files still resolve.
+pub(super) const EXTENSION_ALIASES: &[(&str, &[&str])] = &[
+    (".js", &[".ts", ".tsx", ".js", ".jsx"]),
+    (".jsx", &[".tsx", ".jsx"]),
+    (".mjs", &[".mts", ".mjs"]),
+    (".cjs", &[".cts", ".cjs"]),
+];
+
+/// Extensions of files that are never graph nodes. An unresolved import with
+/// one of these extensions is ignored, like a resolved one would be.
+const KNOWN_NON_SOURCE_EXTENSIONS: &[&str] = &[
+    "css", "scss", "sass", "less", "styl", //
+    "json", "json5", "yaml", "yml", "toml", "csv", "xml", "txt", "md", "mdx", "graphql",
+    "gql", //
+    "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", //
+    "woff", "woff2", "ttf", "otf", "eot", //
+    "mp3", "mp4", "wav", "webm", "ogg", //
+    "wasm", "html", "vue", "svelte", "astro",
+];
 
 fn create_resolver() -> Resolver {
     let options = ResolveOptions {
-        extensions: vec![
-            ".ts".into(),
-            ".tsx".into(),
-            ".js".into(),
-            ".jsx".into(),
-            ".mts".into(),
-            ".cts".into(),
-            ".mjs".into(),
-            ".cjs".into(),
-        ],
+        extensions: EXTENSIONS
+            .iter()
+            .map(|extension| extension.to_string())
+            .collect(),
+        extension_alias: EXTENSION_ALIASES
+            .iter()
+            .map(|(extension, candidates)| {
+                (
+                    extension.to_string(),
+                    candidates
+                        .iter()
+                        .map(|candidate| candidate.to_string())
+                        .collect(),
+                )
+            })
+            .collect(),
         ..ResolveOptions::default()
     };
 
@@ -36,7 +111,7 @@ pub(super) fn resolve_file_dependencies(
     source_path: &Path,
     dependencies: &[Dependency],
     excluded_paths: &[PathBuf],
-) -> Vec<ResolvedDependency> {
+) -> FileResolution {
     let resolver = create_resolver();
     resolve_dependencies_for_file(root, source_path, dependencies, excluded_paths, &resolver)
 }
@@ -45,12 +120,15 @@ pub(super) fn resolve_dependencies(
     root: &Path,
     project_data: &ProjectSourceData,
     excluded_paths: &[PathBuf],
-) -> HashMap<PathBuf, Vec<ResolvedDependency>> {
+) -> ProjectResolution {
     let resolver = create_resolver();
-    let mut dependencies: HashMap<PathBuf, Vec<ResolvedDependency>> = HashMap::new();
+    let mut resolution = ProjectResolution {
+        dependencies: HashMap::new(),
+        out_of_scope: Vec::new(),
+    };
 
     for (path, data) in &project_data.files {
-        let resolved = resolve_dependencies_for_file(
+        let mut file = resolve_dependencies_for_file(
             root,
             path,
             &data.dependencies,
@@ -58,12 +136,16 @@ pub(super) fn resolve_dependencies(
             &resolver,
         );
 
-        if !resolved.is_empty() {
-            dependencies.insert(path.clone(), resolved);
+        if !file.dependencies.is_empty() {
+            resolution
+                .dependencies
+                .insert(path.clone(), file.dependencies);
         }
+
+        resolution.out_of_scope.append(&mut file.out_of_scope);
     }
 
-    dependencies
+    resolution
 }
 
 fn resolve_dependencies_for_file(
@@ -72,14 +154,27 @@ fn resolve_dependencies_for_file(
     dependencies: &[Dependency],
     excluded_paths: &[PathBuf],
     resolver: &Resolver,
-) -> Vec<ResolvedDependency> {
-    let mut resolved_dependencies = Vec::new();
+) -> FileResolution {
+    let mut resolution = FileResolution {
+        dependencies: Vec::new(),
+        out_of_scope: Vec::new(),
+    };
 
     let Some(parent) = source_path.parent() else {
-        return resolved_dependencies;
+        return resolution;
     };
 
     let base_directory = root.join(parent);
+
+    let mut out_of_scope = |dependency: &Dependency, reason: OutOfScopeReason| {
+        resolution.out_of_scope.push(OutOfScopeImport {
+            source: source_path.to_path_buf(),
+            dependency: dependency.clone(),
+            reason,
+        });
+    };
+
+    let mut resolved_dependencies = Vec::new();
 
     for dependency in dependencies {
         if !dependency.source.starts_with('.') {
@@ -87,18 +182,24 @@ fn resolve_dependencies_for_file(
         }
 
         match resolver.resolve(&base_directory, &dependency.source) {
-            Ok(resolution) => {
-                let absolute_path = resolution.path();
+            Ok(resolved) => {
+                let absolute_path = resolved.path();
+
+                // The graph only contains supported source files; other
+                // files are ignored wherever they are.
+                if !is_source_file(absolute_path) {
+                    continue;
+                }
 
                 let Ok(relative_path) = absolute_path.strip_prefix(root) else {
+                    out_of_scope(dependency, OutOfScopeReason::OutsideRoot);
                     continue;
                 };
 
-                // Excluded subtrees are treated like paths outside the root.
-                if excluded_paths
-                    .iter()
-                    .any(|excluded| relative_path.starts_with(excluded))
-                {
+                // Excluded subtrees are outside the project, like paths
+                // outside the root.
+                if let Some(reason) = excluded_reason(relative_path, excluded_paths) {
+                    out_of_scope(dependency, reason);
                     continue;
                 }
 
@@ -108,23 +209,83 @@ fn resolve_dependencies_for_file(
                     continue;
                 }
 
+                let form = classify_specifier(parent, &dependency.source, &resolved_path);
+
+                if form.is_none() {
+                    log::debug!(
+                        "Could not classify import '{}' from '{}' resolving to '{}'",
+                        dependency.source,
+                        source_path.display(),
+                        resolved_path.display()
+                    );
+                }
+
                 resolved_dependencies.push(ResolvedDependency {
                     dependency: dependency.clone(),
-                    resolved_path,
+                    resolved: Some(ResolvedTarget {
+                        path: resolved_path,
+                        form,
+                    }),
                 });
             }
             Err(error) => {
-                log::warn!(
+                if has_known_non_source_extension(&dependency.source) {
+                    log::debug!(
+                        "Ignoring unresolved import '{}' from '{}': {}",
+                        dependency.source,
+                        source_path.display(),
+                        error
+                    );
+                    continue;
+                }
+
+                let reason = match lexical_target(parent, &dependency.source) {
+                    None => Some(OutOfScopeReason::OutsideRoot),
+                    Some(target) => excluded_reason(&target, excluded_paths),
+                };
+
+                if let Some(reason) = reason {
+                    out_of_scope(dependency, reason);
+                    continue;
+                }
+
+                log::debug!(
                     "Could not resolve import '{}' from '{}': {}",
                     dependency.source,
                     source_path.display(),
                     error
                 );
+
+                resolved_dependencies.push(ResolvedDependency {
+                    dependency: dependency.clone(),
+                    resolved: None,
+                });
             }
         }
     }
 
-    resolved_dependencies
+    resolution.dependencies = resolved_dependencies;
+    resolution
+}
+
+fn excluded_reason(relative_path: &Path, excluded_paths: &[PathBuf]) -> Option<OutOfScopeReason> {
+    excluded_paths
+        .iter()
+        .find(|excluded| relative_path.starts_with(excluded))
+        .map(|excluded| OutOfScopeReason::ExcludedPath(excluded.clone()))
+}
+
+fn has_known_non_source_extension(specifier: &str) -> bool {
+    let path = specifier.split(['?', '#']).next().unwrap_or_default();
+
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            KNOWN_NON_SOURCE_EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
 }
 
 #[cfg(test)]
@@ -197,54 +358,104 @@ mod tests {
         }
     }
 
+    fn resolve(
+        root: &Path,
+        source: &str,
+        specifiers: &[&str],
+        excluded_paths: &[&str],
+    ) -> FileResolution {
+        let dependencies: Vec<_> = specifiers.iter().map(|s| create_dependency(s)).collect();
+        let excluded_paths: Vec<_> = excluded_paths.iter().map(PathBuf::from).collect();
+
+        resolve_file_dependencies(root, Path::new(source), &dependencies, &excluded_paths)
+    }
+
+    fn resolved_paths(resolved: &[ResolvedDependency]) -> Vec<(&str, Option<&Path>)> {
+        resolved
+            .iter()
+            .map(|dependency| {
+                (
+                    dependency.dependency.source.as_str(),
+                    dependency
+                        .resolved
+                        .as_ref()
+                        .map(|target| target.path.as_path()),
+                )
+            })
+            .collect()
+    }
+
+    fn resolved_forms(resolved: &[ResolvedDependency]) -> Vec<(&str, Option<SpecifierForm>)> {
+        resolved
+            .iter()
+            .map(|dependency| {
+                (
+                    dependency.dependency.source.as_str(),
+                    dependency.resolved.as_ref().and_then(|target| target.form),
+                )
+            })
+            .collect()
+    }
+
+    fn out_of_scope(imports: &[OutOfScopeImport]) -> Vec<(&str, OutOfScopeReason)> {
+        imports
+            .iter()
+            .map(|import| (import.dependency.source.as_str(), import.reason.clone()))
+            .collect()
+    }
+
+    fn excluded(path: &str) -> OutOfScopeReason {
+        OutOfScopeReason::ExcludedPath(PathBuf::from(path))
+    }
+
     #[test]
     fn resolves_relative_imports() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let project_data = create_project_source_data(root);
 
-        let dependencies = resolve_dependencies(root, &project_data, &[]);
+        let resolution = resolve_dependencies(root, &project_data, &[]);
 
-        let resolved = dependencies.get(Path::new("src/main.ts")).unwrap();
+        let resolved = resolution
+            .dependencies
+            .get(Path::new("src/main.ts"))
+            .unwrap();
 
-        assert_eq!(resolved.len(), 2);
-
-        assert_eq!(resolved[0].dependency.source, "./utils/date");
         assert_eq!(
-            resolved[0].resolved_path,
-            PathBuf::from("src/utils/date.ts")
+            resolved_paths(resolved),
+            vec![
+                ("./utils/date", Some(Path::new("src/utils/date.ts"))),
+                (
+                    "./components/Button",
+                    Some(Path::new("src/components/Button.tsx"))
+                ),
+            ]
         );
-
-        assert_eq!(resolved[1].dependency.source, "./components/Button");
-        assert_eq!(
-            resolved[1].resolved_path,
-            PathBuf::from("src/components/Button.tsx")
-        );
+        assert!(resolution.out_of_scope.is_empty());
     }
 
     #[test]
     fn resolves_single_file_dependencies() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let project_data = create_project_source_data(root);
+        create_project_source_data(root);
 
-        let file_data = project_data.files.get(Path::new("src/main.ts")).unwrap();
-
-        let resolved =
-            resolve_file_dependencies(root, Path::new("src/main.ts"), &file_data.dependencies, &[]);
-
-        assert_eq!(resolved.len(), 2);
-
-        assert_eq!(resolved[0].dependency.source, "./utils/date");
-        assert_eq!(
-            resolved[0].resolved_path,
-            PathBuf::from("src/utils/date.ts")
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &["./utils/date", "./components/Button", "vue"],
+            &[],
         );
 
-        assert_eq!(resolved[1].dependency.source, "./components/Button");
         assert_eq!(
-            resolved[1].resolved_path,
-            PathBuf::from("src/components/Button.tsx")
+            resolved_paths(&resolution.dependencies),
+            vec![
+                ("./utils/date", Some(Path::new("src/utils/date.ts"))),
+                (
+                    "./components/Button",
+                    Some(Path::new("src/components/Button.tsx"))
+                ),
+            ]
         );
     }
 
@@ -261,30 +472,70 @@ mod tests {
             },
         );
 
-        let dependencies = resolve_dependencies(root, &project_data, &[]);
+        let resolution = resolve_dependencies(root, &project_data, &[]);
 
-        assert!(dependencies.is_empty());
+        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.out_of_scope.is_empty());
     }
 
     #[test]
-    fn ignores_imports_into_excluded_paths() {
+    fn reports_resolved_imports_into_excluded_paths_as_out_of_scope() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let project_data = create_project_source_data(root);
 
-        let dependencies = resolve_dependencies(root, &project_data, &[PathBuf::from("src/utils")]);
+        let resolution = resolve_dependencies(root, &project_data, &[PathBuf::from("src/utils")]);
 
-        let resolved = dependencies.get(Path::new("src/main.ts")).unwrap();
+        let resolved = resolution
+            .dependencies
+            .get(Path::new("src/main.ts"))
+            .unwrap();
 
-        assert_eq!(resolved.len(), 1);
         assert_eq!(
-            resolved[0].resolved_path,
-            PathBuf::from("src/components/Button.tsx")
+            resolved_paths(resolved),
+            vec![(
+                "./components/Button",
+                Some(Path::new("src/components/Button.tsx"))
+            )]
+        );
+        assert_eq!(
+            out_of_scope(&resolution.out_of_scope),
+            vec![("./utils/date", excluded("src/utils"))]
+        );
+        assert_eq!(
+            resolution.out_of_scope[0].source,
+            PathBuf::from("src/main.ts")
         );
     }
 
     #[test]
-    fn ignores_unresolved_imports() {
+    fn reports_resolved_imports_outside_the_project_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        create_project_source_data(&root);
+
+        let shared = temp.path().join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("x.ts"), "").unwrap();
+        std::fs::write(shared.join("styles.css"), "").unwrap();
+
+        let resolution = resolve(
+            &root,
+            "src/main.ts",
+            &["../../shared/x.ts", "../../shared/styles.css"],
+            &[],
+        );
+
+        assert!(resolution.dependencies.is_empty());
+        // Non-source files are ignored wherever they are.
+        assert_eq!(
+            out_of_scope(&resolution.out_of_scope),
+            vec![("../../shared/x.ts", OutOfScopeReason::OutsideRoot)]
+        );
+    }
+
+    #[test]
+    fn keeps_unresolved_imports() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut project_data = create_project_source_data(root);
@@ -292,12 +543,305 @@ mod tests {
         project_data.files.insert(
             PathBuf::from("src/main.ts"),
             FileData {
-                dependencies: vec![create_dependency("./missing")],
+                dependencies: vec![
+                    create_dependency("./missing"),
+                    create_dependency("./missing.js"),
+                    create_dependency("./missing.service"),
+                ],
             },
         );
 
-        let dependencies = resolve_dependencies(root, &project_data, &[]);
+        let resolution = resolve_dependencies(root, &project_data, &[]);
 
-        assert!(dependencies.is_empty());
+        let resolved = resolution
+            .dependencies
+            .get(Path::new("src/main.ts"))
+            .unwrap();
+
+        assert_eq!(
+            resolved_paths(resolved),
+            vec![
+                ("./missing", None),
+                ("./missing.js", None),
+                ("./missing.service", None),
+            ]
+        );
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn ignores_unresolved_non_source_imports() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &[
+                "./missing.css",
+                "./icon.SVG?react",
+                "./data.json#fragment",
+                // Non-source is checked before scope.
+                "../../outside/missing.css",
+            ],
+            &[],
+        );
+
+        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn reports_unresolved_imports_outside_the_project_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &[
+                // One level above the root.
+                "../../missing.js",
+                // Leaves the root, then re-enters a same-named folder lexically.
+                "../../outside/src/missing.js",
+            ],
+            &[],
+        );
+
+        assert!(resolution.dependencies.is_empty());
+        assert_eq!(
+            out_of_scope(&resolution.out_of_scope),
+            vec![
+                ("../../missing.js", OutOfScopeReason::OutsideRoot),
+                (
+                    "../../outside/src/missing.js",
+                    OutOfScopeReason::OutsideRoot
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_unresolved_imports_into_nested_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        // `src/utils` is a nested project, passed as an excluded path.
+        let resolution = resolve(
+            root,
+            "src/components/Button.tsx",
+            &["../utils/missing.js", "../utils", "./missing.js"],
+            &["src/utils"],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![("./missing.js", None)]
+        );
+        // `../utils` resolves (to nothing inside the excluded path) or not;
+        // either way it points into the nested project.
+        assert_eq!(
+            out_of_scope(&resolution.out_of_scope),
+            vec![
+                ("../utils/missing.js", excluded("src/utils")),
+                ("../utils", excluded("src/utils")),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_unresolved_parent_imports_inside_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        let resolution = resolve(
+            root,
+            "src/components/Button.tsx",
+            &["../missing.js", "../../missing.js", "./../utils/./missing"],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![
+                ("../missing.js", None),
+                ("../../missing.js", None),
+                ("./../utils/./missing", None),
+            ]
+        );
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn substitutes_typescript_extensions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        for file in ["a.ts", "b.tsx", "c.tsx", "d.mts", "e.cts", "plain.js"] {
+            std::fs::write(root.join("src").join(file), "").unwrap();
+        }
+
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &[
+                "./a.js",
+                "./b.js",
+                "./c.jsx",
+                "./d.mjs",
+                "./e.cjs",
+                "./plain.js",
+            ],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![
+                ("./a.js", Some(Path::new("src/a.ts"))),
+                ("./b.js", Some(Path::new("src/b.tsx"))),
+                ("./c.jsx", Some(Path::new("src/c.tsx"))),
+                ("./d.mjs", Some(Path::new("src/d.mts"))),
+                ("./e.cjs", Some(Path::new("src/e.cts"))),
+                ("./plain.js", Some(Path::new("src/plain.js"))),
+            ]
+        );
+        assert_eq!(
+            resolved_forms(&resolution.dependencies),
+            vec![
+                ("./a.js", Some(SpecifierForm::Substituted)),
+                ("./b.js", Some(SpecifierForm::Substituted)),
+                ("./c.jsx", Some(SpecifierForm::Substituted)),
+                ("./d.mjs", Some(SpecifierForm::Substituted)),
+                ("./e.cjs", Some(SpecifierForm::Substituted)),
+                ("./plain.js", Some(SpecifierForm::Exact)),
+            ]
+        );
+    }
+
+    #[test]
+    fn classifies_resolved_imports() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        std::fs::write(root.join("src/utils/index.ts"), "").unwrap();
+
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &[
+                "./utils/date.ts",
+                "./utils/date.js",
+                "./utils/date",
+                "./utils",
+                "./components/Button.tsx",
+                "./components/Button",
+                "./missing",
+            ],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_forms(&resolution.dependencies),
+            vec![
+                ("./utils/date.ts", Some(SpecifierForm::Exact)),
+                ("./utils/date.js", Some(SpecifierForm::Substituted)),
+                ("./utils/date", Some(SpecifierForm::Inferred)),
+                ("./utils", Some(SpecifierForm::DirectoryIndex)),
+                ("./components/Button.tsx", Some(SpecifierForm::Exact)),
+                ("./components/Button", Some(SpecifierForm::Inferred)),
+                // Unresolved imports have no target, so no form.
+                ("./missing", None),
+            ]
+        );
+        assert!(resolution.dependencies[6].resolved.is_none());
+    }
+
+    #[test]
+    fn ignores_self_imports() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &["./main.ts", "./main", "../src/main.js"],
+            &[],
+        );
+
+        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leaves_symlinked_resolutions_unclassified() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        std::fs::write(root.join("src/real.ts"), "").unwrap();
+        std::os::unix::fs::symlink("real.ts", root.join("src/link.ts")).unwrap();
+
+        let resolution = resolve(root, "src/main.ts", &["./link.ts"], &[]);
+
+        // The resolver follows the symlink, so the specifier names a different
+        // file than the resolved one and matches no form. The policy then
+        // exempts it (see `specifiers`).
+        assert_eq!(
+            resolution.dependencies[0].resolved,
+            Some(ResolvedTarget {
+                path: PathBuf::from("src/real.ts"),
+                form: None,
+            })
+        );
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn prefers_typescript_source_over_javascript() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        std::fs::write(root.join("src/both.ts"), "").unwrap();
+        std::fs::write(root.join("src/both.js"), "").unwrap();
+
+        let resolution = resolve(root, "src/main.ts", &["./both.js"], &[]);
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![("./both.js", Some(Path::new("src/both.ts")))]
+        );
+    }
+
+    #[test]
+    fn ignores_imports_of_non_source_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        std::fs::write(root.join("src/styles.css"), "").unwrap();
+        std::fs::write(root.join("src/data.json"), "{}").unwrap();
+
+        let resolution = resolve(
+            root,
+            "src/main.ts",
+            &["./styles.css", "./data.json", "./utils/date"],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![("./utils/date", Some(Path::new("src/utils/date.ts")))]
+        );
+        assert!(resolution.out_of_scope.is_empty());
     }
 }

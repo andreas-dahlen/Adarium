@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-const CONFIG_FILE_NAME: &str = "depend.json";
+use crate::config::CONFIG_FILE_NAME;
 
 /// A project discovered under the workspace root.
 ///

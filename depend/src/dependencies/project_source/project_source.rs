@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::dependencies::{
-    process_source::{FileData, process_source},
+    process_source::{FileData, is_source_file, process_source},
     project_source::gather_paths::gather_paths,
 };
 
@@ -17,6 +17,8 @@ pub struct ProjectSourceData {
     pub folders: Vec<PathBuf>,
 }
 
+/// Only supported source files become entries in `files`; other files are
+/// neither read nor part of the graph.
 pub(super) fn build_project_source_data(
     root: &Path,
     exclusions: &[&str],
@@ -29,7 +31,7 @@ pub(super) fn build_project_source_data(
         folders: paths.folders,
     };
 
-    for path in paths.files {
+    for path in paths.files.into_iter().filter(|path| is_source_file(path)) {
         match process_file(root, &path) {
             Ok(data) => {
                 project_data.files.insert(path, data);
@@ -48,4 +50,50 @@ fn process_file(root: &Path, relative_path: &Path) -> io::Result<FileData> {
     let source = std::fs::read_to_string(absolute_path)?;
 
     Ok(process_source(&source, relative_path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn includes_only_source_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        fs::create_dir_all(root.join("src")).unwrap();
+        for file in [
+            "src/a.js",
+            "src/b.jsx",
+            "src/c.ts",
+            "src/d.tsx",
+            "src/e.mjs",
+            "src/f.cts",
+            "src/styles.css",
+            "src/data.json",
+            "README.md",
+        ] {
+            fs::write(root.join(file), "").unwrap();
+        }
+
+        let project_data = build_project_source_data(root, &[], &[]).unwrap();
+
+        let mut files: Vec<_> = project_data.files.keys().cloned().collect();
+        files.sort();
+
+        assert_eq!(
+            files,
+            [
+                "src/a.js",
+                "src/b.jsx",
+                "src/c.ts",
+                "src/d.tsx",
+                "src/e.mjs",
+                "src/f.cts"
+            ]
+            .map(PathBuf::from)
+        );
+        assert_eq!(project_data.folders, vec![PathBuf::from("src")]);
+    }
 }

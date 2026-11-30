@@ -1,0 +1,76 @@
+{
+  "folders": [],
+  "files": [
+    {
+      "namespace": "src/config/getPlatform.ts",
+      "patterns": [
+        "src/config/getPlatform.ts"
+      ]
+    },
+    {
+      "namespace": "src/config/resolveSettings.ts",
+      "patterns": [
+        "src/config/resolveSettings.ts"
+      ]
+    },
+    {
+      "namespace": "src/extension.ts",
+      "patterns": [
+        "src/extension.ts"
+      ]
+    },
+    {
+      "namespace": "src/lsp/languageClient.ts",
+      "patterns": [
+        "src/lsp/languageClient.ts"
+      ]
+    },
+    {
+      "namespace": "src/test/extension.test.ts",
+      "patterns": [
+        "src/test/extension.test.ts"
+      ]
+    },
+    {
+      "namespace": "src/test/resolveSettings.test.ts",
+      "patterns": [
+        "src/test/resolveSettings.test.ts"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "namespaces": [
+        "src/config/resolveSettings.ts"
+      ],
+      "allowImports": [
+        "src/config/getPlatform.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/extension.ts"
+      ],
+      "allowImports": [
+        "src/config/resolveSettings.ts",
+        "src/lsp/languageClient.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/test/extension.test.ts"
+      ],
+      "allowImports": [
+        "src/extension.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/test/resolveSettings.test.ts"
+      ],
+      "allowImports": [
+        "src/config/resolveSettings.ts"
+      ]
+    }
+  ]
+}

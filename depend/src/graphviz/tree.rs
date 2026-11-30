@@ -43,10 +43,15 @@ pub(super) fn create_tree(graph: &DependencyGraph) -> String {
 
     // Dependency relationships
     for edge in &graph.edges {
+        // Unresolved imports have no target node to draw.
+        let Some(dependency) = edge.dependency.resolved.as_ref().map(|target| &target.path) else {
+            continue;
+        };
+
         output.push_str(&format!(
             "    \"{}\" -> \"{}\" [color=blue, style=dashed, constraint=false];\n",
             edge.source.display(),
-            edge.dependency.resolved_path.display()
+            dependency.display()
         ));
     }
 

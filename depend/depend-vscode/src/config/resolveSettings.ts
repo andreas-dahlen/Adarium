@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import * as vscode from 'vscode'
 
-import { getPlatform } from './getPlatform.js'
+import { getPlatform } from './getPlatform.ts'
 
 export function createSettingsResolver(
   context: vscode.ExtensionContext,

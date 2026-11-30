@@ -39,20 +39,20 @@ impl Backend {
             return;
         };
 
-        let violations = match analyze_project_file(
+        let analysis = match analyze_project_file(
             &project.root,
             relative_path,
             text,
             &project.config,
             &project.nested_roots,
         ) {
-            Ok(violations) => violations,
+            Ok(analysis) => analysis,
             Err(error) => {
                 log::error!("Failed to analyze document: {error}");
                 return;
             }
         };
 
-        publish_violations(&self.client, uri, &violations, version).await;
+        publish_violations(&self.client, uri, &analysis, version).await;
     }
 }

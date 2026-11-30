@@ -1,0 +1,51 @@
+{
+  "name": "depend-frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "vitest",
+    "test:ui": "vitest --ui",
+    "dev": "vite",
+    "type": "tsc -b --noEmit",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "coverage": "vitest run --coverage",
+    "lint": "oxlint && eslint && stylelint",
+    "eslint": "eslint .",
+    "oxlint": "oxlint",
+    "stylelint": "stylelint \"src/**/*.css\"",
+    "knip": "knip"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.3",
+    "solid-js": "^2.0.3",
+    "clsx": "^2.1.1",
+    "dasx": "workspace:*"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@types/node": "^26.6.6",
+    "@vitejs/devtools": "^0.8.3",
+    "@vitejs/devtools-oxc": "^0.8.3",
+    "@vitejs/devtools-rolldown": "^0.8.3",
+    "@vitejs/devtools-vite": "^0.8.3",
+    "@vitejs/devtools-vitest": "^0.8.3",
+    "@vitest/ui": "^5.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
+    "oxlint": "^1.95.0",
+    "eslint": "^10.15.0",
+    "eslint-import-resolver-typescript": "^4.4.5",
+    "eslint-plugin-import-x": "^4.18.1",
+    "eslint-plugin-oxlint": "^1.95.0",
+    "lint": "workspace:*",
+    "oxlint-tsgolint": "^7.0.2009",
+    "stylelint": "^17.16.0",
+    "stylelint-config-css-modules": "^4.6.0",
+    "stylelint-config-standard": "^40.0.0",
+    "knip": "^6.48.0"
+  }
+}
