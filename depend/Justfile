@@ -1,5 +1,9 @@
-build-vscode:
-    bash scripts/package-vscode.sh
+# Native builds only; this names the output directory, it does not cross-compile.
+platform := "linux-x64"
+
+# Stage the distribution into depend-vscode/bin/<platform>/ and bundle the extension.
+build-vscode: dist
+    bash scripts/package-vscode.sh '{{platform}}'
     cd depend-vscode && pnpm run build
 
 package-vscode: build-vscode
@@ -10,3 +14,19 @@ install-extension: package-vscode
 
 build:
     cargo build
+
+# Vite dev server with HMR; no production build needed.
+dev-frontend:
+    cd depend-frontend && pnpm run dev
+
+# Production frontend build into staging/ (served directly by debug `cargo run -- config-server`).
+build-frontend:
+    cd depend-frontend && pnpm run build
+
+# Release build of the Rust executable only (native; no cross-compilation).
+build-release:
+    cargo build --release
+
+# Editor-neutral distribution: target/dist/<platform>/{depend, frontend/}.
+dist: build-frontend build-release
+    bash scripts/assemble-dist.sh '{{platform}}'

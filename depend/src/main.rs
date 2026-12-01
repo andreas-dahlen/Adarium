@@ -2,6 +2,8 @@
 mod cli;
 #[path = "config/config.rs"]
 mod config;
+#[path = "config_server/config_server.rs"]
+mod config_server;
 #[path = "dependencies/dependencies.rs"]
 mod dependencies;
 #[path = "graphviz/graphviz.rs"]
@@ -50,6 +52,7 @@ async fn main() -> std::process::ExitCode {
 
     let root = config.root;
     let command = config.command;
+    let port = config.port;
 
     let result: Result<ExitCode, Box<dyn std::error::Error + Send + Sync>> = async {
         match command.as_str() {
@@ -128,6 +131,16 @@ async fn main() -> std::process::ExitCode {
             }
             "lsp" => {
                 lsp::lsp_start(&root, &exclusions).await;
+
+                Ok(ExitCode::SUCCESS)
+            }
+            "config-server" => {
+                config_server::serve_config_server(port, false).await?;
+
+                Ok(ExitCode::SUCCESS)
+            }
+            "config" => {
+                config_server::serve_config_server(port, true).await?;
 
                 Ok(ExitCode::SUCCESS)
             }

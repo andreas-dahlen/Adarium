@@ -1,6 +1,6 @@
 # depend
 
-`depend` is a Rust linter for import dependencies and architectural direction in JS/TS projects. It parses imports, builds a file dependency graph, assigns files to the namespaces declared in `depend.json`, and reports imports the rules don't allow. Results can be shown on the CLI, in Graphviz output, or in VS Code through an LSP server and the `depend-vscode` extension.
+`depend` is a Rust linter for import dependencies and architectural direction in JS/TS projects. It parses imports, builds a file dependency graph, assigns files to the namespaces declared in `depend.json`, and reports imports the rules don't allow. Results can be shown on the CLI, in Graphviz output, or in VS Code through an LSP server and the `depend-vscode` extension. `depend config-server` serves the `depend-frontend` web app and its `/api` over local HTTP.
 
 The project is deliberately made of small, composable functions, not a framework. Keep it that way.
 
@@ -36,6 +36,7 @@ dependencies ──DependencyGraph──▶ namespaces ──NamespaceDependency
 | `project/` | Putting the stages together for one project: the whole project, a single document, or initialising a new `depend.json` (`init_project`). Both analysis entry points return a `ProjectAnalysis` (violations, scope warnings, specifier warnings). | Hold stage logic itself. |
 | `cli/`, `graphviz/` | Presentation of violations, warnings and the graph. | Hold analysis logic. |
 | `lsp/` | LSP lifecycle, project/config state per workspace, mapping violations and warnings to diagnostics. | Reimplement analysis. Call into `project/`. |
+| `config_server/` | The `config-server` HTTP lifecycle (bind, readiness line, graceful shutdown), finding the built frontend, serving it, and the `/api` router. | Hold analysis or config logic. API handlers are adapters that call into `project/` and `config/`. |
 | `main.rs` | Command dispatch, exit codes, logger setup. Only rule violations and analysis failures decide the `analyze-rules` exit code; warnings never do. | Grow analysis logic. |
 
 ### `depend init`
@@ -48,6 +49,39 @@ dependencies ──DependencyGraph──▶ namespaces ──NamespaceDependency
 - The LSP and the extension don't use `init`.
 
 A project is the directory that contains a `depend.json`. Both the CLI and the LSP discover projects through `project::discover_projects`, which uses `recurse` (a local crate at `~/dev/rust-libs/recurse`) to find every `depend.json` under `--root` and records each project's nested project roots. Read `recurse`'s source before you change how discovery works.
+
+### `depend config-server`
+
+`depend config-server [--root <dir>] [--port <0-65535>] [--verbose]` serves `depend-frontend` and the `/api` endpoints over HTTP until it is stopped. Like `lsp`, it is a standalone, long-running mode. It runs as its own process and shares no state with the LSP. `--root` and `--exclude` are accepted but unused until API endpoints need them. The extension doesn't start it yet.
+
+- It binds `127.0.0.1` only. `--port` defaults to `0`, which lets the OS pick a free port, so several instances never collide. An explicit port is bound exactly.
+- **Exit codes:**
+  - A port that is taken or not permitted exits `2` with `Application failed: could not bind 127.0.0.1:<port>: …`.
+  - An invalid `--port` value exits `2` with `Invalid arguments: …`.
+  - A graceful shutdown exits `0`.
+- **Readiness:** stdout carries exactly one line, `depend config-server listening on http://127.0.0.1:<port>`, with the actual port. It is flushed explicitly so a parent process reading a pipe gets it immediately. All logging goes to stderr.
+- **Shutdown:** Ctrl+C/SIGINT, or SIGTERM on Unix, shuts the server down gracefully.
+  - The signal handlers are registered with the OS *before* the readiness line is printed, so a signal sent as soon as the line is read is never lost.
+  - Keep that order. `tokio::signal::ctrl_c()` registers lazily and breaks it.
+- **Frontend lookup:** the frontend directory is resolved once at startup. It is the first of these that contains `index.html`:
+  1. `<executable dir>/frontend/`, the distribution layout that `just dist` assembles (see *Build and packaging*). On Linux a symlinked executable resolves to its real location.
+  2. `<CARGO_MANIFEST_DIR>/staging/`, Vite's output directory, in debug builds only.
+
+  The working directory is never searched. Rust never builds the frontend.
+- **No frontend:** the server still starts and serves the API. GET/HEAD frontend requests get `503` with an explanation, and a warning lists the directories checked. The warning is shown with `--verbose` or `RUST_LOG`.
+- **Routing:** `/api`, `/api/` and `/api/…` belong to `api_router` and never fall through to the frontend. There are no endpoints yet, so any of them returns a JSON `404` `{"error":"not found"}`, for every method. Every other path goes to the frontend:
+  - existing files are served;
+  - a missing path gets `index.html` only if it looks like a client-side route, otherwise a bare `404`. `frontend_routes::is_client_route` decides; see its tests. Missing `/assets/…`, paths with a file extension, `.`/`..` segments and undecodable paths all get `404`. It percent-decodes once and splits on `/` and `\`, the same way tower-http's `ServeDir` resolves files.
+  - non-GET/HEAD requests get `405`.
+- **Before adding an endpoint**, read the rules in `config_server/api_router.rs`. A per-launch token and a `Host` check are required before any endpoint that writes, and they are not implemented yet (see `docs/implementation/config-server.md`, *Future work*).
+
+### `depend config`
+
+`depend config` takes the same flags as `config-server`. It is the interactive variant: both call `serve_config_server(port, open_browser)`, with `false` for `config-server` and `true` for `config`. Binding, readiness line (unchanged wording), signals, shutdown, routing and exit codes are identical. Keep it to that one flag: there is no second startup path.
+
+- After the readiness line is flushed, `config_server::launch_browser` runs `xdg-open <url>`. Its stdin, stdout and stderr are null, so the stdout contract holds, and it runs in its own process group, so Ctrl+C stops only depend. It is never awaited on the serving path.
+- A launcher that can't be spawned or exits non-zero is logged at error level as `could not open a browser: …. Open <url> manually.` The server keeps running, and the exit code is unaffected. Non-Linux targets only log this.
+- `config-server` never opens a browser. Background callers (e.g. the extension) must use it, not `config`.
 
 ### Architectural invariants
 
@@ -81,7 +115,7 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
   - Fallible functions that cross a component boundary return `Result<T, Box<dyn std::error::Error + Send + Sync>>`. The `Send + Sync` is needed by rayon and tokio.
   - Inner helpers may return concrete error types and use `?`.
   - Problems with one file or one import are logged with `log::warn!` and skipped. They don't abort the run.
-- Logging uses `log` + `env_logger` (stderr). `--verbose` sets the level to debug. **Nothing on the LSP path may write to stdout**, because stdout is the JSON-RPC channel.
+- Logging uses `log` + `env_logger` (stderr). `--verbose` sets the level to debug. **Nothing on the LSP path may write to stdout**, because stdout is the JSON-RPC channel. `config-server` writes only its readiness line to stdout.
 - Unit tests go inline in `#[cfg(test)] mod tests` and use `tempfile` for filesystem fixtures. Integration tests in `tests/` drive the compiled binary (`CARGO_BIN_EXE_depend`). Add or update tests next to the behaviour you change.
 
 ## LSP and VS Code extension
@@ -107,12 +141,36 @@ Use the `Justfile` recipes rather than ad-hoc commands:
 
 | Recipe | Purpose |
 |---|---|
-| `just build` | Debug `cargo build`. |
-| `just build-vscode` | Runs `scripts/package-vscode.sh`, which does a release build and copies the binary into `depend-vscode/bin/linux-x64/`. Then bundles the extension with `pnpm run build`. |
+| `just build` | Debug `cargo build` of the Rust executable. Nx `depend:build` runs this. |
+| `just dev-frontend` | Vite dev server with HMR for `depend-frontend` (`pnpm run dev`). For development only. |
+| `just build-frontend` | Production frontend build (`pnpm run build` in `depend-frontend/`). Vite empties `staging/` and writes the build there. |
+| `just build-release` | Release `cargo build --release` of the native Rust executable only. |
+| `just dist` | `build-frontend` and `build-release`, then `scripts/assemble-dist.sh` → `target/dist/<platform>/{depend, frontend/}`. The complete, editor-neutral distribution. |
+| `just build-vscode` | `dist`, then `scripts/package-vscode.sh` copies `target/dist/<platform>/` into `depend-vscode/bin/<platform>/`. Then bundles the extension with `pnpm run build` in `depend-vscode/`. |
 | `just package-vscode` | `build-vscode`, then `vsce package` → `depend-vscode/depend-vscode-0.0.1.vsix`. |
-| `just install-extension` | `package-vscode`, then installs the `.vsix` into VS Code. |
+| `just install-extension` | `package-vscode`, then installs the `.vsix` into VS Code. Nx `depend:install-extension` runs this. |
 
+Pipeline: `install-extension → package-vscode → build-vscode → dist → build-frontend + build-release`. `build` and `dev-frontend` are standalone.
+
+- **Who owns what:**
+  - The frontend's package scripts build the frontend.
+  - Cargo builds the Rust executable.
+  - `scripts/` only assemble and copy; they never build.
+  - The Justfile only orchestrates.
+
+  Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They build their output in a temporary sibling directory and then swap it in, so a failure leaves the previous output intact and nothing else is touched. Keep build logic out of the scripts and the Justfile.
+- `target/dist/<platform>/` mirrors `config-server`'s release frontend lookup (`<executable dir>/frontend/`). Change `assemble-dist.sh` and `config_server/resolve_frontend_dir.rs` together. `target/dist/` is inside Cargo's ignored `target/`.
+- **Native builds only; only `linux-x64` is supported.**
+  - The Justfile's `platform := "linux-x64"` names the output directories. It does not cross-compile: `build-release` builds for the host.
+  - Both scripts accept only platforms on an explicit allow-list, currently `linux-x64`, and reject anything else with exit `2` before building any path from it.
+  - `assemble-dist.sh` also refuses to run on a host that isn't Linux x86_64.
+  - Adding a platform needs both allow-lists, a real build for that target, and the extension's binary lookup (`bin/<process.platform>-<process.arch>/depend`).
+- **Runtime needs only the executable and its `frontend/` directory.** `config-server` serves pre-built static files. Node, pnpm and Vite are build and development tools only; the extension runs in VS Code's own extension host.
+- **Development workflow:**
+  - Frontend changes: `just dev-frontend` (Vite with HMR). It needs no production build and no Rust. The dev server doesn't proxy `/api` to `config-server` yet; that will be needed once endpoints exist.
+  - The production bundle against the server: `just build-frontend`, then `cargo run -- config-server`. Debug builds serve `staging/` directly, so `dist` isn't needed.
+  - The real release layout: `just dist`, then `target/dist/linux-x64/depend config-server`.
+- The extension ships the binary and frontend it was packaged with. After Rust changes that affect LSP behaviour, or after frontend changes, rebuild with `just build-vscode`, or the extension keeps running the old build.
+- `depend-vscode/bin/linux-x64/depend` is tracked in git, so every extension build rewrites it. The staged `bin/*/frontend/` is gitignored.
 - There is no Justfile recipe for tests or lints. Run `cargo test`, `cargo clippy` and `cargo fmt` directly. Nx (`project.json`) only wraps `build` and `install-extension`.
-- The extension ships the binary it was packaged with. After Rust changes that affect LSP behaviour, rebuild with `just build-vscode` or the extension keeps running the old binary.
-- Only `linux-x64` is staged today. If you add a platform, it has to be handled in both `package-vscode.sh` and the extension's binary lookup.
 - `build-graphviz` needs Graphviz `dot` on `PATH`.

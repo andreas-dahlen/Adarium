@@ -18,6 +18,9 @@ export default defineConfig({
 
   build: {
     outDir: '../staging',
+    // outDir is outside the Vite root, so Vite won't empty it unless told to.
+    // Without this, stale hashed assets accumulate and get packaged.
+    emptyOutDir: true,
     target: 'es2022',
     minify: true,
   },
