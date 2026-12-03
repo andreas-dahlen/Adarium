@@ -1,9 +1,11 @@
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use tokio::net::TcpListener;
 
+use super::api_router::ApiState;
 use super::create_router::create_router;
 use super::launch_browser::launch_browser;
 use super::resolve_frontend_dir::{find_frontend_dir, frontend_dir_candidates};
@@ -21,9 +23,14 @@ use super::resolve_frontend_dir::{find_frontend_dir, frontend_dir_candidates};
 ///
 /// The frontend directory is resolved once, here. A missing frontend is not
 /// an error: the server still starts, so the API stays usable.
+///
+/// `root` and `exclusions` (`--root`, `--exclude`) are handed to the API
+/// handlers, which use them to discover projects.
 pub async fn serve_config_server(
     port: u16,
     open_browser: bool,
+    root: PathBuf,
+    exclusions: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let candidates = frontend_dir_candidates();
     let frontend_dir = find_frontend_dir(&candidates);
@@ -58,7 +65,9 @@ pub async fn serve_config_server(
         launch_browser(&url);
     }
 
-    axum::serve(listener, create_router(frontend_dir.as_deref()))
+    let state = Arc::new(ApiState { root, exclusions });
+
+    axum::serve(listener, create_router(frontend_dir.as_deref(), state))
         .with_graceful_shutdown(shutdown)
         .await?;
 

@@ -590,3 +590,281 @@ async fn startup_analysis_publishes_warnings_without_opening_documents() {
         ]
     );
 }
+
+/// Every file under `src/` is in `app`, and `app` may import `app`.
+/// `src/main.ts` imports files in `src/generated/` (excluded only when asked)
+/// and in the default-excluded `src/dist/`, and an unreadable file.
+fn write_exclusion_fixture(root: &std::path::Path) {
+    write(
+        root,
+        "depend.json",
+        r#"{
+            "folders": [{ "namespace": "app", "patterns": ["src/**"] }],
+            "rules": [{ "namespaces": ["app"], "allowImports": ["app"] }]
+        }"#,
+    );
+    write(
+        root,
+        "src/main.ts",
+        concat!(
+            "import { a } from \"./generated/api\";\n",
+            "import { m } from \"./generated/missing\";\n",
+            "import { d } from \"./dist/bundle\";\n",
+            "import { b } from \"./bad\";\n",
+            "import { u } from \"./util\";\n",
+            "import { o } from \"../../outside\";\n",
+        ),
+    );
+    write(root, "src/util.ts", "import { gone } from \"./gone\";\n");
+    write(
+        root,
+        "src/generated/api.ts",
+        "import { u } from \"../util\";\nimport { z } from \"../../../outside\";\n",
+    );
+    write(
+        root,
+        "src/dist/bundle.ts",
+        "import { z } from \"./nowhere\";\n",
+    );
+    std::fs::write(root.join("src/bad.ts"), b"export const b = \"\xff\xfe\";\n").unwrap();
+}
+
+/// What one diagnostic is about: its 1-based line and whether it is a rule
+/// violation, a scope warning or a specifier warning.
+type Finding = (u64, String);
+
+fn category(code: &str) -> String {
+    match code {
+        "scope" | "specifier" => code.to_string(),
+        _ => "violation".to_string(),
+    }
+}
+
+/// The CLI's findings per file, parsed from its `depends(<code>)` blocks and
+/// checked against its summary line.
+fn cli_findings(
+    root: &std::path::Path,
+    args: &[&str],
+) -> std::collections::BTreeMap<String, Vec<Finding>> {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_depend"))
+        .args(["analyze-rules", "--root"])
+        .arg(root)
+        .args(args)
+        .output()
+        .expect("Failed to run depend");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    let mut findings: std::collections::BTreeMap<String, Vec<Finding>> = Default::default();
+    let mut code = None;
+    let (mut violations, mut warnings) = (0, 0);
+
+    for line in stdout.lines() {
+        if let Some(rest) = line.split("depends(").nth(1) {
+            code = Some(category(rest.split(')').next().unwrap()));
+        } else if let Some(rest) = line.split("╭─[").nth(1) {
+            let location = rest.trim_end_matches(']');
+            let mut parts = location.rsplitn(3, ':');
+            let (_column, line, file) = (parts.next(), parts.next(), parts.next());
+            let category = code.take().expect("location without a code");
+
+            if category == "violation" {
+                violations += 1;
+            } else {
+                warnings += 1;
+            }
+            findings
+                .entry(file.unwrap().to_string())
+                .or_default()
+                .push((line.unwrap().parse().unwrap(), category));
+        }
+    }
+
+    let expected_summary = match (violations, warnings) {
+        (0, 0) => None,
+        (violations, 0) => Some(format!("Found {violations} violations.")),
+        (violations, warnings) => Some(format!(
+            "Found {violations} violations, {warnings} warnings."
+        )),
+    };
+    assert_eq!(
+        stdout
+            .lines()
+            .find(|line| line.starts_with("Found "))
+            .map(str::to_string),
+        expected_summary,
+        "{stdout}"
+    );
+    assert_eq!(output.status.success(), violations == 0, "{stdout}");
+
+    for file_findings in findings.values_mut() {
+        file_findings.sort();
+    }
+    findings
+}
+
+/// Starts `depend lsp` with `args`, opens each of `files` with its on-disk
+/// text and returns the findings of the `didOpen` analysis (the single-document
+/// path). Startup publications carry no version, so they are never mistaken
+/// for the `didOpen` ones, which always publish, even an empty list.
+async fn did_open_findings(
+    root: &std::path::Path,
+    args: &[&str],
+    files: &[&str],
+) -> std::collections::BTreeMap<String, Vec<Finding>> {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .arg("lsp")
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .expect("Failed to start LSP server");
+
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "processId": null, "capabilities": {}, "rootUri": null }
+        }),
+    )
+    .await;
+    receive(&mut stdout).await;
+    send(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    )
+    .await;
+
+    let mut findings = std::collections::BTreeMap::new();
+    let version = 7;
+
+    for file in files {
+        let path = root.join(file);
+        // An editor sends decoded text, even for a file that isn't UTF-8.
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        let uri = format!("file://{}", path.display());
+
+        send(
+            &mut stdin,
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": "typescript",
+                        "version": version,
+                        "text": text
+                    }
+                }
+            }),
+        )
+        .await;
+
+        let wait = async {
+            loop {
+                let message = receive(&mut stdout).await;
+                if message["method"] == "textDocument/publishDiagnostics"
+                    && message["params"]["uri"] == uri
+                    && message["params"]["version"] == version
+                {
+                    return message["params"]["diagnostics"].as_array().unwrap().clone();
+                }
+            }
+        };
+        let diagnostics = tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+            .await
+            .expect("timed out waiting for didOpen diagnostics");
+
+        let mut file_findings: Vec<Finding> = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                (
+                    diagnostic["range"]["start"]["line"].as_u64().unwrap() + 1,
+                    category(diagnostic["code"].as_str().unwrap_or("")),
+                )
+            })
+            .collect();
+        file_findings.sort();
+        findings.insert(file.to_string(), file_findings);
+    }
+
+    server.kill().await.unwrap();
+
+    findings
+}
+
+/// The whole-project path (the CLI, which is also the LSP's startup analysis)
+/// and the single-document path (`didOpen`) report the same findings for
+/// every file, under the same flags.
+async fn assert_cli_lsp_parity(root: &std::path::Path, args: &[&str], files: &[&str]) {
+    let cli = cli_findings(root, args);
+    let lsp = did_open_findings(root, args, files).await;
+
+    for file in files {
+        assert_eq!(
+            cli.get(*file).cloned().unwrap_or_default(),
+            lsp[*file],
+            "CLI and LSP disagree on {file} with {args:?}"
+        );
+    }
+    let unexpected: Vec<_> = cli
+        .keys()
+        .filter(|file| !files.contains(&file.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "CLI reports files not compared: {unexpected:?}"
+    );
+}
+
+#[tokio::test]
+async fn cli_and_lsp_agree_when_a_folder_is_excluded() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write_exclusion_fixture(root);
+
+    let args = ["--exclude", "generated"];
+    assert_cli_lsp_parity(root, &args, &["src/main.ts", "src/util.ts", "src/bad.ts"]).await;
+
+    let cli = cli_findings(root, &args);
+    assert_eq!(
+        cli["src/main.ts"],
+        vec![(6, "scope".to_string())],
+        "only the import leaving the root remains"
+    );
+    assert!(cli.keys().all(|file| !file.starts_with("src/generated/")));
+
+    // An excluded document is outside the analysis.
+    let excluded = did_open_findings(root, &args, &["src/generated/api.ts"]).await;
+    assert!(excluded["src/generated/api.ts"].is_empty());
+}
+
+#[tokio::test]
+async fn cli_and_lsp_agree_without_the_exclusion() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write_exclusion_fixture(root);
+
+    let files = [
+        "src/main.ts",
+        "src/util.ts",
+        "src/bad.ts",
+        "src/generated/api.ts",
+    ];
+    assert_cli_lsp_parity(root, &[], &files).await;
+
+    let cli = cli_findings(root, &[]);
+    assert_eq!(
+        cli["src/main.ts"],
+        vec![(2, "violation".to_string()), (6, "scope".to_string())]
+    );
+    assert_eq!(cli["src/generated/api.ts"], vec![(2, "scope".to_string())]);
+}

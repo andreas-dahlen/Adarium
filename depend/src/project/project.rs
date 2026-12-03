@@ -52,15 +52,24 @@ pub fn analyze_project(
     })
 }
 
+/// Analyses one document from its in-memory `source`, with the same
+/// `exclusions` and `nested_roots` as `analyze_project`. An excluded document
+/// gets an empty analysis.
 pub fn analyze_project_file(
     root: &Path,
     relative_path: &Path,
     source: &str,
     config: &DependConfig,
+    exclusions: &[&str],
     nested_roots: &[PathBuf],
 ) -> Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>> {
-    let file_graph =
-        create_file_dependency_graph_from_source(root, relative_path, source, nested_roots)?;
+    let file_graph = create_file_dependency_graph_from_source(
+        root,
+        relative_path,
+        source,
+        exclusions,
+        nested_roots,
+    )?;
 
     let namespaces = resolve_namespace_file(&config.folders, &config.files, &file_graph)?;
 

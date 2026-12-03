@@ -19,6 +19,10 @@ pub struct ProjectSourceData {
 
 /// Only supported source files become entries in `files`; other files are
 /// neither read nor part of the graph.
+///
+/// A source file that can't be read (for example because it is not valid
+/// UTF-8) is still in scope: it stays an entry, with no imports, and the
+/// failure is logged.
 pub(super) fn build_project_source_data(
     root: &Path,
     exclusions: &[&str],
@@ -32,15 +36,18 @@ pub(super) fn build_project_source_data(
     };
 
     for path in paths.files.into_iter().filter(|path| is_source_file(path)) {
-        match process_file(root, &path) {
-            Ok(data) => {
-                project_data.files.insert(path, data);
-            }
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+        let data = match process_file(root, &path) {
+            Ok(data) => data,
             Err(error) => {
-                log::warn!("Failed to process {}: {error}", path.display());
+                log::warn!(
+                    "Failed to read {}: {error}. It stays in the graph without its imports.",
+                    path.display()
+                );
+                FileData::default()
             }
-        }
+        };
+
+        project_data.files.insert(path, data);
     }
     Ok(project_data)
 }
@@ -95,5 +102,32 @@ mod tests {
             .map(PathBuf::from)
         );
         assert_eq!(project_data.folders, vec![PathBuf::from("src")]);
+    }
+
+    #[test]
+    fn keeps_unreadable_source_files_without_imports() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/main.ts"), "import { b } from \"./bad\";").unwrap();
+        fs::write(
+            root.join("src/bad.ts"),
+            b"import { x } from \"./x\";\n\xff\xfe",
+        )
+        .unwrap();
+
+        let project_data = build_project_source_data(root, &[], &[]).unwrap();
+
+        assert_eq!(
+            project_data.files.get(Path::new("src/bad.ts")),
+            Some(&FileData::default())
+        );
+        assert_eq!(
+            project_data.files[Path::new("src/main.ts")]
+                .dependencies
+                .len(),
+            1
+        );
     }
 }

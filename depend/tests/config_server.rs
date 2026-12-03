@@ -32,10 +32,15 @@ struct ServerProcess {
     child: Child,
     stdout: BufReader<ChildStdout>,
     stderr: BufReader<ChildStderr>,
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
 }
 
 impl ServerProcess {
+    /// The `--root` the server was started with, a temporary directory.
+    fn root(&self) -> &std::path::Path {
+        self.root.path()
+    }
+
     fn spawn(extra_args: &[&str]) -> Self {
         Self::spawn_command("config-server", extra_args, |_| {})
     }
@@ -72,7 +77,7 @@ impl ServerProcess {
             child,
             stdout,
             stderr,
-            _root: root,
+            root,
         }
     }
 
@@ -335,6 +340,29 @@ async fn announces_a_loopback_address_and_serves_http() {
     );
 
     assert!(server.is_running());
+}
+
+/// `--root` reaches the API: projects are discovered under it on each
+/// request, so a `depend.json` written after startup is listed.
+#[tokio::test]
+async fn lists_projects_under_the_root() {
+    let mut server = ServerProcess::spawn(&[]);
+    let address = server.read_address().await;
+
+    let empty = http(address, "GET", "/api/projects").await;
+    assert_eq!(empty.status, 200);
+    assert_eq!(empty.header("content-type"), Some("application/json"));
+    assert_eq!(empty.body, r#"{"projects":[]}"#);
+
+    std::fs::write(server.root().join("depend.json"), "{}").unwrap();
+
+    let listed = http(address, "GET", "/api/projects").await;
+    assert_eq!(listed.status, 200);
+    let root_name = server.root().file_name().unwrap().to_string_lossy();
+    assert_eq!(
+        listed.body,
+        format!(r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}}]}}"#)
+    );
 }
 
 #[cfg(unix)]

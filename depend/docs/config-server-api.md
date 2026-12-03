@@ -1,0 +1,454 @@
+# Config server API contract
+
+This document defines the JSON contract between `depend-frontend` and the `/api` routes of `depend config-server`. The server's lifecycle and the routes outside `/api` are described in `CLAUDE.md`.
+
+| Endpoint | Status |
+|---|---|
+| `GET /api/projects` | Implemented |
+| `GET /api/analysis` | Planned |
+| `GET /api/config` | Planned |
+| Mutations | Future; conventions only (§5) |
+
+## 1. Conventions
+
+### Project ids
+
+- A project's id is its root relative to the server's `--root`, `/`-separated. The id of `--root` itself is `"."`. Examples: `"."`, `"packages/core"`, `"packages/a/inner"`.
+- **Every project reference in every response is an id in this form.** That includes references to other projects, such as `ProjectSummary.parentId` and a project node's `projectId` (§4.2). Responses never contain a path relative to another project, and never an absolute path.
+- **Requests pass an id in the `project` query parameter**, URL-encoded: `?project=packages%2Fcore`. Ids are never path segments, because a URL parser collapses a `.` segment.
+- **The backend resolves an id only by exact comparison** with the ids of the projects it discovers under `--root` (`project::discover_projects`). An id that matches nothing is a `404`. An id is never joined onto a filesystem path.
+
+### Node ids, edge ids and positions
+
+- A **node id** is the node's path relative to the root of the project named by the response's `projectId`, `/`-separated. The project root itself is `"."`. A node id is never a project id: in the analysis of `packages/a`, the node `"src/index.ts"` is the file `packages/a/src/index.ts`.
+- **Node ids are stable across requests** as long as the node's path stays the same, so the frontend may use them as keys (for selection, expanded state, layout). Renaming or moving a file or directory changes its id.
+- An **edge id** is opaque and unique only within one response. The frontend must not parse it or rely on it staying the same across requests. It only links diagnostics to edges in the same response.
+- `line` and `column` are 1-based. A column counts UTF-16 code units, the same as JavaScript string indices, not the UTF-8 byte offsets the Rust parser works in.
+  - The backend already converts to this unit: `SourcePosition` columns are computed in `dependencies::process_source` (`get_source_position`, `encode_utf16`).
+  - The API passes them through unchanged.
+
+### JSON
+
+- Keys are `camelCase`.
+- Enumerated values are `kebab-case`, for example `"disallowed-import"`.
+- `depend.json` content keeps its own spelling.
+- Optional values are `null`, not missing. The one exception is `specifierPolicy` in a config (§4.3).
+
+### Errors
+
+Every error response is a `4xx` or `5xx` status with this body:
+
+```json
+{ "error": "human-readable message" }
+```
+
+The frontend branches on the status and only displays `error`.
+
+| Status | When |
+|---|---|
+| `400` | The request is malformed: a missing or empty `project` parameter, or an invalid body. |
+| `404` | Unknown project id, or no such `/api` endpoint (`{"error":"not found"}`). |
+| `405` | Known endpoint, wrong method. |
+| `500` | The server failed, for example project discovery failed. |
+
+### Project failures
+
+An invalid `depend.json`, or an analysis that fails, is a state of the project, not a failed request. Queries about a project report it as `200` with `status: "failed"`:
+
+```json
+{ "projectId": "packages/core", "status": "failed", "error": "missing field `rules` at line 1 column 2" }
+```
+
+Every per-project response echoes `projectId`.
+
+## 2. Endpoints
+
+| Method | Path | Parameters | Response | Backed by |
+|---|---|---|---|---|
+| `GET` | `/api/projects` | — | `ProjectList` | `project::discover_projects` |
+| `GET` | `/api/analysis` | `project` (id) | `AnalysisResult` | `project::analyze_project` (the CLI's per-project analysis) |
+| `GET` | `/api/config` | `project` (id) | `ConfigResult` | `config::load_depend_config` |
+
+Queries have no side effects and always read the current state from disk. `HEAD` is accepted wherever `GET` is.
+
+## 3. TypeScript types
+
+```ts
+export interface ApiError {
+  error: string
+}
+
+export interface ProjectFailure {
+  projectId: string
+  status: 'failed'
+  error: string
+}
+
+// GET /api/projects
+export interface ProjectSummary {
+  id: string               // project id
+  name: string             // directory name, for display only; not unique
+  parentId: string | null  // id of the closest enclosing project
+}
+
+export interface ProjectList {
+  projects: ProjectSummary[] // sorted; a parent always precedes its children
+}
+
+// GET /api/analysis
+
+/** Path relative to the analysed project's root, `/`-separated; `"."` is the root. Stable while the path is. */
+export type NodeId = string
+
+/** Opaque; unique within one response only. */
+export type EdgeId = string
+
+export interface Position {
+  line: number   // 1-based
+  column: number // 1-based, UTF-16 code units
+}
+
+export interface SourceLocation {
+  start: Position
+  end: Position
+}
+
+/** `null` means there is no such line (start or end of file); `""` is an existing empty line. */
+export interface SourceExcerpt {
+  before: string | null // the line before the import
+  line: string          // the import's line
+  after: string | null  // the line after the import
+}
+
+export interface NamespaceMembership {
+  file: string | null   // namespace from the file declarations
+  folder: string | null // namespace from the folder declarations
+}
+
+// Tree: the hierarchy is expressed only by `parentId`.
+export interface DirectoryNode {
+  id: NodeId
+  kind: 'directory'
+  name: string
+  parentId: NodeId | null // null only for the root, "."
+}
+
+export interface FileNode {
+  id: NodeId
+  kind: 'file'
+  name: string
+  parentId: NodeId
+  namespaces: NamespaceMembership | null // null: the file has no namespace
+}
+
+/** The root of a nested project. Its contents are not listed. */
+export interface ProjectNode {
+  id: NodeId
+  kind: 'project'
+  name: string
+  parentId: NodeId
+  projectId: string // project id, relative to --root
+}
+
+export type TreeNode = DirectoryNode | FileNode | ProjectNode
+
+/** Where an import is written. */
+export interface ImportSite {
+  sourceId: NodeId         // the file node the import is written in
+  specifier: string        // the import specifier as written
+  location: SourceLocation // the specifier's string literal, quotes included; end is exclusive
+  excerpt: SourceExcerpt
+}
+
+/** A relative import statement recorded in the project's dependency graph. */
+export interface DependencyEdge extends ImportSite {
+  id: EdgeId
+  targetId: NodeId | null // a file node; null: the import didn't resolve
+}
+
+export type ViolationKind =
+  | 'undefined-both-namespaces'
+  | 'undefined-source-namespace'
+  | 'undefined-dependency-namespace'
+  | 'disallowed-import'
+
+export interface Violation {
+  edgeId: EdgeId
+  kind: ViolationKind
+}
+
+export type SpecifierForm = 'exact' | 'substituted' | 'inferred' | 'directory-index'
+
+export interface SpecifierWarning {
+  edgeId: EdgeId
+  form: SpecifierForm // the form the project's specifierPolicy rejects
+}
+
+/** An import that leaves the project. It is not an edge. */
+export type ScopeWarning = ImportSite &
+  (
+    | { reason: 'outside-root'; targetId: null }     // resolves outside the analysed project's root
+    | { reason: 'nested-project'; targetId: NodeId } // a project node
+  )
+
+export interface Analysis {
+  projectId: string
+  status: 'ok'
+  nodes: TreeNode[]
+  edges: DependencyEdge[]
+  violations: Violation[]
+  scopeWarnings: ScopeWarning[]
+  specifierWarnings: SpecifierWarning[]
+}
+
+export type AnalysisResult = Analysis | ProjectFailure
+
+// GET /api/config — the depend.json format (see design.md)
+export interface NamespacePattern {
+  namespace: string
+  patterns: string[]
+}
+
+export interface NamespaceRule {
+  namespaces: string[]
+  allowImports: string[]
+}
+
+export interface DependConfig {
+  specifierPolicy?: 'any' | 'explicit' | 'source' // absent means 'any'
+  folders: NamespacePattern[]
+  files: NamespacePattern[]
+  rules: NamespaceRule[]
+}
+
+export interface ProjectConfig {
+  projectId: string
+  status: 'ok'
+  config: DependConfig
+}
+
+export type ConfigResult = ProjectConfig | ProjectFailure
+```
+
+## 4. Endpoint details
+
+### 4.1 `GET /api/projects`
+
+The response lists every project (a directory with a `depend.json`) under `--root`. Listing projects doesn't analyse them.
+
+```json
+{
+  "projects": [
+    { "id": ".", "name": "repo", "parentId": null },
+    { "id": "packages/a", "name": "a", "parentId": "." },
+    { "id": "packages/a/inner", "name": "inner", "parentId": "packages/a" }
+  ]
+}
+```
+
+- The list is empty when there are no projects.
+- Errors: `500`.
+
+### 4.2 `GET /api/analysis?project=<id>`
+
+The project is analysed the way `depend analyze-rules` analyses it: with the server's `--exclude`, and without the projects nested inside it. One response carries everything the frontend needs to render the project as a file tree with dependency connectors and diagnostics.
+
+#### Three separate relationships
+
+| Relationship | Expressed by | Never expressed by |
+|---|---|---|
+| **Tree** (filesystem hierarchy) | `nodes[].parentId` | `edges` |
+| **Dependencies** (imports) | `edges[]`: `sourceId` → `targetId`; `nested-project` scope warnings: `sourceId` → project node | `parentId` |
+| **Diagnostics** | `violations` and `specifierWarnings` reference an `edgeId`; `scopeWarnings` carry `sourceId` / `targetId` themselves, because they aren't edges | — |
+
+- A violation or specifier warning belongs to the source node of its edge and references that edge. A resolved edge can also be drawn as a connector; an unresolved edge has no connector.
+- A scope warning belongs to its source node. A `nested-project` scope warning can also be drawn as a connector to its project node; an `outside-root` one has no target.
+- A directory's diagnostics are the ones on its descendants, found through `parentId`. The frontend aggregates them.
+
+#### Nodes
+
+The tree contains what `depend` analyses, not the whole disk:
+
+- a `file` node for every source file in the project's dependency graph, including files without imports;
+- a `project` node for every nested project that isn't inside another nested project (the outermost ones). Its contents are never listed;
+- a `directory` node for the project root `"."` and for every ancestor directory of those files and project nodes.
+
+Empty directories, directories with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes. Directories carry no namespaces: memberships belong to files (`design.md`).
+
+`name` is the last path segment; for `"."` it is the name of the project directory. `ProjectNode.projectId` is the nested project's id relative to `--root`: in the analysis of `packages/a`, the nested project `packages/a/inner` is the node `"inner"` with `projectId: "packages/a/inner"`.
+
+**Order:** depth-first, each node before its children. Within a directory, directories and project nodes come first, then files, each group sorted by name. The tree can be built in one pass.
+
+#### Edges
+
+`edges` are the relative import statements recorded in the project's dependency graph, one per statement.
+
+- Resolved imports point to files within the analysed project.
+- Unresolved imports remain edges, with `targetId: null`.
+- Imports classified as out of scope (outside the root, or into a nested project) are not edges. They are reported separately as scope warnings.
+- Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`design.md`, *Exclusions*).
+- Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a directory is collapsed.
+
+Edges are ordered by source node (in node order), then by position.
+
+#### Invariants
+
+- Every `parentId` (other than the root's `null`) names a directory node.
+- Every `sourceId` names a file node.
+- A resolved edge's `targetId` names a file node; an unresolved edge's is `null`.
+- A `nested-project` scope warning's `targetId` names a project node. Its target is the outermost nested project containing the import's target: when the root imports from `packages/a/inner`, the target is `packages/a`, the node visible in the root's tree.
+- An `outside-root` scope warning's `targetId` is `null`.
+- Every `edgeId` names an edge in the same response. One edge can have both a violation and a specifier warning.
+
+#### Example
+
+`GET /api/analysis?project=.` on a root that contains the nested project `packages/a`. The project's `depend.json` puts `src/main.ts` in the file namespace `app`, `src/ui/**` in the folder namespace `ui` and `src/db/**` in `db`. Its only rule lets `app` import `ui`, and its `specifierPolicy` is `explicit`.
+
+`src/main.ts`:
+
+```ts
+import { a } from '../packages/a/src/index'
+import { view } from './ui/view'
+import { x } from './missing'
+
+```
+
+```json
+{
+  "projectId": ".",
+  "status": "ok",
+  "nodes": [
+    { "id": ".", "kind": "directory", "name": "repo", "parentId": null },
+    { "id": "packages", "kind": "directory", "name": "packages", "parentId": "." },
+    { "id": "packages/a", "kind": "project", "name": "a", "parentId": "packages", "projectId": "packages/a" },
+    { "id": "src", "kind": "directory", "name": "src", "parentId": "." },
+    { "id": "src/db", "kind": "directory", "name": "db", "parentId": "src" },
+    { "id": "src/db/client.ts", "kind": "file", "name": "client.ts", "parentId": "src/db", "namespaces": { "file": null, "folder": "db" } },
+    { "id": "src/ui", "kind": "directory", "name": "ui", "parentId": "src" },
+    { "id": "src/ui/view.ts", "kind": "file", "name": "view.ts", "parentId": "src/ui", "namespaces": { "file": null, "folder": "ui" } },
+    { "id": "src/main.ts", "kind": "file", "name": "main.ts", "parentId": "src", "namespaces": { "file": "app", "folder": null } }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "src/ui/view.ts",
+      "targetId": "src/db/client.ts",
+      "specifier": "../db/client",
+      "location": { "start": { "line": 3, "column": 20 }, "end": { "line": 3, "column": 34 } },
+      "excerpt": { "before": "", "line": "import { db } from '../db/client'", "after": null }
+    },
+    {
+      "id": "e2",
+      "sourceId": "src/main.ts",
+      "targetId": "src/ui/view.ts",
+      "specifier": "./ui/view",
+      "location": { "start": { "line": 2, "column": 22 }, "end": { "line": 2, "column": 33 } },
+      "excerpt": {
+        "before": "import { a } from '../packages/a/src/index'",
+        "line": "import { view } from './ui/view'",
+        "after": "import { x } from './missing'"
+      }
+    },
+    {
+      "id": "e3",
+      "sourceId": "src/main.ts",
+      "targetId": null,
+      "specifier": "./missing",
+      "location": { "start": { "line": 3, "column": 19 }, "end": { "line": 3, "column": 30 } },
+      "excerpt": { "before": "import { view } from './ui/view'", "line": "import { x } from './missing'", "after": "" }
+    }
+  ],
+  "violations": [
+    { "edgeId": "e1", "kind": "disallowed-import" },
+    { "edgeId": "e3", "kind": "undefined-dependency-namespace" }
+  ],
+  "scopeWarnings": [
+    {
+      "sourceId": "src/main.ts",
+      "targetId": "packages/a",
+      "specifier": "../packages/a/src/index",
+      "location": { "start": { "line": 1, "column": 19 }, "end": { "line": 1, "column": 44 } },
+      "excerpt": { "before": null, "line": "import { a } from '../packages/a/src/index'", "after": "import { view } from './ui/view'" },
+      "reason": "nested-project"
+    }
+  ],
+  "specifierWarnings": [
+    { "edgeId": "e2", "form": "inferred" }
+  ]
+}
+```
+
+Reading the example:
+
+- `e1` is drawn from `src/ui/view.ts` to `src/db/client.ts` and carries a `disallowed-import` violation, because no rule lets `ui` import `db`.
+- `e2` is allowed (`app` may import `ui`), but `./ui/view` is written in the `inferred` form, which `explicit` rejects.
+- `e3` didn't resolve: it has no connector, and its violation is shown on `src/main.ts`.
+- The scope warning is drawn from `src/main.ts` to the project node `packages/a`. Nothing inside `packages/a` is listed.
+
+#### Backing data
+
+The response is a view of the existing analysis output; it introduces no graph model of its own.
+
+| Field | Source |
+|---|---|
+| `nodes` (files) | `DependencyGraph.nodes` |
+| `nodes` (projects) | the outermost of `DiscoveredProject.nested_roots` |
+| `nodes` (directories) | the ancestors of the above (not `DependencyGraph.folders`, which lists every directory) |
+| `FileNode.namespaces` | the file memberships from `namespaces::resolve_memberships` |
+| `edges` | `DependencyGraph.edges`; `targetId` is `ResolvedTarget.path` |
+| `violations` | `violations::Violation` |
+| `specifierWarnings` | `specifiers::SpecifierWarning` |
+| `scopeWarnings` | `DependencyGraph.out_of_scope` (`OutOfScopeImport`); `OutsideRoot` → `outside-root`, `ExcludedPath(path)` → `nested-project` with `targetId: path` |
+
+`ExcludedPath` always names a nested project root, because analysis callers pass only nested project roots as excluded paths; `--exclude` names never produce it.
+
+#### Other rules
+
+- `kind` values are the violation codes the CLI prints (`violations::describe_violation`).
+- Responses contain no message text. The frontend words violations and warnings itself.
+- Analysis failure: `200` `ProjectFailure`. Errors: `400`, `404`, `500`.
+
+### 4.3 `GET /api/config?project=<id>`
+
+The response contains the project's `depend.json` exactly as the backend parses it.
+
+```json
+{
+  "projectId": "packages/core",
+  "status": "ok",
+  "config": {
+    "specifierPolicy": "explicit",
+    "folders": [{ "namespace": "ui", "patterns": ["src/ui/**"] }],
+    "files": [],
+    "rules": [{ "namespaces": ["ui"], "allowImports": ["db"] }]
+  }
+}
+```
+
+- `specifierPolicy` is omitted when it is `any`.
+- A missing or invalid `depend.json`: `200` `ProjectFailure`. Errors: `400`, `404`, `500`.
+
+## 5. Future mutations
+
+Mutations, such as deleting a namespace or rule or rewiring a dependency, aren't defined yet. When they are, they follow these conventions.
+
+- **The frontend expresses intent; the backend performs the operation.** A request names the operation and its targets, using ids and names the queries returned.
+  - Example: "delete namespace `ui` in project `packages/core`".
+  - The frontend doesn't compute the result itself. It doesn't send a rewritten `depend.json`, and it doesn't fetch extra data to work the change out.
+  - The backend validates the request against the current state on disk, applies the change through its domain functions, and writes the files.
+- **Ordinary REST semantics:**
+  - `DELETE` removes a resource.
+  - `PUT` replaces one, and `PATCH` changes part of one.
+  - `POST` creates a resource, or performs an operation that isn't a change to a single resource (a rewire, for example).
+  - `GET` never changes anything.
+- **Project scoping is unchanged.** The target project is still the `project` query parameter. Request bodies are JSON (`Content-Type: application/json`). A file in a request is a path relative to that project, and the backend rejects any path the project doesn't own.
+- **Responses:**
+  - Success is `204 No Content`, or `200` with a small JSON result when the operation has one to report.
+  - Mutations don't return query data. The frontend re-runs the queries it displays.
+- **Errors**, in addition to §1:
+
+  | Status | When |
+  |---|---|
+  | `401` / `403` | Missing or invalid per-launch token, or a `Host` that isn't allowed. No mutation endpoint exists before these checks do. |
+  | `409` | A target no longer matches the state on disk (for example, it was changed or removed in the meantime). The frontend re-queries. |
+  | `422` | The request is valid, but the operation is refused, for example because the resulting config would be invalid. |

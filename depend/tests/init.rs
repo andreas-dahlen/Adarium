@@ -146,3 +146,41 @@ fn excludes_nested_projects() {
     let (success, output) = run("analyze-rules", root);
     assert!(success, "expected no violations after init, got:\n{output}");
 }
+
+#[test]
+fn does_not_declare_excluded_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    write(
+        root,
+        "src/main.ts",
+        r#"
+            import { a } from "./a";
+            import { g } from "./generated/api";
+            import { d } from "./dist/bundle";
+        "#,
+    );
+    write(root, "src/a.ts", "export const a = 1;");
+    write(root, "src/generated/api.ts", r#"import { a } from "../a";"#);
+    write(root, "src/dist/bundle.ts", "export const d = 1;");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .args(["init", "--root"])
+        .arg(root)
+        .args(["--exclude", "generated"])
+        .output()
+        .expect("Failed to run depend");
+    assert!(
+        output.status.success(),
+        "init failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let config = read_config(root);
+    assert_eq!(declared(&config), vec!["src/a.ts", "src/main.ts"]);
+    assert_eq!(
+        config["rules"],
+        serde_json::json!([{ "namespaces": ["src/main.ts"], "allowImports": ["src/a.ts"] }])
+    );
+}

@@ -2,6 +2,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::dependencies::is_excluded::has_excluded_component;
+
 #[derive(Debug)]
 pub struct ProjectPaths {
     pub files: Vec<PathBuf>,
@@ -42,18 +44,10 @@ pub(super) fn gather_paths(
         exclusions: &[&str],
         excluded_paths: &[PathBuf],
     ) {
-        if current.file_name().is_some_and(|name| {
-            exclusions
-                .iter()
-                .any(|pattern| name.to_str() == Some(pattern))
+        if current.strip_prefix(root).is_ok_and(|relative| {
+            has_excluded_component(relative, exclusions)
+                || excluded_paths.iter().any(|path| path == relative)
         }) {
-            return;
-        }
-
-        if current
-            .strip_prefix(root)
-            .is_ok_and(|relative| excluded_paths.iter().any(|path| path == relative))
-        {
             return;
         }
 

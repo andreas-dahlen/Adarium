@@ -1,3 +1,5 @@
+#[path = "api/api.rs"]
+mod api;
 mod api_router;
 mod create_router;
 mod frontend_routes;

@@ -11,8 +11,14 @@ use crate::config::CONFIG_FILE_NAME;
 pub struct DiscoveredProject {
     /// Absolute path to the directory containing `depend.json`.
     pub root: PathBuf,
-    /// Roots of projects nested beneath `root`, relative to `root`.
+    /// Roots of projects nested beneath `root`, relative to `root`. All of
+    /// them, not only the direct children: `packages/a/inner` is listed for
+    /// the workspace root as well as for `packages/a`.
     pub nested_roots: Vec<PathBuf>,
+    /// Absolute root of the closest discovered project that contains this
+    /// one; `None` for a top-level project (one with no `depend.json` above it
+    /// under the discovery root).
+    pub parent: Option<PathBuf>,
 }
 
 pub fn discover_projects(
@@ -37,6 +43,7 @@ pub fn discover_projects(
         .map(|project_root| DiscoveredProject {
             root: project_root.clone(),
             nested_roots: nested_roots(project_root, &project_roots),
+            parent: parent_root(project_root, &project_roots),
         })
         .collect())
 }
@@ -48,6 +55,17 @@ fn nested_roots(project_root: &Path, all_roots: &[PathBuf]) -> Vec<PathBuf> {
         .filter_map(|other| other.strip_prefix(project_root).ok())
         .map(Path::to_path_buf)
         .collect()
+}
+
+/// The closest of `all_roots` that strictly contains `project_root`.
+/// `Path::starts_with` compares whole components, so `app-two` is not inside
+/// `app`.
+fn parent_root(project_root: &Path, all_roots: &[PathBuf]) -> Option<PathBuf> {
+    all_roots
+        .iter()
+        .filter(|other| *other != project_root && project_root.starts_with(other))
+        .max_by_key(|other| other.components().count())
+        .cloned()
 }
 
 /// Whether the project at `root` owns the absolute `path`: it lies beneath
@@ -117,6 +135,39 @@ mod tests {
                 .nested_roots
                 .is_empty()
         );
+
+        assert_eq!(find(&projects, root).parent, None);
+        assert_eq!(
+            find(&projects, &root.join("packages/a")).parent,
+            Some(root.to_path_buf())
+        );
+        assert_eq!(
+            find(&projects, &root.join("packages/a/inner")).parent,
+            Some(root.join("packages/a"))
+        );
+        assert_eq!(
+            find(&projects, &root.join("packages/b")).parent,
+            Some(root.to_path_buf())
+        );
+    }
+
+    #[test]
+    fn without_a_root_config_top_level_projects_have_no_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        write_config(&root.join("packages/a"));
+        write_config(&root.join("packages/a/inner"));
+        write_config(&root.join("packages/b"));
+
+        let projects = discover_projects(root, &[]).unwrap();
+
+        assert_eq!(find(&projects, &root.join("packages/a")).parent, None);
+        assert_eq!(find(&projects, &root.join("packages/b")).parent, None);
+        assert_eq!(
+            find(&projects, &root.join("packages/a/inner")).parent,
+            Some(root.join("packages/a"))
+        );
     }
 
     #[test]
@@ -132,7 +183,7 @@ mod tests {
         assert!(
             projects
                 .iter()
-                .all(|project| project.nested_roots.is_empty())
+                .all(|project| project.nested_roots.is_empty() && project.parent.is_none())
         );
     }
 

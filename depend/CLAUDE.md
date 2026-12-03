@@ -52,7 +52,7 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
 
 ### `depend config-server`
 
-`depend config-server [--root <dir>] [--port <0-65535>] [--verbose]` serves `depend-frontend` and the `/api` endpoints over HTTP until it is stopped. Like `lsp`, it is a standalone, long-running mode. It runs as its own process and shares no state with the LSP. `--root` and `--exclude` are accepted but unused until API endpoints need them. The extension doesn't start it yet.
+`depend config-server [--root <dir>] [--port <0-65535>] [--verbose]` serves `depend-frontend` and the `/api` endpoints over HTTP until it is stopped. Like `lsp`, it is a standalone, long-running mode. It runs as its own process and shares no state with the LSP. `--root` and `--exclude` are passed to the API handlers (`ApiState`), which discover projects under the root. The extension doesn't start it yet.
 
 - It binds `127.0.0.1` only. `--port` defaults to `0`, which lets the OS pick a free port, so several instances never collide. An explicit port is bound exactly.
 - **Exit codes:**
@@ -69,11 +69,18 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
 
   The working directory is never searched. Rust never builds the frontend.
 - **No frontend:** the server still starts and serves the API. GET/HEAD frontend requests get `503` with an explanation, and a warning lists the directories checked. The warning is shown with `--verbose` or `RUST_LOG`.
-- **Routing:** `/api`, `/api/` and `/api/…` belong to `api_router` and never fall through to the frontend. There are no endpoints yet, so any of them returns a JSON `404` `{"error":"not found"}`, for every method. Every other path goes to the frontend:
+- **Routing:** `/api`, `/api/` and `/api/…` belong to `api_router` and never fall through to the frontend. Endpoints:
+  - `GET /api/projects` → `{"projects":[{"id":".","name":"repo","parentId":null},{"id":"packages/core","name":"core","parentId":"."},…]}`: every project under `--root`, via `project::discover_projects`, as a flat list in which each parent comes before its children.
+    - `id` is the project root relative to `--root` (`/`-separated, `.` for the root itself).
+    - `name` is the directory name (for `.`, the name of `--root`). It is for display only and is not unique.
+    - `parentId` is the id of the closest enclosing project (`DiscoveredProject.parent`), or `null` at the top level.
+    - Other methods get axum's plain `405`.
+
+  Any other `/api` path returns a JSON `404` `{"error":"not found"}`, for every method. Handlers live in `config_server/api/`, one file per handler. Every other path goes to the frontend:
   - existing files are served;
   - a missing path gets `index.html` only if it looks like a client-side route, otherwise a bare `404`. `frontend_routes::is_client_route` decides; see its tests. Missing `/assets/…`, paths with a file extension, `.`/`..` segments and undecodable paths all get `404`. It percent-decodes once and splits on `/` and `\`, the same way tower-http's `ServeDir` resolves files.
   - non-GET/HEAD requests get `405`.
-- **Before adding an endpoint**, read the rules in `config_server/api_router.rs`. A per-launch token and a `Host` check are required before any endpoint that writes, and they are not implemented yet (see `docs/implementation/config-server.md`, *Future work*).
+- **Before adding an endpoint**, read the rules in `config_server/api_router.rs` and the walkthrough in `docs/config-server-guide.md`. A per-launch token and a `Host` check are required before any endpoint that writes, and they are not implemented yet (see `docs/implementation/config-server.md`, *Future work*).
 
 ### `depend config`
 
@@ -104,6 +111,8 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
 - `specifierPolicy` is a top-level `depend.json` property: `any` (default, all forms), `explicit` (`exact` + `substituted`) or `source` (`exact` only). It is omitted when writing a config whose policy is `any`, so `init` output is unchanged. An invalid value is an ordinary config load error.
 - The graph contains only supported source files: whatever `dependencies::is_source_file` (oxc's `SourceType::from_path`) accepts, currently `.js .mjs .cjs .jsx .ts .mts .cts .tsx`. Other files are not graph nodes, and imports that resolve to them (`.css`, `.json`, `.svg`, …) are ignored. `require()` is not extracted.
 - A nested project owns its whole subtree. The enclosing project skips it (via path exclusions passed to `dependencies/`) and reports imports into it as scope warnings. The LSP assigns a document to the one project for which `project::owns_path` holds. `dependencies/` only knows "excluded path" (`OutOfScopeReason::ExcludedPath`); the CLI and LSP word it as "nested project" because every analysis caller passes nested roots as the excluded paths.
+- `--exclude` names (and the defaults in `resolve_args.rs`) put a file outside the analysis entirely when any component of its root-relative path matches (`has_excluded_component` in `dependencies/is_excluded.rs`, the one predicate for both the walk and the resolver). Imports that resolve, or lexically point, into an excluded path are ignored: no edge, no warning. An excluded document gets no LSP diagnostics. Order: non-source → outside root → nested project (scope warning) → excluded (ignored). See `design.md`, *Exclusions*.
+- A source file that can't be read stays a graph node with no imports (`FileData::default()`, logged). `build_graph` also adds any resolved target the walk missed as a node, so every `ResolvedTarget.path` is in `graph.nodes`. Don't break this invariant: the whole-project and single-document paths only agree because of it.
 
 **Flagged (don't treat as settled):** `design.md` says rules referencing undefined namespaces are disallowed, but the code doesn't validate this. It also says a namespace appears only once per membership; a file can be in the same namespace through both its file and folder membership, so it can appear twice. Ask before you change any of these.
 

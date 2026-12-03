@@ -87,10 +87,11 @@ Relative specifiers resolve to source files in these ways:
 
 A relative import that cannot be resolved to any file stays in the dependency graph without a target. It has no path and is never matched against namespace patterns, so it has no namespace and is reported as an undefined dependency. It is reported as undefined on both sides if the source is also unclassified.
 
-An unresolved import is not reported as a violation in two cases:
+An unresolved import is not reported as a violation in three cases:
 
 - Its specifier has a known non-source extension, such as a stylesheet, data file, image, font or media file. Query strings and fragments are ignored when the extension is read. Such an import is ignored.
 - Its specifier, taken lexically from the importing file's directory, points outside the project root or into a nested project. Such an import gets a scope warning instead (see *Scope Diagnostics*).
+- Its specifier, taken lexically, points into an excluded path. Such an import is ignored (see *Exclusions*).
 
 Unresolved imports are not drawn in graph output and are not part of a generated configuration.
 
@@ -106,6 +107,21 @@ Each import that resolves to a source file inside the project is classified by h
 | `directory_index` | `./foo` → `foo/index.ts` | The specifier names a directory, resolved through its index file or its `package.json` entry point. |
 
 A plain JavaScript file named exactly (`./foo.js` → `foo.js`) is `exact`. Unresolved imports have no form. A resolution that matches none of the forms, for example because the resolver followed a symlink, is left unclassified. It is exempt from the specifier policy.
+
+### Exclusions
+
+Excluded names (`--exclude`, plus the defaults such as `node_modules`, `dist` and `build`) are matched against each component of a path relative to the project root. A path is excluded when any of its components equals an excluded name. The directories above the project root never count.
+
+An excluded file is outside the analysis entirely:
+
+- It is not part of the dependency graph, and its own imports are not analysed.
+- An import that resolves to it is ignored: it is not an edge, gets no namespace, and produces no violation, scope warning or specifier warning. An unresolved import whose specifier, taken lexically, points into an excluded path is ignored in the same way.
+- An editor document that is itself excluded gets no diagnostics.
+- A generated configuration does not declare it.
+
+Resolved imports are judged by their resolved path, after symlinks are followed. Non-source imports are ignored first. Imports that leave the project root or point into a nested project get a scope warning before exclusions are considered.
+
+A source file that cannot be read, for example because it is not valid UTF-8, is not excluded. It stays in the dependency graph and is classified by its path like any other file, but it has no imports of its own. The failure is logged. Likewise, a resolved import target that the source walk did not find (for example in a directory that could not be listed) is added to the graph without its imports. Every resolved import therefore points at a file in the graph.
 
 ## Project Boundaries
 

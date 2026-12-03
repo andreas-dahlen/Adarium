@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use crate::dependencies::{
     project_source::ProjectSourceData,
@@ -20,12 +23,32 @@ pub struct DependencyEdge {
     pub dependency: ResolvedDependency,
 }
 
+/// Every resolved edge target is a node. The resolver has already dropped
+/// imports that are out of scope, excluded or of non-source files, so a
+/// resolved target the source walk did not find (for example in a directory
+/// that could not be listed) is an in-scope file. It becomes a node without
+/// imports, so it is classified by its path like any other file.
 pub(super) fn build_graph(
     project_data: &ProjectSourceData,
     deps: &HashMap<PathBuf, Vec<ResolvedDependency>>,
     out_of_scope: Vec<OutOfScopeImport>,
 ) -> DependencyGraph {
-    let nodes = project_data.files.keys().cloned().collect();
+    let mut nodes: Vec<PathBuf> = project_data.files.keys().cloned().collect();
+    let mut added: HashSet<&PathBuf> = HashSet::new();
+
+    for target in deps
+        .values()
+        .flatten()
+        .filter_map(|dependency| dependency.resolved.as_ref())
+    {
+        if !project_data.files.contains_key(&target.path) && added.insert(&target.path) {
+            log::warn!(
+                "{} was not found by the source walk but is imported; it is added to the graph without its imports.",
+                target.path.display()
+            );
+            nodes.push(target.path.clone());
+        }
+    }
 
     let edges = deps
         .iter()
@@ -141,5 +164,41 @@ mod tests {
 
         assert_eq!(graph.nodes.len(), 1);
         assert!(graph.edges.is_empty());
+    }
+
+    #[test]
+    fn adds_resolved_targets_missing_from_the_source_walk_as_nodes() {
+        let mut files = HashMap::new();
+        files.insert(PathBuf::from("src/main.ts"), FileData::default());
+        files.insert(PathBuf::from("src/utils.ts"), FileData::default());
+
+        let project_data = ProjectSourceData {
+            files,
+            folders: vec![],
+        };
+
+        let mut unresolved = create_dependency("./missing", "unused");
+        unresolved.resolved = None;
+
+        let mut deps = HashMap::new();
+        deps.insert(
+            PathBuf::from("src/main.ts"),
+            vec![
+                create_dependency("./utils", "src/utils.ts"),
+                create_dependency("./locked/x", "src/locked/x.ts"),
+                create_dependency("./locked/x.js", "src/locked/x.ts"),
+                unresolved,
+            ],
+        );
+
+        let graph = build_graph(&project_data, &deps, Vec::new());
+
+        let mut nodes = graph.nodes.clone();
+        nodes.sort();
+        assert_eq!(
+            nodes,
+            ["src/locked/x.ts", "src/main.ts", "src/utils.ts"].map(PathBuf::from)
+        );
+        assert_eq!(graph.edges.len(), 4);
     }
 }

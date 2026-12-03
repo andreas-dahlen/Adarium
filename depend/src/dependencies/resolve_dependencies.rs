@@ -7,6 +7,7 @@ use oxc_resolver::{ResolveOptions, Resolver};
 
 use crate::dependencies::{
     classify_specifier::{SpecifierForm, classify_specifier},
+    is_excluded::has_excluded_component,
     lexical_target::lexical_target,
     process_source::{Dependency, is_source_file},
     project_source::ProjectSourceData,
@@ -106,19 +107,32 @@ fn create_resolver() -> Resolver {
     Resolver::new(options)
 }
 
+/// `exclusions` are the names skipped anywhere in the tree (see
+/// `has_excluded_component`). Imports into them are ignored: they are not
+/// edges and not scope warnings. `excluded_paths` are nested project roots;
+/// imports into them are scope warnings.
 pub(super) fn resolve_file_dependencies(
     root: &Path,
     source_path: &Path,
     dependencies: &[Dependency],
+    exclusions: &[&str],
     excluded_paths: &[PathBuf],
 ) -> FileResolution {
     let resolver = create_resolver();
-    resolve_dependencies_for_file(root, source_path, dependencies, excluded_paths, &resolver)
+    resolve_dependencies_for_file(
+        root,
+        source_path,
+        dependencies,
+        exclusions,
+        excluded_paths,
+        &resolver,
+    )
 }
 
 pub(super) fn resolve_dependencies(
     root: &Path,
     project_data: &ProjectSourceData,
+    exclusions: &[&str],
     excluded_paths: &[PathBuf],
 ) -> ProjectResolution {
     let resolver = create_resolver();
@@ -132,6 +146,7 @@ pub(super) fn resolve_dependencies(
             root,
             path,
             &data.dependencies,
+            exclusions,
             excluded_paths,
             &resolver,
         );
@@ -152,6 +167,7 @@ fn resolve_dependencies_for_file(
     root: &Path,
     source_path: &Path,
     dependencies: &[Dependency],
+    exclusions: &[&str],
     excluded_paths: &[PathBuf],
     resolver: &Resolver,
 ) -> FileResolution {
@@ -203,6 +219,18 @@ fn resolve_dependencies_for_file(
                     continue;
                 }
 
+                // Excluded files are outside the analysis altogether: the
+                // import is neither an edge nor a scope warning.
+                if has_excluded_component(relative_path, exclusions) {
+                    log::debug!(
+                        "Ignoring import '{}' from '{}': it resolves to excluded '{}'",
+                        dependency.source,
+                        source_path.display(),
+                        relative_path.display()
+                    );
+                    continue;
+                }
+
                 let resolved_path = relative_path.to_path_buf();
 
                 if resolved_path == source_path || !absolute_path.is_file() {
@@ -239,13 +267,24 @@ fn resolve_dependencies_for_file(
                     continue;
                 }
 
-                let reason = match lexical_target(parent, &dependency.source) {
+                let target = lexical_target(parent, &dependency.source);
+
+                let reason = match &target {
                     None => Some(OutOfScopeReason::OutsideRoot),
-                    Some(target) => excluded_reason(&target, excluded_paths),
+                    Some(target) => excluded_reason(target, excluded_paths),
                 };
 
                 if let Some(reason) = reason {
                     out_of_scope(dependency, reason);
+                    continue;
+                }
+
+                if target.is_some_and(|target| has_excluded_component(&target, exclusions)) {
+                    log::debug!(
+                        "Ignoring unresolved import '{}' from '{}': it points into an excluded path",
+                        dependency.source,
+                        source_path.display()
+                    );
                     continue;
                 }
 
@@ -364,10 +403,26 @@ mod tests {
         specifiers: &[&str],
         excluded_paths: &[&str],
     ) -> FileResolution {
+        resolve_excluding(root, source, specifiers, &[], excluded_paths)
+    }
+
+    fn resolve_excluding(
+        root: &Path,
+        source: &str,
+        specifiers: &[&str],
+        exclusions: &[&str],
+        excluded_paths: &[&str],
+    ) -> FileResolution {
         let dependencies: Vec<_> = specifiers.iter().map(|s| create_dependency(s)).collect();
         let excluded_paths: Vec<_> = excluded_paths.iter().map(PathBuf::from).collect();
 
-        resolve_file_dependencies(root, Path::new(source), &dependencies, &excluded_paths)
+        resolve_file_dependencies(
+            root,
+            Path::new(source),
+            &dependencies,
+            exclusions,
+            &excluded_paths,
+        )
     }
 
     fn resolved_paths(resolved: &[ResolvedDependency]) -> Vec<(&str, Option<&Path>)> {
@@ -414,7 +469,7 @@ mod tests {
         let root = temp.path();
         let project_data = create_project_source_data(root);
 
-        let resolution = resolve_dependencies(root, &project_data, &[]);
+        let resolution = resolve_dependencies(root, &project_data, &[], &[]);
 
         let resolved = resolution
             .dependencies
@@ -472,7 +527,7 @@ mod tests {
             },
         );
 
-        let resolution = resolve_dependencies(root, &project_data, &[]);
+        let resolution = resolve_dependencies(root, &project_data, &[], &[]);
 
         assert!(resolution.dependencies.is_empty());
         assert!(resolution.out_of_scope.is_empty());
@@ -484,7 +539,8 @@ mod tests {
         let root = temp.path();
         let project_data = create_project_source_data(root);
 
-        let resolution = resolve_dependencies(root, &project_data, &[PathBuf::from("src/utils")]);
+        let resolution =
+            resolve_dependencies(root, &project_data, &[], &[PathBuf::from("src/utils")]);
 
         let resolved = resolution
             .dependencies
@@ -551,7 +607,7 @@ mod tests {
             },
         );
 
-        let resolution = resolve_dependencies(root, &project_data, &[]);
+        let resolution = resolve_dependencies(root, &project_data, &[], &[]);
 
         let resolved = resolution
             .dependencies
@@ -843,5 +899,130 @@ mod tests {
             vec![("./utils/date", Some(Path::new("src/utils/date.ts")))]
         );
         assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn ignores_resolved_imports_into_excluded_folders_and_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        std::fs::create_dir_all(root.join("src/generated/deep")).unwrap();
+        std::fs::write(root.join("src/generated/api.ts"), "").unwrap();
+        std::fs::write(root.join("src/generated/deep/x.ts"), "").unwrap();
+        std::fs::write(root.join("src/generated/index.ts"), "").unwrap();
+        std::fs::write(root.join("src/fixture.ts"), "").unwrap();
+
+        let resolution = resolve_excluding(
+            root,
+            "src/main.ts",
+            &[
+                "./generated/api",
+                "./generated/deep/x.js",
+                "./generated",
+                "./fixture",
+                "./utils/date",
+            ],
+            &["generated", "fixture.ts"],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![("./utils/date", Some(Path::new("src/utils/date.ts")))]
+        );
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    #[test]
+    fn matches_unresolved_imports_against_exclusions_lexically() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        let resolution = resolve_excluding(
+            root,
+            "src/main.ts",
+            &[
+                // Ignored: they point into `src/generated`.
+                "./generated/missing",
+                "./generated",
+                "./generated/x?raw",
+                "./other/../generated/missing",
+                // Folded out of the excluded folder: still unresolved edges.
+                "./generated/../missing",
+                "./generated-old/missing",
+                // The project root itself.
+                "..",
+                // Leaving the root is a scope warning, checked first.
+                "../../generated/missing",
+            ],
+            &["generated"],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![
+                ("./generated/../missing", None),
+                ("./generated-old/missing", None),
+                ("..", None),
+            ]
+        );
+        assert_eq!(
+            out_of_scope(&resolution.out_of_scope),
+            vec![("../../generated/missing", OutOfScopeReason::OutsideRoot)]
+        );
+    }
+
+    #[test]
+    fn exclusions_apply_only_below_the_root() {
+        let temp = tempfile::tempdir().unwrap();
+        // The root itself lives inside a directory named like an exclusion.
+        let root = temp.path().join("build/project");
+        create_project_source_data(&root);
+
+        let resolution = resolve_excluding(
+            &root,
+            "src/main.ts",
+            &["./utils/date", "./missing"],
+            &["build"],
+            &[],
+        );
+
+        assert_eq!(
+            resolved_paths(&resolution.dependencies),
+            vec![
+                ("./utils/date", Some(Path::new("src/utils/date.ts"))),
+                ("./missing", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_projects_take_precedence_over_exclusions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+
+        std::fs::create_dir_all(root.join("packages/child/dist")).unwrap();
+        std::fs::write(root.join("packages/child/dist/x.ts"), "").unwrap();
+
+        let resolution = resolve_excluding(
+            root,
+            "src/main.ts",
+            &["../packages/child/dist/x", "../packages/child/dist/missing"],
+            &["dist"],
+            &["packages/child"],
+        );
+
+        assert!(resolution.dependencies.is_empty());
+        assert_eq!(
+            out_of_scope(&resolution.out_of_scope),
+            vec![
+                ("../packages/child/dist/x", excluded("packages/child")),
+                ("../packages/child/dist/missing", excluded("packages/child")),
+            ]
+        );
     }
 }

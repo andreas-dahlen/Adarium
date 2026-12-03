@@ -39,11 +39,14 @@ impl Backend {
             return;
         };
 
+        let exclusions: Vec<&str> = self.exclusions.iter().map(String::as_str).collect();
+
         let analysis = match analyze_project_file(
             &project.root,
             relative_path,
             text,
             &project.config,
+            &exclusions,
             &project.nested_roots,
         ) {
             Ok(analysis) => analysis,

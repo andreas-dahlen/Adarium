@@ -1,6 +1,8 @@
-pub(super) fn api_router_handler() -> Router {
-    Router::new()
-        .route("/projects", get(api::projects::get_projects))
-        .route("/config", get(api::config::get_config))
-        .fallback(api_not_found)
-}
+//! API endpoint handlers, one file per handler. `api_router` registers them;
+//! shared types (`ApiState`, `ApiError`) live in `api_router.rs`.
+
+mod get_analysis;
+mod get_projects;
+
+pub(super) use get_analysis::get_analysis;
+pub(super) use get_projects::get_projects;

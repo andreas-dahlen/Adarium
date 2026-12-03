@@ -135,12 +135,24 @@ async fn main() -> std::process::ExitCode {
                 Ok(ExitCode::SUCCESS)
             }
             "config-server" => {
-                config_server::serve_config_server(port, false).await?;
+                config_server::serve_config_server(
+                    port,
+                    false,
+                    root.clone(),
+                    config.exclusions.clone(),
+                )
+                .await?;
 
                 Ok(ExitCode::SUCCESS)
             }
             "config" => {
-                config_server::serve_config_server(port, true).await?;
+                config_server::serve_config_server(
+                    port,
+                    true,
+                    root.clone(),
+                    config.exclusions.clone(),
+                )
+                .await?;
 
                 Ok(ExitCode::SUCCESS)
             }
