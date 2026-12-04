@@ -1,11 +1,8 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-};
+use std::{collections::HashSet, path::PathBuf};
 
 use crate::dependencies::{
     project_source::ProjectSourceData,
-    resolve_dependencies::{OutOfScopeImport, ResolvedDependency},
+    resolve_dependencies::{DependencyEdge, OutOfScopeImport},
 };
 
 #[derive(Debug)]
@@ -17,12 +14,6 @@ pub struct DependencyGraph {
     pub out_of_scope: Vec<OutOfScopeImport>,
 }
 
-#[derive(Debug)]
-pub struct DependencyEdge {
-    pub source: PathBuf,
-    pub dependency: ResolvedDependency,
-}
-
 /// Every resolved edge target is a node. The resolver has already dropped
 /// imports that are out of scope, excluded or of non-source files, so a
 /// resolved target the source walk did not find (for example in a directory
@@ -30,17 +21,13 @@ pub struct DependencyEdge {
 /// imports, so it is classified by its path like any other file.
 pub(super) fn build_graph(
     project_data: &ProjectSourceData,
-    deps: &HashMap<PathBuf, Vec<ResolvedDependency>>,
+    edges: Vec<DependencyEdge>,
     out_of_scope: Vec<OutOfScopeImport>,
 ) -> DependencyGraph {
     let mut nodes: Vec<PathBuf> = project_data.files.keys().cloned().collect();
     let mut added: HashSet<&PathBuf> = HashSet::new();
 
-    for target in deps
-        .values()
-        .flatten()
-        .filter_map(|dependency| dependency.resolved.as_ref())
-    {
+    for target in edges.iter().filter_map(|edge| edge.target.as_ref()) {
         if !project_data.files.contains_key(&target.path) && added.insert(&target.path) {
             log::warn!(
                 "{} was not found by the source walk but is imported; it is added to the graph without its imports.",
@@ -49,16 +36,6 @@ pub(super) fn build_graph(
             nodes.push(target.path.clone());
         }
     }
-
-    let edges = deps
-        .iter()
-        .flat_map(|(source, dependencies)| {
-            dependencies.iter().map(|dependency| DependencyEdge {
-                source: source.clone(),
-                dependency: dependency.clone(),
-            })
-        })
-        .collect();
 
     DependencyGraph {
         nodes,
@@ -70,18 +47,21 @@ pub(super) fn build_graph(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::dependencies::{
         Dependency, SourceLocation, SourcePosition,
         classify_specifier::SpecifierForm,
         process_source::{DependencyKind, FileData, SourceExcerpt},
-        resolve_dependencies::{ResolvedDependency, ResolvedTarget},
+        resolve_dependencies::ResolvedTarget,
     };
 
-    fn create_dependency(source: &str, resolved_path: &str) -> ResolvedDependency {
-        ResolvedDependency {
+    fn create_edge(source: &str, specifier: &str, resolved_path: &str) -> DependencyEdge {
+        DependencyEdge {
+            source: PathBuf::from(source),
             dependency: Dependency {
-                source: source.to_owned(),
+                specifier: specifier.to_owned(),
                 kind: DependencyKind::Import,
                 location: SourceLocation {
                     start: SourcePosition {
@@ -101,7 +81,7 @@ mod tests {
                     after: None,
                 },
             },
-            resolved: Some(ResolvedTarget {
+            target: Some(ResolvedTarget {
                 path: PathBuf::from(resolved_path),
                 form: Some(SpecifierForm::Inferred),
             }),
@@ -125,13 +105,9 @@ mod tests {
 
         let source = PathBuf::from("src/main.ts");
 
-        let mut deps = HashMap::new();
-        deps.insert(
-            source.clone(),
-            vec![create_dependency("./utils", "src/utils.ts")],
-        );
+        let edges = vec![create_edge("src/main.ts", "./utils", "src/utils.ts")];
 
-        let graph = build_graph(&project_data, &deps, Vec::new());
+        let graph = build_graph(&project_data, edges, Vec::new());
 
         // All project_data files should become nodes.
         assert_eq!(graph.nodes.len(), 3);
@@ -146,7 +122,7 @@ mod tests {
         let edge = &graph.edges[0];
 
         assert_eq!(edge.source, source);
-        assert_eq!(edge.dependency.dependency.source, "./utils");
+        assert_eq!(edge.dependency.specifier, "./utils");
     }
 
     #[test]
@@ -160,7 +136,7 @@ mod tests {
             folders: vec![],
         };
 
-        let graph = build_graph(&project_data, &HashMap::new(), Vec::new());
+        let graph = build_graph(&project_data, Vec::new(), Vec::new());
 
         assert_eq!(graph.nodes.len(), 1);
         assert!(graph.edges.is_empty());
@@ -177,21 +153,17 @@ mod tests {
             folders: vec![],
         };
 
-        let mut unresolved = create_dependency("./missing", "unused");
-        unresolved.resolved = None;
+        let mut unresolved = create_edge("src/main.ts", "./missing", "unused");
+        unresolved.target = None;
 
-        let mut deps = HashMap::new();
-        deps.insert(
-            PathBuf::from("src/main.ts"),
-            vec![
-                create_dependency("./utils", "src/utils.ts"),
-                create_dependency("./locked/x", "src/locked/x.ts"),
-                create_dependency("./locked/x.js", "src/locked/x.ts"),
-                unresolved,
-            ],
-        );
+        let edges = vec![
+            create_edge("src/main.ts", "./utils", "src/utils.ts"),
+            create_edge("src/main.ts", "./locked/x", "src/locked/x.ts"),
+            create_edge("src/main.ts", "./locked/x.js", "src/locked/x.ts"),
+            unresolved,
+        ];
 
-        let graph = build_graph(&project_data, &deps, Vec::new());
+        let graph = build_graph(&project_data, edges, Vec::new());
 
         let mut nodes = graph.nodes.clone();
         nodes.sort();

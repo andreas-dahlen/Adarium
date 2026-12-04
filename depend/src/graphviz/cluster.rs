@@ -25,7 +25,7 @@ pub(super) fn create_cluster(graph: &DependencyGraph) -> String {
 
     for edge in &graph.edges {
         // Unresolved imports have no target node to draw.
-        let Some(dependency) = edge.dependency.resolved.as_ref().map(|target| &target.path) else {
+        let Some(dependency) = edge.target.as_ref().map(|target| &target.path) else {
             continue;
         };
 
@@ -47,8 +47,8 @@ mod tests {
 
     use super::*;
     use crate::dependencies::{
-        Dependency, DependencyEdge, DependencyKind, ResolvedDependency, ResolvedTarget,
-        SourceExcerpt, SourceLocation, SourcePosition,
+        Dependency, DependencyEdge, DependencyKind, ResolvedTarget, SourceExcerpt, SourceLocation,
+        SourcePosition,
     };
 
     #[test]
@@ -64,33 +64,31 @@ mod tests {
             out_of_scope: vec![],
             edges: vec![DependencyEdge {
                 source: PathBuf::from("src/main.ts"),
-                dependency: ResolvedDependency {
-                    dependency: Dependency {
-                        source: "./utils".to_owned(),
-                        kind: DependencyKind::Import,
-                        location: SourceLocation {
-                            start: SourcePosition {
-                                offset: 0,
-                                line: 1,
-                                column: 1,
-                            },
-                            end: SourcePosition {
-                                offset: 0,
-                                line: 1,
-                                column: 1,
-                            },
+                dependency: Dependency {
+                    specifier: "./utils".to_owned(),
+                    kind: DependencyKind::Import,
+                    location: SourceLocation {
+                        start: SourcePosition {
+                            offset: 0,
+                            line: 1,
+                            column: 1,
                         },
-                        excerpt: SourceExcerpt {
-                            before: None,
-                            line: String::new(),
-                            after: None,
+                        end: SourcePosition {
+                            offset: 0,
+                            line: 1,
+                            column: 1,
                         },
                     },
-                    resolved: Some(ResolvedTarget {
-                        path: PathBuf::from("src/utils.ts"),
-                        form: None,
-                    }),
+                    excerpt: SourceExcerpt {
+                        before: None,
+                        line: String::new(),
+                        after: None,
+                    },
                 },
+                target: Some(ResolvedTarget {
+                    path: PathBuf::from("src/utils.ts"),
+                    form: None,
+                }),
             }],
         };
 
@@ -126,22 +124,20 @@ mod tests {
             out_of_scope: vec![],
             edges: vec![DependencyEdge {
                 source: PathBuf::from("main.ts"),
-                dependency: ResolvedDependency {
-                    dependency: Dependency {
-                        source: "./missing.js".to_owned(),
-                        kind: DependencyKind::Import,
-                        location: SourceLocation {
-                            start: position,
-                            end: position,
-                        },
-                        excerpt: SourceExcerpt {
-                            before: None,
-                            line: String::new(),
-                            after: None,
-                        },
+                dependency: Dependency {
+                    specifier: "./missing.js".to_owned(),
+                    kind: DependencyKind::Import,
+                    location: SourceLocation {
+                        start: position,
+                        end: position,
                     },
-                    resolved: None,
+                    excerpt: SourceExcerpt {
+                        before: None,
+                        line: String::new(),
+                        after: None,
+                    },
                 },
+                target: None,
             }],
         };
 

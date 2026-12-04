@@ -21,7 +21,7 @@ pub fn generate_file_declarations(graph: &DependencyGraph) -> DependConfig {
 
     for edge in &graph.edges {
         // Unresolved imports have no file to declare or allow.
-        let Some(dependency) = edge.dependency.resolved.as_ref().map(|target| &target.path) else {
+        let Some(dependency) = edge.target.as_ref().map(|target| &target.path) else {
             continue;
         };
 
@@ -86,13 +86,13 @@ mod tests {
 
     use super::*;
     use crate::dependencies::{
-        Dependency, DependencyEdge, DependencyKind, ResolvedDependency, ResolvedTarget,
-        SourceExcerpt, SourceLocation, SourcePosition,
+        Dependency, DependencyEdge, DependencyKind, ResolvedTarget, SourceExcerpt, SourceLocation,
+        SourcePosition,
     };
 
     fn edge(source: &str, dependency: &str) -> DependencyEdge {
         let mut edge = unresolved_edge(source, dependency);
-        edge.dependency.resolved = Some(ResolvedTarget {
+        edge.target = Some(ResolvedTarget {
             path: PathBuf::from(dependency),
             form: None,
         });
@@ -108,22 +108,20 @@ mod tests {
 
         DependencyEdge {
             source: PathBuf::from(source),
-            dependency: ResolvedDependency {
-                dependency: Dependency {
-                    source: format!("./{specifier}"),
-                    kind: DependencyKind::Import,
-                    location: SourceLocation {
-                        start: position,
-                        end: position,
-                    },
-                    excerpt: SourceExcerpt {
-                        before: None,
-                        line: String::new(),
-                        after: None,
-                    },
+            dependency: Dependency {
+                specifier: format!("./{specifier}"),
+                kind: DependencyKind::Import,
+                location: SourceLocation {
+                    start: position,
+                    end: position,
                 },
-                resolved: None,
+                excerpt: SourceExcerpt {
+                    before: None,
+                    line: String::new(),
+                    after: None,
+                },
             },
+            target: None,
         }
     }
 

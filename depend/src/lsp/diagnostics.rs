@@ -33,7 +33,7 @@ pub(super) fn violation_to_diagnostic(violation: &Violation) -> Diagnostic {
     };
 
     Diagnostic {
-        range: to_lsp_range(&violation.metadata.location),
+        range: to_lsp_range(&violation.dependency.location),
         severity: Some(DiagnosticSeverity::WARNING),
         source: Some("depend".to_string()),
         message: message.to_string(),
@@ -67,7 +67,11 @@ pub(super) fn specifier_warning_to_diagnostic(warning: &SpecifierWarning) -> Dia
         SpecifierForm::DirectoryIndex => "Import uses directory index resolution.",
     };
 
-    warning_diagnostic(&warning.metadata.location, "specifier", message.to_string())
+    warning_diagnostic(
+        &warning.dependency.location,
+        "specifier",
+        message.to_string(),
+    )
 }
 
 fn warning_diagnostic(location: &SourceLocation, code: &str, message: String) -> Diagnostic {

@@ -33,10 +33,11 @@ dependencies ──DependencyGraph──▶ namespaces ──NamespaceDependency
 | `namespaces/` | Mapping paths to namespace memberships (globs), turning graph edges into namespace edges, and generating file declarations from a graph (`generate_file_declarations`, used by `init`). | Read or write files, or evaluate rules. |
 | `violations/` | Evaluating rules against namespace edges and describing violations. | Know about the filesystem, the graph or the output format. |
 | `specifiers/` | Evaluating the project's `specifierPolicy` against already-resolved, already-classified imports, producing `SpecifierWarning`s. | Resolve or classify imports, or know about namespaces and rules. |
-| `project/` | Putting the stages together for one project: the whole project, a single document, or initialising a new `depend.json` (`init_project`). Both analysis entry points return a `ProjectAnalysis` (violations, scope warnings, specifier warnings). | Hold stage logic itself. |
+| `project/` | Putting the stages together for one project: the whole project, a single document, or initialising a new `depend.json` (`init_project`). Both analysis entry points return a `ProjectAnalysis` (violations, scope warnings, specifier warnings). `analyze_project_report` runs the whole-project analysis and also keeps its `DependencyGraph` and file memberships (`ProjectReport`), for the config server; `analyze_project` delegates to it. | Hold stage logic itself. |
 | `cli/`, `graphviz/` | Presentation of violations, warnings and the graph. | Hold analysis logic. |
 | `lsp/` | LSP lifecycle, project/config state per workspace, mapping violations and warnings to diagnostics. | Reimplement analysis. Call into `project/`. |
-| `config_server/` | The `config-server` HTTP lifecycle (bind, readiness line, graceful shutdown), finding the built frontend, serving it, and the `/api` router. | Hold analysis or config logic. API handlers are adapters that call into `project/` and `config/`. |
+| `config_server/` | The `config-server` HTTP lifecycle (bind, readiness line, graceful shutdown), finding the built frontend, serving it, opening the browser, and mounting `api/` at `/api`. | Hold analysis, config or API logic. |
+| `api/` | The `/api` router, its shared state (`ApiState`) and error shape (`ApiError`), and one file (or folder) per handler. Response types are prefixed `Api` (`ApiViolation`) so they never shadow domain types. | Hold analysis or config logic. Handlers are adapters that call into `project/` and `config/`. |
 | `main.rs` | Command dispatch, exit codes, logger setup. Only rule violations and analysis failures decide the `analyze-rules` exit code; warnings never do. | Grow analysis logic. |
 
 ### `depend init`
@@ -75,12 +76,17 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
     - `name` is the directory name (for `.`, the name of `--root`). It is for display only and is not unique.
     - `parentId` is the id of the closest enclosing project (`DiscoveredProject.parent`), or `null` at the top level.
     - Other methods get axum's plain `405`.
+  - `GET /api/analysis?project=<id>` → one project's tree (`nodes`), dependency `edges`, `violations`, `scopeWarnings` and `specifierWarnings`, analysed like `analyze-rules` does it, via `project::analyze_project_report`. The contract is `docs/config-server-api.md` §4.2.
+    - `project` is an id from `/api/projects`, matched exactly against the discovered projects and never joined onto a path. A missing or empty one gets a JSON `400`, an unknown one a JSON `404`, a discovery failure a JSON `500`.
+    - A failed analysis (e.g. an invalid `depend.json`) is `200` with `{"projectId":…,"status":"failed","error":…}`.
+    - Violations and specifier warnings reference an edge by `edgeId`. The handler links them by (source file, specifier start offset), which relies on one import statement being exactly one edge.
+    - Other methods get axum's plain `405`.
 
-  Any other `/api` path returns a JSON `404` `{"error":"not found"}`, for every method. Handlers live in `config_server/api/`, one file per handler. Every other path goes to the frontend:
+  Shared id helpers (`path_to_id`, `relative_id`, `join_id`, `project_name`, `find_project`) live in `api/project_id.rs`. Any other `/api` path returns a JSON `404` `{"error":"not found"}`, for every method. Handlers live in `api/`, one file per handler (a folder when the handler has helpers, like `api/get_analysis/`). Every other path goes to the frontend:
   - existing files are served;
   - a missing path gets `index.html` only if it looks like a client-side route, otherwise a bare `404`. `frontend_routes::is_client_route` decides; see its tests. Missing `/assets/…`, paths with a file extension, `.`/`..` segments and undecodable paths all get `404`. It percent-decodes once and splits on `/` and `\`, the same way tower-http's `ServeDir` resolves files.
   - non-GET/HEAD requests get `405`.
-- **Before adding an endpoint**, read the rules in `config_server/api_router.rs` and the walkthrough in `docs/config-server-guide.md`. A per-launch token and a `Host` check are required before any endpoint that writes, and they are not implemented yet (see `docs/implementation/config-server.md`, *Future work*).
+- **Before adding an endpoint**, read the rules in `api/api_router.rs` and the walkthrough in `docs/config-server-guide.md`. A per-launch token and a `Host` check are required before any endpoint that writes, and they are not implemented yet (see `docs/implementation/config-server.md`, *Future work*).
 
 ### `depend config`
 

@@ -65,7 +65,7 @@ impl Backend {
             let mut analysis_by_file: BTreeMap<PathBuf, ProjectAnalysis> = BTreeMap::new();
             for violation in analysis.violations {
                 analysis_by_file
-                    .entry(violation.source_file.clone())
+                    .entry(violation.source.clone())
                     .or_default()
                     .violations
                     .push(violation);
@@ -79,7 +79,7 @@ impl Backend {
             }
             for warning in analysis.specifier_warnings {
                 analysis_by_file
-                    .entry(warning.source_file.clone())
+                    .entry(warning.source.clone())
                     .or_default()
                     .specifier_warnings
                     .push(warning);

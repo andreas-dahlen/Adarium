@@ -6,17 +6,19 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use serde::Serialize;
 
-use crate::config_server::api_router::{ApiError, ApiState};
+use super::project_id::{project_name, relative_id};
+use crate::api::api_error::{ApiError, ApiFailure};
+use crate::api::api_router::ApiState;
 use crate::project::{DiscoveredProject, discover_projects};
 
 #[derive(Debug, Serialize)]
-pub(in crate::config_server) struct ProjectList {
-    projects: Vec<ProjectSummary>,
+pub(super) struct ApiProjectList {
+    projects: Vec<ApiProjectSummary>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProjectSummary {
+struct ApiProjectSummary {
     /// The project root relative to `--root`, `/`-separated; `.` for the
     /// root itself. An identifier: other endpoints match it against the
     /// discovered projects and never join it onto a path.
@@ -32,9 +34,9 @@ struct ProjectSummary {
 /// `GET /api/projects`: every project (directory with a `depend.json`) under
 /// `--root`, in discovery order. The paths are sorted, so a parent always
 /// comes before its children.
-pub(in crate::config_server) async fn get_projects(
+pub(super) async fn get_projects(
     State(state): State<Arc<ApiState>>,
-) -> Result<Json<ProjectList>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<ApiProjectList>, ApiFailure> {
     let root = state.root.clone();
 
     // Discovery walks the filesystem, so it stays off the async runtime.
@@ -62,11 +64,11 @@ pub(in crate::config_server) async fn get_projects(
         })
         .collect::<Result<_, _>>()?;
 
-    Ok(Json(ProjectList { projects }))
+    Ok(Json(ApiProjectList { projects }))
 }
 
 /// `None` if the project or its parent is not under `root`.
-fn project_summary(root: &Path, project: &DiscoveredProject) -> Option<ProjectSummary> {
+fn project_summary(root: &Path, project: &DiscoveredProject) -> Option<ApiProjectSummary> {
     let id = relative_id(root, &project.root)?;
 
     let parent_id = match project.parent.as_deref() {
@@ -74,38 +76,16 @@ fn project_summary(root: &Path, project: &DiscoveredProject) -> Option<ProjectSu
         None => None,
     };
 
-    let name = project
-        .root
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| id.clone());
+    let name = project_name(project, &id);
 
-    Some(ProjectSummary {
+    Some(ApiProjectSummary {
         id,
         name,
         parent_id,
     })
 }
 
-/// The id of the project at the absolute `project_root`: relative to `root`,
-/// `/`-separated, `.` for `root` itself. `None` if `project_root` is not under
-/// `root`: an id is never an absolute path.
-fn relative_id(root: &Path, project_root: &Path) -> Option<String> {
-    let relative = project_root.strip_prefix(root).ok()?;
-
-    let segments: Vec<String> = relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
-        .collect();
-
-    if segments.is_empty() {
-        Some(".".to_string())
-    } else {
-        Some(segments.join("/"))
-    }
-}
-
-fn internal_error(message: String) -> (StatusCode, Json<ApiError>) {
+fn internal_error(message: String) -> ApiFailure {
     log::error!("GET /api/projects failed: {message}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -118,9 +98,9 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    use crate::api::api_router::api_router;
     use crate::config::CONFIG_FILE_NAME;
-    use crate::config_server::api_router::api_router;
-    use crate::config_server::test_http::{TestResponse, request};
+    use crate::test_http::{TestResponse, request};
 
     use super::*;
 
@@ -257,25 +237,6 @@ mod tests {
         let response = request(api_router(state), "POST", "/projects").await;
 
         assert_eq!(response.status, 405);
-    }
-
-    #[test]
-    fn relative_id_is_relative_and_slash_separated() {
-        let root = PathBuf::from("/work");
-
-        assert_eq!(relative_id(&root, Path::new("/work")).as_deref(), Some("."));
-        assert_eq!(
-            relative_id(&root, Path::new("/work/a/b")).as_deref(),
-            Some("a/b")
-        );
-    }
-
-    #[test]
-    fn relative_id_is_none_outside_the_root() {
-        let root = PathBuf::from("/work");
-
-        assert_eq!(relative_id(&root, Path::new("/elsewhere/a")), None);
-        assert_eq!(relative_id(&root, Path::new("/workshop")), None);
     }
 
     #[test]

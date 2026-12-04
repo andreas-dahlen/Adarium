@@ -1,0 +1,731 @@
+mod build_tree;
+mod link_to_edges;
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+
+use super::project_id::{find_project, path_to_id, project_name};
+use crate::api::api_error::{ApiError, ApiFailure};
+use crate::api::api_router::ApiState;
+use crate::project::{DiscoveredProject, ProjectReport, analyze_project_report, discover_projects};
+use crate::violations::describe_violation;
+use build_tree::{NodeIndex, build_tree, tree_node};
+use link_to_edges::{
+    EdgeKeys, edge_id, form_name, import_site, link_to_edges, map_scope_warnings, site_key,
+    sorted_edges,
+};
+
+// Response types: `docs/config-server-api.md` §3. Every type serialised to
+// JSON is prefixed `Api`, so it never shadows the domain type it is built from.
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub(super) enum ApiAnalysisResult {
+    Ok(ApiAnalysis),
+    Failed(ApiProjectFailure),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApiAnalysis {
+    project_id: String,
+    nodes: Vec<ApiTreeNode>,
+    edges: Vec<ApiDependencyEdge>,
+    violations: Vec<ApiViolation>,
+    scope_warnings: Vec<ApiScopeWarning>,
+    specifier_warnings: Vec<ApiSpecifierWarning>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApiProjectFailure {
+    project_id: String,
+    error: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiTreeNode {
+    Folder {
+        id: String,
+        name: String,
+        /// `None` only for the root, `"."`.
+        parent_id: Option<String>,
+    },
+    File {
+        id: String,
+        name: String,
+        parent_id: String,
+        namespaces: Option<ApiNamespaceMembership>,
+    },
+    /// A nested project's root. Its contents are never listed.
+    Project {
+        id: String,
+        name: String,
+        parent_id: String,
+        /// Relative to `--root`, unlike `id`.
+        project_id: String,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct ApiNamespaceMembership {
+    file: Option<String>,
+    folder: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct ApiPosition {
+    line: u32,
+    column: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct ApiSourceLocation {
+    start: ApiPosition,
+    end: ApiPosition,
+}
+
+#[derive(Debug, Serialize)]
+struct ApiSourceExcerpt {
+    before: Option<String>,
+    line: String,
+    after: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiImportSite {
+    source_id: String,
+    specifier: String,
+    location: ApiSourceLocation,
+    excerpt: ApiSourceExcerpt,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiDependencyEdge {
+    id: String,
+    target_id: Option<String>,
+    #[serde(flatten)]
+    site: ApiImportSite,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiViolation {
+    edge_id: String,
+    kind: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiSpecifierWarning {
+    edge_id: String,
+    form: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiScopeWarning {
+    #[serde(flatten)]
+    site: ApiImportSite,
+    reason: &'static str,
+    target_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ApiAnalysisQuery {
+    project: Option<String>,
+}
+
+/// `GET /api/analysis?project=<id>`: one project's tree, dependency edges and
+/// diagnostics (`docs/config-server-api.md` §4.2). The project is analysed
+/// like `depend analyze-rules` analyses it.
+pub(super) async fn get_analysis(
+    State(state): State<Arc<ApiState>>,
+    query: Result<Query<ApiAnalysisQuery>, QueryRejection>,
+) -> Result<Json<ApiAnalysisResult>, ApiFailure> {
+    // Taking the rejection ourselves keeps a malformed query in the JSON
+    // error shape instead of axum's plain-text 400.
+    let project_id = match query {
+        Ok(Query(ApiAnalysisQuery { project: Some(id) })) if !id.is_empty() => id,
+        _ => {
+            return Err(bad_request(
+                "the `project` query parameter is missing or empty",
+            ));
+        }
+    };
+
+    // Discovery and analysis walk the filesystem and use rayon. A panic in
+    // the task is a 500, never a `failed` analysis.
+    let result = tokio::task::spawn_blocking(move || analysis_result(&state, project_id))
+        .await
+        .map_err(|error| internal_error(error.to_string()))??;
+
+    Ok(Json(result))
+}
+
+/// Discovery failure → 500, unknown id → 404. A failed analysis (for example
+/// an invalid `depend.json`) is a state of the project: `Ok(Failed)`.
+fn analysis_result(state: &ApiState, project_id: String) -> Result<ApiAnalysisResult, ApiFailure> {
+    let exclusions: Vec<&str> = state.exclusions.iter().map(String::as_str).collect();
+
+    let projects = discover_projects(&state.root, &exclusions)
+        .map_err(|error| internal_error(error.to_string()))?;
+
+    let Some(project) = find_project(&state.root, &projects, &project_id) else {
+        return Err(not_found("unknown project"));
+    };
+
+    match analyze_project_report(&project.root, &exclusions, &project.nested_roots) {
+        Ok(report) => Ok(ApiAnalysisResult::Ok(build_analysis(
+            project, project_id, &report,
+        ))),
+        Err(error) => {
+            log::warn!("analysis of project {project_id} failed: {error}");
+            Ok(ApiAnalysisResult::Failed(ApiProjectFailure {
+                project_id,
+                error: error.to_string(),
+            }))
+        }
+    }
+}
+
+fn build_analysis(
+    project: &DiscoveredProject,
+    project_id: String,
+    report: &ProjectReport,
+) -> ApiAnalysis {
+    let tree = build_tree(&report.graph.nodes, &project.nested_roots);
+
+    let node_index: NodeIndex = tree
+        .iter()
+        .enumerate()
+        .map(|(index, &(path, _))| (path, index))
+        .collect();
+
+    let edges = sorted_edges(&report.graph.edges, &node_index);
+    let edge_keys: EdgeKeys = edges
+        .iter()
+        .enumerate()
+        .map(|(index, edge)| (site_key(&edge.source, &edge.dependency), index))
+        .collect();
+
+    let root_name = project_name(project, &project_id);
+
+    ApiAnalysis {
+        nodes: tree
+            .iter()
+            .map(|&(path, kind)| {
+                tree_node(path, kind, &root_name, &project_id, &report.memberships)
+            })
+            .collect(),
+        edges: edges
+            .iter()
+            .enumerate()
+            .map(|(index, edge)| ApiDependencyEdge {
+                id: edge_id(index),
+                target_id: edge.target.as_ref().map(|target| path_to_id(&target.path)),
+                site: import_site(&edge.source, &edge.dependency),
+            })
+            .collect(),
+        violations: link_to_edges(
+            &report.analysis.violations,
+            &edge_keys,
+            |violation| (&violation.source, &violation.dependency),
+            |edge_id, violation| ApiViolation {
+                edge_id,
+                kind: describe_violation(violation).code,
+            },
+        ),
+        specifier_warnings: link_to_edges(
+            &report.analysis.specifier_warnings,
+            &edge_keys,
+            |warning| (&warning.source, &warning.dependency),
+            |edge_id, warning| ApiSpecifierWarning {
+                edge_id,
+                form: form_name(warning.form),
+            },
+        ),
+        scope_warnings: map_scope_warnings(&report.analysis.scope_warnings, &node_index),
+        project_id,
+    }
+}
+
+// Error responses.
+
+fn bad_request(message: &str) -> ApiFailure {
+    (StatusCode::BAD_REQUEST, Json(ApiError::new(message)))
+}
+
+fn not_found(message: &str) -> ApiFailure {
+    (StatusCode::NOT_FOUND, Json(ApiError::new(message)))
+}
+
+fn internal_error(message: String) -> ApiFailure {
+    log::error!("GET /api/analysis failed: {message}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ApiError::new(message)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+
+    use crate::api::api_router::api_router;
+    use crate::config::CONFIG_FILE_NAME;
+    use crate::test_http::{TestResponse, request};
+
+    use super::*;
+
+    fn write(root: &Path, path: &str, contents: &str) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    fn write_config(root: &Path, dir: &str, contents: &str) {
+        write(root, &format!("{dir}/{CONFIG_FILE_NAME}"), contents);
+    }
+
+    async fn get(root: &Path, exclusions: &[&str], query: &str) -> TestResponse {
+        let state = Arc::new(ApiState {
+            root: root.to_path_buf(),
+            exclusions: exclusions.iter().map(|value| value.to_string()).collect(),
+        });
+
+        request(api_router(state), "GET", &format!("/analysis{query}")).await
+    }
+
+    fn json_body(response: &TestResponse, status: u16) -> Value {
+        assert_eq!(response.status, status, "{}", response.body);
+        assert_eq!(response.header("content-type"), Some("application/json"));
+        serde_json::from_str(&response.body).unwrap()
+    }
+
+    /// The body of a successful analysis.
+    async fn analysis(root: &Path, exclusions: &[&str], query: &str) -> Value {
+        let body = json_body(&get(root, exclusions, query).await, 200);
+        assert_eq!(body["status"], "ok", "{body}");
+        body
+    }
+
+    fn node_ids(analysis: &Value) -> Vec<&str> {
+        analysis["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap())
+            .collect()
+    }
+
+    fn node<'a>(analysis: &'a Value, id: &str) -> &'a Value {
+        analysis["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == id)
+            .unwrap_or_else(|| panic!("no node {id}"))
+    }
+
+    fn root_name(root: &Path) -> String {
+        root.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_empty_project_is_a_json_400() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(temp.path(), ".", "{}");
+
+        for query in ["", "?project=", "?other=x"] {
+            let body = json_body(&get(temp.path(), &[], query).await, 400);
+            assert!(body["error"].is_string(), "{query}: {body}");
+        }
+    }
+
+    /// Ids are compared with the discovered projects, never joined onto a
+    /// path, so path-like ids match nothing.
+    #[tokio::test]
+    async fn an_unknown_project_is_a_json_404() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(temp.path(), ".", "{}");
+        write_config(temp.path(), "packages/a", "{}");
+
+        for query in [
+            "?project=nope",
+            "?project=packages",
+            "?project=..%2F..",
+            "?project=%2Fetc",
+            "?project=.%2Fpackages%2Fa",
+            "?project=packages%2Fa%2F",
+        ] {
+            let body = json_body(&get(temp.path(), &[], query).await, 404);
+            assert_eq!(body, json!({ "error": "unknown project" }), "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invalid_config_is_a_failed_analysis() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(temp.path(), ".", "{}");
+        write_config(temp.path(), "packages/a", "not json");
+
+        let body = json_body(&get(temp.path(), &[], "?project=packages%2Fa").await, 200);
+
+        assert_eq!(body["status"], "failed");
+        assert_eq!(body["projectId"], "packages/a");
+        assert!(!body["error"].as_str().unwrap().is_empty());
+    }
+
+    /// Files (with or without imports) and their ancestor folders are nodes,
+    /// depth-first, folders before files, each by name. Folders with only
+    /// non-source files are not.
+    #[tokio::test]
+    async fn nodes_are_the_source_tree_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write(root, "src/main.ts", "import { v } from './ui/view';\n");
+        write(
+            root,
+            "src/ui/view.ts",
+            "import { db } from '../db/client';\n",
+        );
+        write(root, "src/db/client.ts", "export const db = 1;\n");
+        write(root, "src/lonely.ts", "export const lonely = 1;\n");
+        write(root, "styles/app.css", "body {}\n");
+        write(root, "index.ts", "export {};\n");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(body["projectId"], ".");
+        assert_eq!(
+            node_ids(&body),
+            [
+                ".",
+                "src",
+                "src/db",
+                "src/db/client.ts",
+                "src/ui",
+                "src/ui/view.ts",
+                "src/lonely.ts",
+                "src/main.ts",
+                "index.ts",
+            ]
+        );
+        assert_eq!(
+            body["nodes"][0],
+            json!({ "kind": "folder", "id": ".", "name": root_name(root), "parentId": null })
+        );
+        assert_eq!(
+            node(&body, "src/ui"),
+            &json!({ "kind": "folder", "id": "src/ui", "name": "ui", "parentId": "src" })
+        );
+        assert_eq!(
+            node(&body, "src/main.ts"),
+            &json!({
+                "kind": "file",
+                "id": "src/main.ts",
+                "name": "main.ts",
+                "parentId": "src",
+                "namespaces": null,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn file_nodes_carry_their_namespaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{
+                "files": [{ "namespace": "app", "patterns": ["src/main.ts"] }],
+                "folders": [{ "namespace": "ui", "patterns": ["src/**"] }]
+            }"#,
+        );
+        write(root, "src/main.ts", "");
+        write(root, "src/ui/view.ts", "");
+        write(root, "other.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(
+            node(&body, "src/main.ts")["namespaces"],
+            json!({ "file": "app", "folder": "ui" })
+        );
+        assert_eq!(
+            node(&body, "src/ui/view.ts")["namespaces"],
+            json!({ "file": null, "folder": "ui" })
+        );
+        assert_eq!(node(&body, "other.ts")["namespaces"], Value::Null);
+    }
+
+    /// Only the outermost nested projects are nodes, as leaves; their ids
+    /// are relative to the analysed project and `projectId` to `--root`.
+    #[tokio::test]
+    async fn nested_projects_are_leaf_project_nodes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write_config(root, "packages/a", "{}");
+        write_config(root, "packages/a/inner", "{}");
+        write(root, "packages/a/src/x.ts", "");
+        write(root, "packages/a/inner/y.ts", "");
+        write(root, "src/main.ts", "");
+
+        let outer = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(
+            node_ids(&outer),
+            [".", "packages", "packages/a", "src", "src/main.ts"]
+        );
+        assert_eq!(
+            node(&outer, "packages/a"),
+            &json!({
+                "kind": "project",
+                "id": "packages/a",
+                "name": "a",
+                "parentId": "packages",
+                "projectId": "packages/a",
+            })
+        );
+
+        let nested = analysis(root, &[], "?project=packages%2Fa").await;
+
+        assert_eq!(nested["projectId"], "packages/a");
+        assert_eq!(node_ids(&nested), [".", "inner", "src", "src/x.ts"]);
+        assert_eq!(nested["nodes"][0]["name"], "a");
+        assert_eq!(
+            node(&nested, "inner"),
+            &json!({
+                "kind": "project",
+                "id": "inner",
+                "name": "inner",
+                "parentId": ".",
+                "projectId": "packages/a/inner",
+            })
+        );
+    }
+
+    /// Edges follow the node order, then the position in the file, and are
+    /// numbered in that order. An unresolved import is an edge without a
+    /// target.
+    #[tokio::test]
+    async fn edges_are_ordered_and_numbered() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write(
+            root,
+            "src/main.ts",
+            concat!(
+                "import { b } from './b';\n",
+                "import { m } from './missing';\n",
+                "export const main = 1;\n",
+            ),
+        );
+        write(root, "src/b.ts", "import { c } from './c';\n");
+        write(root, "src/c.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+        let edges: Vec<_> = body["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edge| {
+                (
+                    edge["id"].as_str(),
+                    edge["sourceId"].as_str(),
+                    edge["targetId"].as_str(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            edges,
+            [
+                (Some("e1"), Some("src/b.ts"), Some("src/c.ts")),
+                (Some("e2"), Some("src/main.ts"), Some("src/b.ts")),
+                (Some("e3"), Some("src/main.ts"), None),
+            ]
+        );
+        assert_eq!(
+            body["edges"][2],
+            json!({
+                "id": "e3",
+                "targetId": null,
+                "sourceId": "src/main.ts",
+                "specifier": "./missing",
+                "location": {
+                    "start": { "line": 2, "column": 19 },
+                    "end": { "line": 2, "column": 30 },
+                },
+                "excerpt": {
+                    "before": "import { b } from './b';",
+                    "line": "import { m } from './missing';",
+                    "after": "export const main = 1;",
+                },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn violations_name_their_edge() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{
+                "folders": [
+                    { "namespace": "ui", "patterns": ["src/ui/**"] },
+                    { "namespace": "db", "patterns": ["src/db/**"] }
+                ]
+            }"#,
+        );
+        write(root, "src/main.ts", "import { v } from './ui/view';\n");
+        write(
+            root,
+            "src/ui/view.ts",
+            "import { db } from '../db/client';\n",
+        );
+        write(root, "src/db/client.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(body["edges"][0]["sourceId"], "src/ui/view.ts");
+        assert_eq!(body["edges"][1]["sourceId"], "src/main.ts");
+        assert_eq!(
+            body["violations"],
+            json!([
+                { "edgeId": "e1", "kind": "disallowed-import" },
+                { "edgeId": "e2", "kind": "undefined-source-namespace" },
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn specifier_warnings_name_their_edge() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", r#"{ "specifierPolicy": "explicit" }"#);
+        write(
+            root,
+            "src/main.ts",
+            "import { c } from './c.ts';\nimport { b } from './b';\n",
+        );
+        write(root, "src/b.ts", "");
+        write(root, "src/c.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(body["edges"][1]["specifier"], "./b");
+        assert_eq!(
+            body["specifierWarnings"],
+            json!([{ "edgeId": "e2", "form": "inferred" }])
+        );
+    }
+
+    /// The target is the outermost nested project, the node visible in the
+    /// analysed project's tree, even when the import goes deeper.
+    #[tokio::test]
+    async fn an_import_into_a_nested_project_targets_the_outermost_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write_config(root, "packages/a", "{}");
+        write_config(root, "packages/a/inner", "{}");
+        write(root, "packages/a/inner/x.ts", "");
+        write(
+            root,
+            "src/main.ts",
+            "import { x } from '../packages/a/inner/x';\n",
+        );
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(body["edges"], json!([]));
+        assert_eq!(
+            body["scopeWarnings"],
+            json!([{
+                "sourceId": "src/main.ts",
+                "specifier": "../packages/a/inner/x",
+                "location": {
+                    "start": { "line": 1, "column": 19 },
+                    "end": { "line": 1, "column": 42 },
+                },
+                "excerpt": {
+                    "before": null,
+                    "line": "import { x } from '../packages/a/inner/x';",
+                    "after": null,
+                },
+                "reason": "nested-project",
+                "targetId": "packages/a",
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_import_out_of_the_root_has_no_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write(root, "src/main.ts", "import { x } from '../../outside';\n");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(body["edges"], json!([]));
+        assert_eq!(body["scopeWarnings"][0]["reason"], "outside-root");
+        assert_eq!(body["scopeWarnings"][0]["targetId"], Value::Null);
+        assert_eq!(body["scopeWarnings"][0]["sourceId"], "src/main.ts");
+    }
+
+    #[tokio::test]
+    async fn excluded_files_are_neither_nodes_nor_edges() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write(
+            root,
+            "src/main.ts",
+            "import { a } from './generated/api';\n",
+        );
+        write(root, "src/generated/api.ts", "");
+
+        let body = analysis(root, &["generated"], "?project=.").await;
+
+        assert_eq!(node_ids(&body), [".", "src", "src/main.ts"]);
+        assert_eq!(body["edges"], json!([]));
+        assert_eq!(body["scopeWarnings"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn other_methods_are_not_allowed() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = Arc::new(ApiState {
+            root: temp.path().to_path_buf(),
+            exclusions: Vec::new(),
+        });
+
+        let response = request(api_router(state), "POST", "/analysis?project=.").await;
+
+        assert_eq!(response.status, 405);
+    }
+}

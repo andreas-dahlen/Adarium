@@ -5,7 +5,7 @@ This document defines the JSON contract between `depend-frontend` and the `/api`
 | Endpoint | Status |
 |---|---|
 | `GET /api/projects` | Implemented |
-| `GET /api/analysis` | Planned |
+| `GET /api/analysis` | Implemented |
 | `GET /api/config` | Planned |
 | Mutations | Future; conventions only (§5) |
 
@@ -56,7 +56,7 @@ The frontend branches on the status and only displays `error`.
 An invalid `depend.json`, or an analysis that fails, is a state of the project, not a failed request. Queries about a project report it as `200` with `status: "failed"`:
 
 ```json
-{ "projectId": "packages/core", "status": "failed", "error": "missing field `rules` at line 1 column 2" }
+{ "projectId": "packages/core", "status": "failed", "error": "expected value at line 1 column 1" }
 ```
 
 Every per-project response echoes `projectId`.
@@ -66,7 +66,7 @@ Every per-project response echoes `projectId`.
 | Method | Path | Parameters | Response | Backed by |
 |---|---|---|---|---|
 | `GET` | `/api/projects` | — | `ProjectList` | `project::discover_projects` |
-| `GET` | `/api/analysis` | `project` (id) | `AnalysisResult` | `project::analyze_project` (the CLI's per-project analysis) |
+| `GET` | `/api/analysis` | `project` (id) | `AnalysisResult` | `project::analyze_project_report` (the CLI's per-project analysis, plus its graph and memberships) |
 | `GET` | `/api/config` | `project` (id) | `ConfigResult` | `config::load_depend_config` |
 
 Queries have no side effects and always read the current state from disk. `HEAD` is accepted wherever `GET` is.
@@ -126,9 +126,9 @@ export interface NamespaceMembership {
 }
 
 // Tree: the hierarchy is expressed only by `parentId`.
-export interface DirectoryNode {
+export interface FolderNode {
   id: NodeId
-  kind: 'directory'
+  kind: 'folder'
   name: string
   parentId: NodeId | null // null only for the root, "."
 }
@@ -150,7 +150,7 @@ export interface ProjectNode {
   projectId: string // project id, relative to --root
 }
 
-export type TreeNode = DirectoryNode | FileNode | ProjectNode
+export type TreeNode = FolderNode | FileNode | ProjectNode
 
 /** Where an import is written. */
 export interface ImportSite {
@@ -263,7 +263,7 @@ The project is analysed the way `depend analyze-rules` analyses it: with the ser
 
 - A violation or specifier warning belongs to the source node of its edge and references that edge. A resolved edge can also be drawn as a connector; an unresolved edge has no connector.
 - A scope warning belongs to its source node. A `nested-project` scope warning can also be drawn as a connector to its project node; an `outside-root` one has no target.
-- A directory's diagnostics are the ones on its descendants, found through `parentId`. The frontend aggregates them.
+- A folder's diagnostics are the ones on its descendants, found through `parentId`. The frontend aggregates them.
 
 #### Nodes
 
@@ -271,13 +271,13 @@ The tree contains what `depend` analyses, not the whole disk:
 
 - a `file` node for every source file in the project's dependency graph, including files without imports;
 - a `project` node for every nested project that isn't inside another nested project (the outermost ones). Its contents are never listed;
-- a `directory` node for the project root `"."` and for every ancestor directory of those files and project nodes.
+- a `folder` node for the project root `"."` and for every ancestor folder of those files and project nodes.
 
-Empty directories, directories with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes. Directories carry no namespaces: memberships belong to files (`design.md`).
+Empty folders, folders with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes. Folders carry no namespaces: memberships belong to files (`design.md`).
 
 `name` is the last path segment; for `"."` it is the name of the project directory. `ProjectNode.projectId` is the nested project's id relative to `--root`: in the analysis of `packages/a`, the nested project `packages/a/inner` is the node `"inner"` with `projectId: "packages/a/inner"`.
 
-**Order:** depth-first, each node before its children. Within a directory, directories and project nodes come first, then files, each group sorted by name. The tree can be built in one pass.
+**Order:** depth-first, each node before its children. Within a folder, folders and project nodes come first, then files, each group sorted by name. The tree can be built in one pass.
 
 #### Edges
 
@@ -287,13 +287,13 @@ Empty directories, directories with only non-source files, non-source files, `--
 - Unresolved imports remain edges, with `targetId: null`.
 - Imports classified as out of scope (outside the root, or into a nested project) are not edges. They are reported separately as scope warnings.
 - Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`design.md`, *Exclusions*).
-- Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a directory is collapsed.
+- Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a folder is collapsed.
 
 Edges are ordered by source node (in node order), then by position.
 
 #### Invariants
 
-- Every `parentId` (other than the root's `null`) names a directory node.
+- Every `parentId` (other than the root's `null`) names a folder node.
 - Every `sourceId` names a file node.
 - A resolved edge's `targetId` names a file node; an unresolved edge's is `null`.
 - A `nested-project` scope warning's `targetId` names a project node. Its target is the outermost nested project containing the import's target: when the root imports from `packages/a/inner`, the target is `packages/a`, the node visible in the root's tree.
@@ -318,13 +318,13 @@ import { x } from './missing'
   "projectId": ".",
   "status": "ok",
   "nodes": [
-    { "id": ".", "kind": "directory", "name": "repo", "parentId": null },
-    { "id": "packages", "kind": "directory", "name": "packages", "parentId": "." },
+    { "id": ".", "kind": "folder", "name": "repo", "parentId": null },
+    { "id": "packages", "kind": "folder", "name": "packages", "parentId": "." },
     { "id": "packages/a", "kind": "project", "name": "a", "parentId": "packages", "projectId": "packages/a" },
-    { "id": "src", "kind": "directory", "name": "src", "parentId": "." },
-    { "id": "src/db", "kind": "directory", "name": "db", "parentId": "src" },
+    { "id": "src", "kind": "folder", "name": "src", "parentId": "." },
+    { "id": "src/db", "kind": "folder", "name": "db", "parentId": "src" },
     { "id": "src/db/client.ts", "kind": "file", "name": "client.ts", "parentId": "src/db", "namespaces": { "file": null, "folder": "db" } },
-    { "id": "src/ui", "kind": "directory", "name": "ui", "parentId": "src" },
+    { "id": "src/ui", "kind": "folder", "name": "ui", "parentId": "src" },
     { "id": "src/ui/view.ts", "kind": "file", "name": "view.ts", "parentId": "src/ui", "namespaces": { "file": null, "folder": "ui" } },
     { "id": "src/main.ts", "kind": "file", "name": "main.ts", "parentId": "src", "namespaces": { "file": "app", "folder": null } }
   ],
@@ -373,6 +373,7 @@ import { x } from './missing'
     }
   ],
   "specifierWarnings": [
+    { "edgeId": "e1", "form": "inferred" },
     { "edgeId": "e2", "form": "inferred" }
   ]
 }
@@ -380,7 +381,7 @@ import { x } from './missing'
 
 Reading the example:
 
-- `e1` is drawn from `src/ui/view.ts` to `src/db/client.ts` and carries a `disallowed-import` violation, because no rule lets `ui` import `db`.
+- `e1` is drawn from `src/ui/view.ts` to `src/db/client.ts` and carries a `disallowed-import` violation, because no rule lets `ui` import `db`. `../db/client` is also written in the `inferred` form, so `e1` has a specifier warning as well: one edge can have both.
 - `e2` is allowed (`app` may import `ui`), but `./ui/view` is written in the `inferred` form, which `explicit` rejects.
 - `e3` didn't resolve: it has no connector, and its violation is shown on `src/main.ts`.
 - The scope warning is drawn from `src/main.ts` to the project node `packages/a`. Nothing inside `packages/a` is listed.
@@ -393,7 +394,7 @@ The response is a view of the existing analysis output; it introduces no graph m
 |---|---|
 | `nodes` (files) | `DependencyGraph.nodes` |
 | `nodes` (projects) | the outermost of `DiscoveredProject.nested_roots` |
-| `nodes` (directories) | the ancestors of the above (not `DependencyGraph.folders`, which lists every directory) |
+| `nodes` (folders) | the ancestors of the above (not `DependencyGraph.folders`, which lists every directory) |
 | `FileNode.namespaces` | the file memberships from `namespaces::resolve_memberships` |
 | `edges` | `DependencyGraph.edges`; `targetId` is `ResolvedTarget.path` |
 | `violations` | `violations::Violation` |

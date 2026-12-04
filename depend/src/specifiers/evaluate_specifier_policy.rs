@@ -1,38 +1,38 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::{
     config::SpecifierPolicy,
-    dependencies::{Dependency, ResolvedDependency, SpecifierForm},
+    dependencies::{Dependency, DependencyEdge, SpecifierForm},
 };
 
 /// A resolved import written in a form the project's policy rejects. It is a
 /// warning, not a rule violation.
 #[derive(Debug)]
 pub struct SpecifierWarning {
-    pub source_file: PathBuf,
+    pub source: PathBuf,
+    pub dependency: Dependency,
     pub form: SpecifierForm,
-    pub metadata: Dependency,
 }
 
 /// Checks already-resolved imports against `policy`. Unresolved and
 /// unclassified imports are not subject to the policy.
-pub fn evaluate_specifier_policy<'a>(
+pub fn evaluate_specifier_policy(
     policy: SpecifierPolicy,
-    dependencies: impl IntoIterator<Item = (&'a Path, &'a ResolvedDependency)>,
+    edges: &[DependencyEdge],
 ) -> Vec<SpecifierWarning> {
     if policy == SpecifierPolicy::Any {
         return Vec::new();
     }
 
-    dependencies
-        .into_iter()
-        .filter_map(|(source, dependency)| {
-            let form = dependency.resolved.as_ref()?.form?;
+    edges
+        .iter()
+        .filter_map(|edge| {
+            let form = edge.target.as_ref()?.form?;
 
             (!accepts(policy, form)).then(|| SpecifierWarning {
-                source_file: source.to_path_buf(),
+                source: edge.source.clone(),
+                dependency: edge.dependency.clone(),
                 form,
-                metadata: dependency.dependency.clone(),
             })
         })
         .collect()
@@ -50,6 +50,8 @@ fn accepts(policy: SpecifierPolicy, form: SpecifierForm) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::dependencies::{
         DependencyKind, ResolvedTarget, SourceExcerpt, SourceLocation, SourcePosition,
@@ -62,16 +64,17 @@ mod tests {
         SpecifierForm::DirectoryIndex,
     ];
 
-    fn dependency(resolved: Option<Option<SpecifierForm>>) -> ResolvedDependency {
+    fn edge(resolved: Option<Option<SpecifierForm>>) -> DependencyEdge {
         let position = SourcePosition {
             offset: 0,
             line: 1,
             column: 1,
         };
 
-        ResolvedDependency {
+        DependencyEdge {
+            source: PathBuf::from("src/main.ts"),
             dependency: Dependency {
-                source: "./foo".to_owned(),
+                specifier: "./foo".to_owned(),
                 kind: DependencyKind::Import,
                 location: SourceLocation {
                     start: position,
@@ -83,7 +86,7 @@ mod tests {
                     after: None,
                 },
             },
-            resolved: resolved.map(|form| ResolvedTarget {
+            target: resolved.map(|form| ResolvedTarget {
                 path: PathBuf::from("src/foo.ts"),
                 form,
             }),
@@ -91,16 +94,12 @@ mod tests {
     }
 
     fn rejected(policy: SpecifierPolicy) -> Vec<SpecifierForm> {
-        let dependencies: Vec<_> = FORMS
-            .iter()
-            .map(|form| dependency(Some(Some(*form))))
-            .collect();
-        let source = Path::new("src/main.ts");
+        let edges: Vec<_> = FORMS.iter().map(|form| edge(Some(Some(*form)))).collect();
 
-        evaluate_specifier_policy(policy, dependencies.iter().map(|d| (source, d)))
+        evaluate_specifier_policy(policy, &edges)
             .into_iter()
             .map(|warning| {
-                assert_eq!(warning.source_file, source);
+                assert_eq!(warning.source, Path::new("src/main.ts"));
                 warning.form
             })
             .collect()
@@ -133,13 +132,9 @@ mod tests {
 
     #[test]
     fn skips_unresolved_and_unclassified_imports() {
-        let dependencies = [dependency(None), dependency(Some(None))];
-        let source = Path::new("src/main.ts");
+        let edges = [edge(None), edge(Some(None))];
 
-        let warnings = evaluate_specifier_policy(
-            SpecifierPolicy::Source,
-            dependencies.iter().map(|d| (source, d)),
-        );
+        let warnings = evaluate_specifier_policy(SpecifierPolicy::Source, &edges);
 
         assert!(warnings.is_empty());
     }

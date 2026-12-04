@@ -2,6 +2,8 @@
 
 Status: **implemented.** All five phases (Steps 1.1–5.3) are complete. The plan below is kept as it was approved; where the implementation differs from it, see §7. The server has two entry points, `config-server` and `config`; see §9.
 
+> **Later move:** the API files this plan creates under `src/config_server/` (`api_router.rs`, `api/`) now live in a top-level `src/api/`, and `test_http.rs` is in `src/`. The paths below are kept as they were when the plan was written; see `docs/config-server-guide.md` §2 for the current layout.
+
 This document is the step-by-step plan for adding an HTTP server to `depend`. It serves `depend-frontend` and reserves `/api/*` for future backend endpoints. Every step is meant to be implemented and verified separately.
 
 ## 1. Current state (verified in code)

@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 /// router fails the test instead of hanging it.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) struct TestResponse {
+pub(crate) struct TestResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
@@ -67,7 +67,7 @@ impl Drop for ServerTask {
 ///
 /// `path` is written to the request line byte for byte, so percent-encoded
 /// paths reach the router exactly as given.
-pub(super) async fn request(router: Router, method: &str, path: &str) -> TestResponse {
+pub(crate) async fn request(router: Router, method: &str, path: &str) -> TestResponse {
     let server = ServerTask::start(router).await;
 
     let raw = tokio::time::timeout(REQUEST_TIMEOUT, send(server.addr, method, path))

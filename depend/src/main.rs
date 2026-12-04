@@ -1,3 +1,5 @@
+#[path = "api/api.rs"]
+mod api;
 #[path = "cli/cli.rs"]
 mod cli;
 #[path = "config/config.rs"]
@@ -16,6 +18,8 @@ mod namespaces;
 mod project;
 #[path = "specifiers/specifiers.rs"]
 mod specifiers;
+#[cfg(test)]
+mod test_http;
 #[path = "violations/violations.rs"]
 mod violations;
 

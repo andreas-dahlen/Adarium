@@ -7,12 +7,12 @@ mod process_source;
 mod project_source;
 mod resolve_dependencies;
 
-pub use build_graph::{DependencyEdge, DependencyGraph};
+pub use build_graph::DependencyGraph;
 
 pub use classify_specifier::SpecifierForm;
 #[cfg(test)]
 pub use resolve_dependencies::ResolvedTarget;
-pub use resolve_dependencies::{OutOfScopeImport, OutOfScopeReason, ResolvedDependency};
+pub use resolve_dependencies::{DependencyEdge, OutOfScopeImport, OutOfScopeReason};
 
 pub use process_source::{Dependency, SourceLocation, SourcePosition};
 #[cfg(test)]
@@ -47,15 +47,16 @@ pub fn create_dependency_graph(
 
     Ok(build_graph(
         &project_data,
-        &resolution.dependencies,
+        resolution.edges,
         resolution.out_of_scope,
     ))
 }
 
 pub struct FileDependencies {
     pub source: PathBuf,
-    pub dependencies: Vec<ResolvedDependency>,
-    /// Imports that leave the project. They are not in `dependencies`.
+    /// The file's relative dependencies; each edge's `source` is `source`.
+    pub edges: Vec<DependencyEdge>,
+    /// Imports that leave the project. They are not in `edges`.
     pub out_of_scope: Vec<OutOfScopeImport>,
 }
 
@@ -72,7 +73,7 @@ pub fn create_file_dependency_graph_from_source(
     if has_excluded_component(relative_path, exclusions) {
         return Ok(FileDependencies {
             source: relative_path.to_path_buf(),
-            dependencies: Vec::new(),
+            edges: Vec::new(),
             out_of_scope: Vec::new(),
         });
     }
@@ -89,7 +90,7 @@ pub fn create_file_dependency_graph_from_source(
 
     Ok(FileDependencies {
         source: relative_path.to_path_buf(),
-        dependencies: resolution.dependencies,
+        edges: resolution.edges,
         out_of_scope: resolution.out_of_scope,
     })
 }
@@ -118,7 +119,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(excluded.dependencies.is_empty());
+        assert!(excluded.edges.is_empty());
         assert!(excluded.out_of_scope.is_empty());
 
         // The same document is analysed when nothing excludes it.
@@ -131,7 +132,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(included.dependencies.len(), 1);
+        assert_eq!(included.edges.len(), 1);
         assert_eq!(included.out_of_scope.len(), 1);
     }
 
@@ -199,7 +200,7 @@ mod tests {
         let exclusions = ["generated", "dist"];
 
         for edge in &graph.edges {
-            if let Some(target) = &edge.dependency.resolved {
+            if let Some(target) = &edge.target {
                 assert!(
                     graph.nodes.contains(&target.path),
                     "resolved target {} is not a node",
@@ -221,8 +222,7 @@ mod tests {
             .iter()
             .filter(|edge| edge.source == Path::new("src/main.ts"))
             .map(|edge| {
-                edge.dependency
-                    .resolved
+                edge.target
                     .as_ref()
                     .map(|target| target.path.display().to_string())
             })

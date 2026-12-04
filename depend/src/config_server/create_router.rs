@@ -4,8 +4,8 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::any;
 
-use super::api_router::{ApiState, api_not_found, api_router};
 use super::frontend_routes::frontend_routes;
+use crate::api::{ApiState, api_not_found, api_router};
 
 /// The config server's complete router: the API under `/api`, the frontend
 /// everywhere else.
@@ -23,8 +23,8 @@ pub(super) fn create_router(frontend_dir: Option<&Path>, state: Arc<ApiState>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_server::api_router::test_state;
-    use crate::config_server::test_http::{TestResponse, request};
+    use crate::api::test_state;
+    use crate::test_http::{TestResponse, request};
     use std::fs;
 
     const INDEX_HTML: &str = "<!doctype html><title>depend</title>";

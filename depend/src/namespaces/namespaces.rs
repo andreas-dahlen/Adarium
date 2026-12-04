@@ -1,6 +1,8 @@
+use std::{collections::HashMap, path::PathBuf};
+
 use crate::{
     config::NamespacePattern,
-    dependencies::{DependencyEdge, DependencyGraph, FileDependencies},
+    dependencies::{DependencyGraph, FileDependencies},
     namespaces::{
         resolve_dependencies::resolve_dependencies, resolve_memberships::resolve_memberships,
     },
@@ -18,6 +20,8 @@ mod resolve_memberships;
 
 pub struct ResolvedNamespaces {
     pub namespace_edges: Vec<NamespaceDependencyEdge>,
+    /// Every file that has a namespace. Files without one are absent.
+    pub memberships: HashMap<PathBuf, NamespaceMembership>,
 }
 
 pub(super) fn resolve_namespaces(
@@ -29,7 +33,10 @@ pub(super) fn resolve_namespaces(
 
     let namespace_edges = resolve_dependencies(&graph.edges, &namespaces.files);
 
-    Ok(ResolvedNamespaces { namespace_edges })
+    Ok(ResolvedNamespaces {
+        namespace_edges,
+        memberships: namespaces.files,
+    })
 }
 
 pub(super) fn resolve_namespace_file(
@@ -41,28 +48,17 @@ pub(super) fn resolve_namespace_file(
 
     file_paths.extend(
         file_dependencies
-            .dependencies
+            .edges
             .iter()
-            .filter_map(|dependency| {
-                dependency
-                    .resolved
-                    .as_ref()
-                    .map(|target| target.path.clone())
-            }),
+            .filter_map(|edge| edge.target.as_ref().map(|target| target.path.clone())),
     );
 
     let namespaces = resolve_memberships(folders, files, &file_paths)?;
 
-    let edges: Vec<DependencyEdge> = file_dependencies
-        .dependencies
-        .iter()
-        .map(|dependency| DependencyEdge {
-            source: file_dependencies.source.clone(),
-            dependency: dependency.clone(),
-        })
-        .collect();
+    let namespace_edges = resolve_dependencies(&file_dependencies.edges, &namespaces.files);
 
-    let namespace_edges = resolve_dependencies(&edges, &namespaces.files);
-
-    Ok(ResolvedNamespaces { namespace_edges })
+    Ok(ResolvedNamespaces {
+        namespace_edges,
+        memberships: namespaces.files,
+    })
 }

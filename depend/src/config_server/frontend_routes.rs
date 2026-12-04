@@ -355,7 +355,7 @@ mod tests {
 
     // static_frontend_routes, over real HTTP
 
-    use crate::config_server::test_http::{TestResponse, request};
+    use crate::test_http::{TestResponse, request};
     use std::fs;
 
     const INDEX_HTML: &str = "<!doctype html><title>depend</title>";

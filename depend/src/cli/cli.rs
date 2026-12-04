@@ -32,8 +32,8 @@ pub fn handle_cli(
         print_diagnostic(
             SPECIFIER_CODE,
             describe_specifier_warning(warning.form),
-            &warning.source_file,
-            &warning.metadata,
+            &warning.source,
+            &warning.dependency,
         );
     }
 

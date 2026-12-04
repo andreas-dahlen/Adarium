@@ -365,6 +365,47 @@ async fn lists_projects_under_the_root() {
     );
 }
 
+/// `--root` reaches the analysis endpoint, which reads the project from disk
+/// on each request.
+#[tokio::test]
+async fn analyses_a_project_under_the_root() {
+    let mut server = ServerProcess::spawn(&[]);
+    let address = server.read_address().await;
+
+    let unknown = http(address, "GET", "/api/analysis?project=.").await;
+    assert_eq!(unknown.status, 404);
+    assert_eq!(unknown.header("content-type"), Some("application/json"));
+
+    std::fs::write(server.root().join("depend.json"), "{}").unwrap();
+    std::fs::create_dir(server.root().join("src")).unwrap();
+    std::fs::write(
+        server.root().join("src/main.ts"),
+        "import { b } from './b';\n",
+    )
+    .unwrap();
+    std::fs::write(server.root().join("src/b.ts"), "").unwrap();
+
+    let analysis = http(address, "GET", "/api/analysis?project=.").await;
+    assert_eq!(analysis.status, 200);
+    assert_eq!(analysis.header("content-type"), Some("application/json"));
+
+    let body: serde_json::Value = serde_json::from_str(&analysis.body).unwrap();
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["projectId"], ".");
+    let ids: Vec<_> = body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [".", "src", "src/b.ts", "src/main.ts"]);
+    assert_eq!(body["edges"][0]["targetId"], "src/b.ts");
+    assert_eq!(
+        body["violations"][0],
+        serde_json::json!({ "edgeId": "e1", "kind": "undefined-both-namespaces" })
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn sigterm_shuts_down_gracefully_with_exit_code_0() {

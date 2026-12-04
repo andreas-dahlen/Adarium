@@ -1,6 +1,6 @@
 # The config server: a guide
 
-This guide covers what lives in `src/config_server/`, how the pieces fit together, why each one exists, and how to add an API endpoint.
+This guide covers what lives in `src/config_server/` (the server host) and `src/api/` (the `/api` endpoints it serves), how the pieces fit together, why each one exists, and how to add an API endpoint.
 
 The contract details (exit codes, the stdout line, routing rules) are in `CLAUDE.md` under *`depend config-server`*. The original step-by-step plan and its history are in `docs/implementation/config-server.md`. This guide doesn't replace either one. It's the map you read first.
 
@@ -13,7 +13,7 @@ The contract details (exit codes, the stdout line, routing rules) are in `CLAUDE
 1. It serves the **built frontend** (`depend-frontend`, a Vite app) as static files.
 2. It reserves **`/api/...`** for JSON endpoints that the frontend will call to talk to the Rust backend.
 
-There is one endpoint so far, `GET /api/projects`. Every other `/api` request gets a JSON 404. Section 5 shows how to add more, using that endpoint as the worked example.
+There are two endpoints so far, `GET /api/projects` and `GET /api/analysis`. Every other `/api` request gets a JSON 404. Section 5 shows how to add more, using `GET /api/projects` as the worked example.
 
 `config` is the same server, but it also opens your browser. `config-server` never does, which is why background callers such as the VS Code extension must use it.
 
@@ -22,18 +22,26 @@ There is one endpoint so far, `GET /api/projects`. Every other `/api` request ge
 ## 2. The files at a glance
 
 ```text
-src/config_server/
+src/config_server/           the host: process, sockets, frontend
 ├── config_server.rs         facade: declares the modules, exports serve_config_server
 ├── serve_config_server.rs   lifecycle: start → announce → serve → shut down
 ├── resolve_frontend_dir.rs  where is the built frontend? (decided once, at startup)
 ├── create_router.rs         glues the API and the frontend together
-├── api_router.rs            the /api router, ApiState, ApiError  ← routes are registered here
-├── api/
-│   ├── api.rs               facade for the handlers
-│   └── get_projects.rs      GET /api/projects             ← one file per handler
 ├── frontend_routes.rs       static files + "is this a client-side route?" logic
-├── launch_browser.rs        `depend config` only: runs xdg-open
-└── test_http.rs             test-only: a tiny raw HTTP client for router tests
+└── launch_browser.rs        `depend config` only: runs xdg-open
+
+src/api/                     the /api endpoints: adapters over project/ and config/
+├── api.rs                   facade: exports api_router, api_not_found, ApiState
+├── api_router.rs            the /api router and ApiState  ← routes are registered here
+├── api_error.rs             ApiError ({"error": …}) and the ApiFailure response alias
+├── project_id.rs            path ↔ id helpers shared by every handler
+├── get_projects.rs          GET /api/projects             ← one file per handler
+└── get_analysis/            GET /api/analysis (a folder: the handler has helpers)
+    ├── get_analysis.rs      response types, handler, tests
+    ├── build_tree.rs        the `nodes` tree
+    └── link_to_edges.rs     the `edges`, and linking diagnostics to them
+
+src/test_http.rs             test-only: a tiny raw HTTP client for router tests (used by both)
 ```
 
 | File | What it does | Why it's a separate file |
@@ -42,12 +50,14 @@ src/config_server/
 | `serve_config_server.rs` | Finds the frontend, binds the port, registers signal handlers, prints the readiness line, optionally opens the browser, then serves until SIGINT/SIGTERM. | It's the only file that deals with the *process*: sockets, stdout and signals. Routing knows nothing about any of that. |
 | `resolve_frontend_dir.rs` | Builds a list of candidate directories and picks the first one that contains `index.html`. | Building the list and choosing from it are split, so tests can use temp dirs instead of the real executable's location. |
 | `create_router.rs` | `frontend_routes(...)` + `.nest("/api", api_router(state))` + an explicit `/api/` route. | It owns the boundary between API and frontend, and lets tests check the full routing table without starting a real server process. |
-| `api_router.rs` | The `/api` router (the route list), the shared `ApiState` (`--root`, `--exclude`) and `ApiError` types, and the JSON 404 fallback. | Routes, shared state and (later) auth live here, so adding them never touches the frontend or lifecycle code. |
-| `api/api.rs` | The facade for the handlers: declares each handler file and re-exports its function. | Keeps handlers grouped, one file each, following the project's facade convention. |
+| `api/api.rs` | The facade of the API: declares its files and re-exports what `config_server` needs (`api_router`, `api_not_found`, `ApiState`). | The API is its own top-level component, a sibling of `cli/` and `lsp/`: all three are adapters over `project/`. The host only mounts it. |
+| `api/api_router.rs` | The `/api` router (the route list), the shared `ApiState` (`--root`, `--exclude`) and the JSON 404 fallback. | Routes, shared state and (later) auth live here, so adding them never touches the frontend or lifecycle code. |
+| `api/api_error.rs` | `ApiError`, the `{"error": "..."}` body, and `ApiFailure`, the `(StatusCode, Json<ApiError>)` every handler returns on error. | One error shape for every endpoint. |
 | `api/get_projects.rs` | `GET /api/projects`: discovers the projects under `--root` and returns their ids, names and parent ids. | The first endpoint, and the template for new ones. |
+| `api/get_analysis/` | `GET /api/analysis`: one project's tree, edges and diagnostics. The tree and the edge linking are in their own files next to the handler. | The largest handler; splitting its helpers keeps the handler file about the request and the response. |
 | `frontend_routes.rs` | Serves files with tower-http's `ServeDir`. Missing paths go to `spa_fallback`, which returns `index.html` for client routes and a bare 404 for missing assets. Without a frontend, everything gets 503. | The fiddly path-classification logic (percent-decoding, `..`, `/assets`, file extensions) is pure and heavily unit-tested here. |
 | `launch_browser.rs` | Spawns `xdg-open <url>` with no stdin/stdout/stderr, in its own process group, without awaiting it. | Browser failures must never affect the server or pollute stdout. Keeping it isolated makes that easy to guarantee. |
-| `test_http.rs` | `request(router, method, path)` starts the router on a random port, sends one raw HTTP/1.1 request, parses the reply and stops the server. | It avoids adding `tower` as a direct dependency just for tests. Compiled only under `cfg(test)`. |
+| `test_http.rs` (in `src/`) | `request(router, method, path)` starts the router on a random port, sends one raw HTTP/1.1 request, parses the reply and stops the server. | It avoids adding `tower` as a direct dependency just for tests. Compiled only under `cfg(test)`. |
 
 ---
 
@@ -85,7 +95,7 @@ The order of steps 3 and 4 matters. A parent process (such as the extension) may
    /api/...                 │                              │
         │                   │                     frontend_routes
    api_router          api_not_found             (frontend_routes.rs)
-   (api_router.rs)     (JSON 404)                          │
+   (api/api_router.rs) (JSON 404)                          │
         │                                  ┌───────────────┴─────────────┐
    matches an endpoint?               frontend found?               no frontend
      yes → handler                         │                        → 503 text
@@ -124,9 +134,9 @@ The server also runs as its own process and shares no state with the LSP.
 
 ### 5.0 The rules (read these first)
 
-These come from the doc comment at the top of `api_router.rs` and from `CLAUDE.md`:
+These come from the doc comment at the top of `api/api_router.rs` and from `CLAUDE.md`:
 
-1. **Handlers are thin adapters.** Parse the request → call `project::`/`config::` → map the result to a response type defined in the handler's file in `config_server/api/`.
+1. **Handlers are thin adapters.** Parse the request → call `project::`/`config::` → map the result to a response type defined in the handler's file in `api/`.
 2. **Clients never send filesystem paths.** Projects are addressed by the ids `GET /api/projects` returns, which you look up among the projects `project::discover_projects` found. Never `root.join(whatever_the_client_sent)`.
 3. **No write endpoint until there's auth.** Anything that changes files (for example saving `depend.json`) first needs a per-launch token and a `Host` header check. Neither exists yet; see `docs/implementation/config-server.md` §5. Read-only `GET` endpoints are fine without them.
 4. **Blocking work goes in `spawn_blocking`.** Project discovery walks the filesystem, and analysis is CPU-bound (rayon). Neither may run directly on the async runtime.
@@ -140,23 +150,23 @@ You don't need to touch the plumbing to add an endpoint. It's already in place:
 - `main.rs` passes `--root` and `--exclude` to `serve_config_server`, which wraps them in an `ApiState` and passes it, behind an `Arc`, through `create_router` to `api_router`.
 - `api_router` ends with `.with_state(state)`, so any handler can take `State(state): State<Arc<ApiState>>` as an argument.
 - `ApiError::new("message")` builds the standard `{"error": "..."}` body.
-- `api_router::test_state()` (tests only) gives you a dummy state for router tests that never touch the filesystem.
+- `crate::api::test_state()` (tests only) gives you a dummy state for router tests that never touch the filesystem.
 
 Adding an endpoint takes three steps: write the handler file, register it, test it.
 
 ### 5.2 Step 1: write the handler in `api/`
 
-Read [`src/config_server/api/get_projects.rs`](../src/config_server/api/get_projects.rs) first. It's short and shows every piece:
+Read [`src/api/get_projects.rs`](../src/api/get_projects.rs) first. It's short and shows every piece:
 
 ```rust
 #[derive(Debug, Serialize)]
-pub(in crate::config_server) struct ProjectList {
-    projects: Vec<ProjectSummary>,
+pub(super) struct ApiProjectList {
+    projects: Vec<ApiProjectSummary>,
 }
 
-pub(in crate::config_server) async fn get_projects(
+pub(super) async fn get_projects(
     State(state): State<Arc<ApiState>>,
-) -> Result<Json<ProjectList>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<ApiProjectList>, ApiFailure> {
     let root = state.root.clone();
 
     // Discovery walks the filesystem, so it stays off the async runtime.
@@ -173,10 +183,10 @@ pub(in crate::config_server) async fn get_projects(
 
 Things to copy from it:
 
-- **The response type (DTO) is defined in the handler's file.** The internal types in `project/` don't derive `Serialize` and shouldn't need to. A small struct describes exactly what the frontend gets, so `project/` can change without breaking the API. Wrapping the list in an object (`{"projects": [...]}`) leaves room to add fields later.
-- **Return type:** `Result<Json<T>, (StatusCode, Json<ApiError>)>`. Both sides implement axum's `IntoResponse`, so `?` works, and errors are always the standard JSON shape.
+- **The response type (DTO) is defined in the handler's file, and its name starts with `Api`** (`ApiProjectList`, `ApiViolation`). Every type serialised to JSON has the prefix, so it never shadows the domain type it is built from (`violations::Violation`), and searching for `Api` finds the whole contract. The internal types in `project/` don't derive `Serialize` and shouldn't need to. A small struct describes exactly what the frontend gets, so `project/` can change without breaking the API. Wrapping the list in an object (`{"projects": [...]}`) leaves room to add fields later.
+- **Return type:** `Result<Json<T>, ApiFailure>`, where `ApiFailure` is `(StatusCode, Json<ApiError>)`. Both sides implement axum's `IntoResponse`, so `?` works, and errors are always the standard JSON shape.
 - **Blocking work goes in `spawn_blocking`**, with two `map_err`s: one for a panicked task, one for the function's own error.
-- **Visibility is `pub(in crate::config_server)`**, not `pub(super)`. The handler is re-exported from `api/api.rs` up to `config_server`, and Rust won't re-export an item further than its own visibility (error E0364).
+- **Visibility is `pub(super)`.** Only `api_router.rs`, a sibling in `api/`, uses the handler.
 - **Naming clash:** axum's path extractor is `axum::extract::Path`, which clashes with `std::path::Path`. Import it as `axum::extract::Path as UrlPath` in handlers that use both.
 
 #### Project ids
@@ -196,36 +206,35 @@ Things to copy from it:
 A handler that **receives** an id must only **compare** it against the discovered projects and never join it onto a path. The next natural endpoint looks like this:
 
 ```rust
-pub(in crate::config_server) async fn get_project_config(
+pub(super) async fn get_project_config(
     State(state): State<Arc<ApiState>>,
     UrlPath(id): UrlPath<String>,
-) -> Result<Json<DependConfig>, (StatusCode, Json<ApiError>)> {
+) -> Result<Json<DependConfig>, ApiFailure> {
     // 1. discover projects (spawn_blocking)
     // 2. find the one whose id == id   → otherwise 404 {"error":"unknown project"}
     // 3. config::load_depend_config(&project.root)  (also spawn_blocking: it reads a file)
 }
 ```
 
-Once a second handler needs the id lookup, move `relative_id` out of `get_projects.rs` into its own file in `api/` (for example `api/find_project.rs`), so there's one owner. Don't copy it.
+The id helpers live in `api/project_id.rs`, shared by every handler: `relative_id` and `path_to_id` turn paths into ids, `join_id` builds a nested id from a parent id, `project_name` gives the display name, and `find_project` looks a project up by exact id. Use them; don't copy them into a handler.
 
 `DependConfig` already derives `Serialize`, so it can be returned as-is. Whether you *should* expose it directly or wrap it in a DTO is a judgement call: exposing it means renaming a field in `depend.json`'s struct changes the API too.
 
 ### 5.3 Step 2: register it
 
-Declare the file in the facade and add the route:
+Declare the file in the facade, import the handler in the router and add the route:
 
 ```rust
 // api/api.rs
 mod get_projects;
 mod get_project_config;                              // new
 
-pub(super) use get_projects::get_projects;
-pub(super) use get_project_config::get_project_config; // new
+// api/api_router.rs
+use super::get_project_config::get_project_config;   // new
 
-// api_router.rs
 Router::new()
-    .route("/projects", get(api::get_projects))
-    .route("/projects/{id}/config", get(api::get_project_config)) // new
+    .route("/projects", get(get_projects))
+    .route("/projects/{id}/config", get(get_project_config)) // new
     .fallback(api_not_found)
     .with_state(state)
 ```

@@ -11,15 +11,15 @@ pub(super) fn print_violation(violation: &Violation) {
     print_diagnostic(
         description.code,
         &description.message,
-        &violation.source_file,
-        &violation.metadata,
+        &violation.source,
+        &violation.dependency,
     );
 }
 
-/// Prints one diagnostic pointing at an import in `source_file`.
-pub(super) fn print_diagnostic(code: &str, message: &str, source_file: &Path, import: &Dependency) {
-    let location = &import.location;
-    let excerpt = &import.excerpt;
+/// Prints one diagnostic pointing at `dependency` in the file `source`.
+pub(super) fn print_diagnostic(code: &str, message: &str, source: &Path, dependency: &Dependency) {
+    let location = &dependency.location;
+    let excerpt = &dependency.excerpt;
 
     let line = location.start.line;
     let column = location.start.column;
@@ -27,7 +27,7 @@ pub(super) fn print_diagnostic(code: &str, message: &str, source_file: &Path, im
 
     println!("  ⚠ depends({code}): {message}");
 
-    println!("     ╭─[{}:{}:{}]", source_file.display(), line, column);
+    println!("     ╭─[{}:{}:{}]", source.display(), line, column);
 
     if let Some(before) = &excerpt.before {
         println!("{:>4} │ {}", line - 1, before);

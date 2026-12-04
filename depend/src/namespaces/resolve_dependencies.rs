@@ -7,9 +7,9 @@ use crate::{
 
 pub struct NamespaceDependencyEdge {
     pub source: PathBuf,
+    pub dependency: Dependency,
     pub source_namespaces: NamespaceMembership,
     pub dependency_namespaces: NamespaceMembership,
-    pub dependency_metadata: Dependency,
 }
 
 pub(super) fn resolve_dependencies(
@@ -27,8 +27,7 @@ pub(super) fn resolve_dependencies(
         // An unresolved import has no path to classify, so it never gets a
         // namespace and is reported as an undefined dependency.
         let dependency_namespace = edge
-            .dependency
-            .resolved
+            .target
             .as_ref()
             .and_then(|target| namespace_files.get(&target.path))
             .cloned()
@@ -36,9 +35,9 @@ pub(super) fn resolve_dependencies(
 
         dependency_edges.push(NamespaceDependencyEdge {
             source: edge.source.clone(),
+            dependency: edge.dependency.clone(),
             source_namespaces: source_namespace,
             dependency_namespaces: dependency_namespace,
-            dependency_metadata: edge.dependency.dependency.clone(),
         });
     }
 
@@ -52,8 +51,7 @@ mod tests {
     use crate::{
         config::NamespacePattern,
         dependencies::{
-            DependencyKind, ResolvedDependency, ResolvedTarget, SourceExcerpt, SourceLocation,
-            SourcePosition,
+            DependencyKind, ResolvedTarget, SourceExcerpt, SourceLocation, SourcePosition,
         },
         namespaces::resolve_memberships::resolve_memberships,
     };
@@ -67,25 +65,23 @@ mod tests {
 
         DependencyEdge {
             source: PathBuf::from(source),
-            dependency: ResolvedDependency {
-                dependency: Dependency {
-                    source: "./missing.js".to_owned(),
-                    kind: DependencyKind::Import,
-                    location: SourceLocation {
-                        start: position,
-                        end: position,
-                    },
-                    excerpt: SourceExcerpt {
-                        before: None,
-                        line: String::new(),
-                        after: None,
-                    },
+            dependency: Dependency {
+                specifier: "./missing.js".to_owned(),
+                kind: DependencyKind::Import,
+                location: SourceLocation {
+                    start: position,
+                    end: position,
                 },
-                resolved: resolved_path.map(|path| ResolvedTarget {
-                    path: PathBuf::from(path),
-                    form: None,
-                }),
+                excerpt: SourceExcerpt {
+                    before: None,
+                    line: String::new(),
+                    after: None,
+                },
             },
+            target: resolved_path.map(|path| ResolvedTarget {
+                path: PathBuf::from(path),
+                form: None,
+            }),
         }
     }
 

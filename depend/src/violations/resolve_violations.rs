@@ -8,11 +8,11 @@ use crate::{
 
 #[derive(Debug)]
 pub struct Violation {
-    pub source_file: PathBuf,
-    pub source: Option<NamespaceMembership>,
-    pub dependency: Option<NamespaceMembership>,
+    pub source: PathBuf,
+    pub dependency: Dependency,
+    pub source_namespaces: Option<NamespaceMembership>,
+    pub dependency_namespaces: Option<NamespaceMembership>,
     pub reason: ViolationReason,
-    pub metadata: Dependency,
 }
 
 #[derive(Debug)]
@@ -64,11 +64,11 @@ pub(super) fn resolve_violations(
 
         if let Some(reason) = reason {
             violations.push(Violation {
-                source_file: edge.source.clone(),
-                source: edge.source_namespaces.as_option(),
-                dependency: edge.dependency_namespaces.as_option(),
+                source: edge.source.clone(),
+                dependency: edge.dependency.clone(),
+                source_namespaces: edge.source_namespaces.as_option(),
+                dependency_namespaces: edge.dependency_namespaces.as_option(),
                 reason,
-                metadata: edge.dependency_metadata.clone(),
             });
         }
     }

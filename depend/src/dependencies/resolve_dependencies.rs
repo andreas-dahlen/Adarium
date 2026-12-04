@@ -1,7 +1,4 @@
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use oxc_resolver::{ResolveOptions, Resolver};
 
@@ -13,12 +10,16 @@ use crate::dependencies::{
     project_source::ProjectSourceData,
 };
 
+/// One relative dependency of a project file: an edge of the graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedDependency {
+pub struct DependencyEdge {
+    /// Project-relative path of the file that has the dependency.
+    pub source: PathBuf,
+    /// The dependency as it is written in `source`.
     pub dependency: Dependency,
-    /// The file the import resolves to, or `None` when the relative import
-    /// could not be resolved to any file.
-    pub resolved: Option<ResolvedTarget>,
+    /// The file the dependency resolves to, or `None` when the relative
+    /// import could not be resolved to any file.
+    pub target: Option<ResolvedTarget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,12 +49,12 @@ pub enum OutOfScopeReason {
 }
 
 pub(super) struct FileResolution {
-    pub dependencies: Vec<ResolvedDependency>,
+    pub edges: Vec<DependencyEdge>,
     pub out_of_scope: Vec<OutOfScopeImport>,
 }
 
 pub(super) struct ProjectResolution {
-    pub dependencies: HashMap<PathBuf, Vec<ResolvedDependency>>,
+    pub edges: Vec<DependencyEdge>,
     pub out_of_scope: Vec<OutOfScopeImport>,
 }
 
@@ -137,7 +138,7 @@ pub(super) fn resolve_dependencies(
 ) -> ProjectResolution {
     let resolver = create_resolver();
     let mut resolution = ProjectResolution {
-        dependencies: HashMap::new(),
+        edges: Vec::new(),
         out_of_scope: Vec::new(),
     };
 
@@ -151,12 +152,7 @@ pub(super) fn resolve_dependencies(
             &resolver,
         );
 
-        if !file.dependencies.is_empty() {
-            resolution
-                .dependencies
-                .insert(path.clone(), file.dependencies);
-        }
-
+        resolution.edges.append(&mut file.edges);
         resolution.out_of_scope.append(&mut file.out_of_scope);
     }
 
@@ -172,7 +168,7 @@ fn resolve_dependencies_for_file(
     resolver: &Resolver,
 ) -> FileResolution {
     let mut resolution = FileResolution {
-        dependencies: Vec::new(),
+        edges: Vec::new(),
         out_of_scope: Vec::new(),
     };
 
@@ -190,14 +186,14 @@ fn resolve_dependencies_for_file(
         });
     };
 
-    let mut resolved_dependencies = Vec::new();
+    let mut edges = Vec::new();
 
     for dependency in dependencies {
-        if !dependency.source.starts_with('.') {
+        if !dependency.specifier.starts_with('.') {
             continue;
         }
 
-        match resolver.resolve(&base_directory, &dependency.source) {
+        match resolver.resolve(&base_directory, &dependency.specifier) {
             Ok(resolved) => {
                 let absolute_path = resolved.path();
 
@@ -224,7 +220,7 @@ fn resolve_dependencies_for_file(
                 if has_excluded_component(relative_path, exclusions) {
                     log::debug!(
                         "Ignoring import '{}' from '{}': it resolves to excluded '{}'",
-                        dependency.source,
+                        dependency.specifier,
                         source_path.display(),
                         relative_path.display()
                     );
@@ -237,37 +233,38 @@ fn resolve_dependencies_for_file(
                     continue;
                 }
 
-                let form = classify_specifier(parent, &dependency.source, &resolved_path);
+                let form = classify_specifier(parent, &dependency.specifier, &resolved_path);
 
                 if form.is_none() {
                     log::debug!(
                         "Could not classify import '{}' from '{}' resolving to '{}'",
-                        dependency.source,
+                        dependency.specifier,
                         source_path.display(),
                         resolved_path.display()
                     );
                 }
 
-                resolved_dependencies.push(ResolvedDependency {
+                edges.push(DependencyEdge {
+                    source: source_path.to_path_buf(),
                     dependency: dependency.clone(),
-                    resolved: Some(ResolvedTarget {
+                    target: Some(ResolvedTarget {
                         path: resolved_path,
                         form,
                     }),
                 });
             }
             Err(error) => {
-                if has_known_non_source_extension(&dependency.source) {
+                if has_known_non_source_extension(&dependency.specifier) {
                     log::debug!(
                         "Ignoring unresolved import '{}' from '{}': {}",
-                        dependency.source,
+                        dependency.specifier,
                         source_path.display(),
                         error
                     );
                     continue;
                 }
 
-                let target = lexical_target(parent, &dependency.source);
+                let target = lexical_target(parent, &dependency.specifier);
 
                 let reason = match &target {
                     None => Some(OutOfScopeReason::OutsideRoot),
@@ -282,7 +279,7 @@ fn resolve_dependencies_for_file(
                 if target.is_some_and(|target| has_excluded_component(&target, exclusions)) {
                     log::debug!(
                         "Ignoring unresolved import '{}' from '{}': it points into an excluded path",
-                        dependency.source,
+                        dependency.specifier,
                         source_path.display()
                     );
                     continue;
@@ -290,20 +287,21 @@ fn resolve_dependencies_for_file(
 
                 log::debug!(
                     "Could not resolve import '{}' from '{}': {}",
-                    dependency.source,
+                    dependency.specifier,
                     source_path.display(),
                     error
                 );
 
-                resolved_dependencies.push(ResolvedDependency {
+                edges.push(DependencyEdge {
+                    source: source_path.to_path_buf(),
                     dependency: dependency.clone(),
-                    resolved: None,
+                    target: None,
                 });
             }
         }
     }
 
-    resolution.dependencies = resolved_dependencies;
+    resolution.edges = edges;
     resolution
 }
 
@@ -329,6 +327,7 @@ fn has_known_non_source_extension(specifier: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
 
     use crate::dependencies::{
         SourceLocation, SourcePosition,
@@ -339,7 +338,7 @@ mod tests {
 
     fn create_dependency(source: &str) -> Dependency {
         Dependency {
-            source: source.to_owned(),
+            specifier: source.to_owned(),
             kind: DependencyKind::Import,
             location: SourceLocation {
                 start: SourcePosition {
@@ -425,28 +424,34 @@ mod tests {
         )
     }
 
-    fn resolved_paths(resolved: &[ResolvedDependency]) -> Vec<(&str, Option<&Path>)> {
-        resolved
+    /// The edges whose source is `source`, in resolution order.
+    fn from_source(edges: &[DependencyEdge], source: &str) -> Vec<DependencyEdge> {
+        edges
             .iter()
-            .map(|dependency| {
+            .filter(|edge| edge.source == Path::new(source))
+            .cloned()
+            .collect()
+    }
+
+    fn resolved_paths(edges: &[DependencyEdge]) -> Vec<(&str, Option<&Path>)> {
+        edges
+            .iter()
+            .map(|edge| {
                 (
-                    dependency.dependency.source.as_str(),
-                    dependency
-                        .resolved
-                        .as_ref()
-                        .map(|target| target.path.as_path()),
+                    edge.dependency.specifier.as_str(),
+                    edge.target.as_ref().map(|target| target.path.as_path()),
                 )
             })
             .collect()
     }
 
-    fn resolved_forms(resolved: &[ResolvedDependency]) -> Vec<(&str, Option<SpecifierForm>)> {
-        resolved
+    fn resolved_forms(edges: &[DependencyEdge]) -> Vec<(&str, Option<SpecifierForm>)> {
+        edges
             .iter()
-            .map(|dependency| {
+            .map(|edge| {
                 (
-                    dependency.dependency.source.as_str(),
-                    dependency.resolved.as_ref().and_then(|target| target.form),
+                    edge.dependency.specifier.as_str(),
+                    edge.target.as_ref().and_then(|target| target.form),
                 )
             })
             .collect()
@@ -455,7 +460,7 @@ mod tests {
     fn out_of_scope(imports: &[OutOfScopeImport]) -> Vec<(&str, OutOfScopeReason)> {
         imports
             .iter()
-            .map(|import| (import.dependency.source.as_str(), import.reason.clone()))
+            .map(|import| (import.dependency.specifier.as_str(), import.reason.clone()))
             .collect()
     }
 
@@ -471,13 +476,10 @@ mod tests {
 
         let resolution = resolve_dependencies(root, &project_data, &[], &[]);
 
-        let resolved = resolution
-            .dependencies
-            .get(Path::new("src/main.ts"))
-            .unwrap();
+        let resolved = from_source(&resolution.edges, "src/main.ts");
 
         assert_eq!(
-            resolved_paths(resolved),
+            resolved_paths(&resolved),
             vec![
                 ("./utils/date", Some(Path::new("src/utils/date.ts"))),
                 (
@@ -503,7 +505,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![
                 ("./utils/date", Some(Path::new("src/utils/date.ts"))),
                 (
@@ -529,7 +531,7 @@ mod tests {
 
         let resolution = resolve_dependencies(root, &project_data, &[], &[]);
 
-        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.edges.is_empty());
         assert!(resolution.out_of_scope.is_empty());
     }
 
@@ -542,13 +544,10 @@ mod tests {
         let resolution =
             resolve_dependencies(root, &project_data, &[], &[PathBuf::from("src/utils")]);
 
-        let resolved = resolution
-            .dependencies
-            .get(Path::new("src/main.ts"))
-            .unwrap();
+        let resolved = from_source(&resolution.edges, "src/main.ts");
 
         assert_eq!(
-            resolved_paths(resolved),
+            resolved_paths(&resolved),
             vec![(
                 "./components/Button",
                 Some(Path::new("src/components/Button.tsx"))
@@ -582,7 +581,7 @@ mod tests {
             &[],
         );
 
-        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.edges.is_empty());
         // Non-source files are ignored wherever they are.
         assert_eq!(
             out_of_scope(&resolution.out_of_scope),
@@ -609,13 +608,10 @@ mod tests {
 
         let resolution = resolve_dependencies(root, &project_data, &[], &[]);
 
-        let resolved = resolution
-            .dependencies
-            .get(Path::new("src/main.ts"))
-            .unwrap();
+        let resolved = from_source(&resolution.edges, "src/main.ts");
 
         assert_eq!(
-            resolved_paths(resolved),
+            resolved_paths(&resolved),
             vec![
                 ("./missing", None),
                 ("./missing.js", None),
@@ -644,7 +640,7 @@ mod tests {
             &[],
         );
 
-        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.edges.is_empty());
         assert!(resolution.out_of_scope.is_empty());
     }
 
@@ -666,7 +662,7 @@ mod tests {
             &[],
         );
 
-        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.edges.is_empty());
         assert_eq!(
             out_of_scope(&resolution.out_of_scope),
             vec![
@@ -694,7 +690,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![("./missing.js", None)]
         );
         // `../utils` resolves (to nothing inside the excluded path) or not;
@@ -722,7 +718,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![
                 ("../missing.js", None),
                 ("../../missing.js", None),
@@ -757,7 +753,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![
                 ("./a.js", Some(Path::new("src/a.ts"))),
                 ("./b.js", Some(Path::new("src/b.tsx"))),
@@ -768,7 +764,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            resolved_forms(&resolution.dependencies),
+            resolved_forms(&resolution.edges),
             vec![
                 ("./a.js", Some(SpecifierForm::Substituted)),
                 ("./b.js", Some(SpecifierForm::Substituted)),
@@ -804,7 +800,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_forms(&resolution.dependencies),
+            resolved_forms(&resolution.edges),
             vec![
                 ("./utils/date.ts", Some(SpecifierForm::Exact)),
                 ("./utils/date.js", Some(SpecifierForm::Substituted)),
@@ -816,7 +812,7 @@ mod tests {
                 ("./missing", None),
             ]
         );
-        assert!(resolution.dependencies[6].resolved.is_none());
+        assert!(resolution.edges[6].target.is_none());
     }
 
     #[test]
@@ -832,7 +828,7 @@ mod tests {
             &[],
         );
 
-        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.edges.is_empty());
         assert!(resolution.out_of_scope.is_empty());
     }
 
@@ -852,7 +848,7 @@ mod tests {
         // file than the resolved one and matches no form. The policy then
         // exempts it (see `specifiers`).
         assert_eq!(
-            resolution.dependencies[0].resolved,
+            resolution.edges[0].target,
             Some(ResolvedTarget {
                 path: PathBuf::from("src/real.ts"),
                 form: None,
@@ -873,7 +869,7 @@ mod tests {
         let resolution = resolve(root, "src/main.ts", &["./both.js"], &[]);
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![("./both.js", Some(Path::new("src/both.ts")))]
         );
     }
@@ -895,7 +891,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![("./utils/date", Some(Path::new("src/utils/date.ts")))]
         );
         assert!(resolution.out_of_scope.is_empty());
@@ -928,7 +924,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![("./utils/date", Some(Path::new("src/utils/date.ts")))]
         );
         assert!(resolution.out_of_scope.is_empty());
@@ -962,7 +958,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![
                 ("./generated/../missing", None),
                 ("./generated-old/missing", None),
@@ -991,7 +987,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolved_paths(&resolution.dependencies),
+            resolved_paths(&resolution.edges),
             vec![
                 ("./utils/date", Some(Path::new("src/utils/date.ts"))),
                 ("./missing", None),
@@ -1016,7 +1012,7 @@ mod tests {
             &["packages/child"],
         );
 
-        assert!(resolution.dependencies.is_empty());
+        assert!(resolution.edges.is_empty());
         assert_eq!(
             out_of_scope(&resolution.out_of_scope),
             vec![

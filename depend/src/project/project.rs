@@ -4,14 +4,18 @@ mod init_project;
 pub use discover_projects::{DiscoveredProject, discover_projects, owns_path};
 pub use init_project::{InitOutcome, init_project};
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     config::{DependConfig, load_depend_config},
     dependencies::{
-        OutOfScopeImport, create_dependency_graph, create_file_dependency_graph_from_source,
+        DependencyGraph, OutOfScopeImport, create_dependency_graph,
+        create_file_dependency_graph_from_source,
     },
-    namespaces::{resolve_namespace_file, resolve_namespaces},
+    namespaces::{NamespaceMembership, resolve_namespace_file, resolve_namespaces},
     specifiers::{SpecifierWarning, evaluate_specifier_policy},
     violations::{Violation, find_violations},
 };
@@ -32,24 +36,7 @@ pub fn analyze_project(
     exclusions: &[&str],
     nested_roots: &[PathBuf],
 ) -> Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>> {
-    let graph = create_dependency_graph(root, exclusions, nested_roots)?;
-
-    let config = load_depend_config(root)?;
-    let namespaces = resolve_namespaces(&config.folders, &config.files, &graph)?;
-
-    let specifier_warnings = evaluate_specifier_policy(
-        config.specifier_policy,
-        graph
-            .edges
-            .iter()
-            .map(|edge| (edge.source.as_path(), &edge.dependency)),
-    );
-
-    Ok(ProjectAnalysis {
-        violations: find_violations(&config.rules, &namespaces.namespace_edges),
-        scope_warnings: graph.out_of_scope,
-        specifier_warnings,
-    })
+    Ok(analyze_project_report(root, exclusions, nested_roots)?.analysis)
 }
 
 /// Analyses one document from its in-memory `source`, with the same
@@ -75,17 +62,48 @@ pub fn analyze_project_file(
 
     let violations = find_violations(&config.rules, &namespaces.namespace_edges);
 
-    let specifier_warnings = evaluate_specifier_policy(
-        config.specifier_policy,
-        file_graph
-            .dependencies
-            .iter()
-            .map(|dependency| (file_graph.source.as_path(), dependency)),
-    );
+    let specifier_warnings = evaluate_specifier_policy(config.specifier_policy, &file_graph.edges);
 
     Ok(ProjectAnalysis {
         violations,
         scope_warnings: file_graph.out_of_scope,
         specifier_warnings,
+    })
+}
+
+/// One project's analysis together with the graph and the file memberships
+/// it was computed from. For callers that present the whole project (the
+/// config server); the CLI and LSP only need `analysis`.
+pub struct ProjectReport {
+    pub analysis: ProjectAnalysis,
+    pub graph: DependencyGraph,
+    /// Every file that has a namespace. Files without one are absent.
+    pub memberships: HashMap<PathBuf, NamespaceMembership>,
+}
+
+/// The whole-project analysis behind `analyze_project`, keeping the graph and
+/// memberships instead of dropping them. Same parameters and semantics.
+pub fn analyze_project_report(
+    root: &Path,
+    exclusions: &[&str],
+    nested_roots: &[PathBuf],
+) -> Result<ProjectReport, Box<dyn std::error::Error + Send + Sync>> {
+    let graph = create_dependency_graph(root, exclusions, nested_roots)?;
+
+    let config = load_depend_config(root)?;
+    let namespaces = resolve_namespaces(&config.folders, &config.files, &graph)?;
+
+    let specifier_warnings = evaluate_specifier_policy(config.specifier_policy, &graph.edges);
+
+    let analysis = ProjectAnalysis {
+        violations: find_violations(&config.rules, &namespaces.namespace_edges),
+        scope_warnings: graph.out_of_scope.clone(),
+        specifier_warnings,
+    };
+
+    Ok(ProjectReport {
+        analysis,
+        graph,
+        memberships: namespaces.memberships,
     })
 }

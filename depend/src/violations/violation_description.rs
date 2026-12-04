@@ -16,7 +16,7 @@ pub fn describe_violation(violation: &Violation) -> ViolationDescription {
         ),
         ViolationReason::UndefinedSourceNamespace => {
             let dependency = violation
-                .dependency
+                .dependency_namespaces
                 .as_ref()
                 .map(format_memberships)
                 .unwrap_or_else(|| "unassigned dependency".to_string());
@@ -28,7 +28,7 @@ pub fn describe_violation(violation: &Violation) -> ViolationDescription {
         }
         ViolationReason::UndefinedDependencyNamespace => {
             let source = violation
-                .source
+                .source_namespaces
                 .as_ref()
                 .map(format_memberships)
                 .unwrap_or_else(|| "unassigned source".to_string());
@@ -40,13 +40,13 @@ pub fn describe_violation(violation: &Violation) -> ViolationDescription {
         }
         ViolationReason::DisallowedImport => {
             let source = violation
-                .source
+                .source_namespaces
                 .as_ref()
                 .map(format_memberships)
                 .unwrap_or_else(|| "unassigned source".to_string());
 
             let dependency = violation
-                .dependency
+                .dependency_namespaces
                 .as_ref()
                 .map(format_memberships)
                 .unwrap_or_else(|| "unassigned dependency".to_string());

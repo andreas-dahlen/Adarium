@@ -9,9 +9,11 @@ pub struct FileData {
     pub dependencies: Vec<Dependency>,
 }
 
+/// One dependency of a file, as it is written there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dependency {
-    pub source: String,
+    /// The module specifier, e.g. `./utils/date`.
+    pub specifier: String,
     pub kind: DependencyKind,
     pub location: SourceLocation,
     pub excerpt: SourceExcerpt,
@@ -66,7 +68,7 @@ pub fn process_source(source: &str, relative_path: &Path) -> FileData {
                     let location = get_source_location(source, import.source.span);
                     let excerpt = get_source_excerpt(source, location.start.line);
                     dependencies.push(Dependency {
-                        source: dependency_source.to_owned(),
+                        specifier: dependency_source.to_owned(),
                         kind: DependencyKind::Import,
                         location,
                         excerpt,
@@ -78,7 +80,7 @@ pub fn process_source(source: &str, relative_path: &Path) -> FileData {
                     let location = get_source_location(source, export.source.span);
                     let excerpt = get_source_excerpt(source, location.start.line);
                     dependencies.push(Dependency {
-                        source: dependency_source.to_owned(),
+                        specifier: dependency_source.to_owned(),
                         kind: DependencyKind::ReExport,
                         location,
                         excerpt,
@@ -90,7 +92,7 @@ pub fn process_source(source: &str, relative_path: &Path) -> FileData {
                     let location = get_source_location(source, export.source.span);
                     let excerpt = get_source_excerpt(source, location.start.line);
                     dependencies.push(Dependency {
-                        source: dependency_source.to_owned(),
+                        specifier: dependency_source.to_owned(),
                         kind: DependencyKind::ExportAll,
                         location,
                         excerpt,
@@ -153,7 +155,7 @@ mod tests {
         file_data
             .dependencies
             .iter()
-            .map(|dependency| (dependency.source.as_str(), dependency.kind))
+            .map(|dependency| (dependency.specifier.as_str(), dependency.kind))
             .collect()
     }
 

@@ -1,7 +1,8 @@
 //! Routes under `/api`: the frontend's interface to the Rust backend.
 //!
 //! Handlers live in `api/`, one file per handler, and are registered in
-//! `api_router`. Rules for every endpoint:
+//! `api_router`. Shared types: `ApiState` here, `ApiError` in `api_error.rs`.
+//! Rules for every endpoint:
 //! - handlers are thin adapters over `project::` and `config::`: parse the
 //!   request, call the owning component, map the result to a DTO in the
 //!   handler's file;
@@ -19,23 +20,10 @@ use axum::Json;
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
-use serde::Serialize;
 
-use super::api;
-
-/// The JSON body of every API error response.
-#[derive(Serialize)]
-pub(super) struct ApiError {
-    error: String,
-}
-
-impl ApiError {
-    pub(super) fn new(error: impl Into<String>) -> Self {
-        Self {
-            error: error.into(),
-        }
-    }
-}
+use super::api_error::ApiError;
+use super::get_analysis::get_analysis;
+use super::get_projects::get_projects;
 
 /// What every API handler can see, shared through an `Arc`.
 ///
@@ -43,7 +31,7 @@ impl ApiError {
 /// pass them to `project::` to find projects; they never join client input onto
 /// `root`.
 #[derive(Clone)]
-pub(super) struct ApiState {
+pub(crate) struct ApiState {
     pub root: PathBuf,
     pub exclusions: Vec<String>,
 }
@@ -52,21 +40,22 @@ pub(super) struct ApiState {
 ///
 /// It has its own fallback, so a request under `/api` that matches no
 /// endpoint gets a JSON 404 instead of inheriting the frontend's fallback.
-pub(super) fn api_router(state: Arc<ApiState>) -> Router {
+pub(crate) fn api_router(state: Arc<ApiState>) -> Router {
     Router::new()
-        .route("/projects", get(api::get_projects))
+        .route("/projects", get(get_projects))
+        .route("/analysis", get(get_analysis))
         .fallback(api_not_found)
         .with_state(state)
 }
 
 /// JSON 404 for any API path that matches no endpoint, for every method.
-pub(super) async fn api_not_found() -> (StatusCode, Json<ApiError>) {
+pub(crate) async fn api_not_found() -> (StatusCode, Json<ApiError>) {
     (StatusCode::NOT_FOUND, Json(ApiError::new("not found")))
 }
 
 /// State for router tests that never touch the filesystem.
 #[cfg(test)]
-pub(super) fn test_state() -> Arc<ApiState> {
+pub(crate) fn test_state() -> Arc<ApiState> {
     Arc::new(ApiState {
         root: PathBuf::from("/nonexistent"),
         exclusions: Vec::new(),
@@ -76,7 +65,7 @@ pub(super) fn test_state() -> Arc<ApiState> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_server::test_http::{TestResponse, request};
+    use crate::test_http::{TestResponse, request};
 
     fn assert_json_404(response: &TestResponse, label: &str) {
         assert_eq!(response.status, 404, "{label}");
