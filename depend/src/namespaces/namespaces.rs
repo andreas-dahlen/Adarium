@@ -8,7 +8,7 @@ use crate::{
     },
 };
 
-pub use resolve_memberships::NamespaceMembership;
+pub use resolve_memberships::{NamespaceMembership, resolve_folder_memberships};
 
 pub use resolve_dependencies::NamespaceDependencyEdge;
 

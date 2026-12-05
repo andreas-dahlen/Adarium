@@ -10,12 +10,12 @@ use std::{
 };
 
 use crate::{
-    config::{DependConfig, load_depend_config},
+    config::{DependConfig, NamespacePattern, load_depend_config},
     dependencies::{
         DependencyGraph, OutOfScopeImport, create_dependency_graph,
         create_file_dependency_graph_from_source,
     },
-    namespaces::{NamespaceMembership, resolve_namespace_file, resolve_namespaces},
+    namespaces::{self, NamespaceMembership, resolve_namespace_file, resolve_namespaces},
     specifiers::{SpecifierWarning, evaluate_specifier_policy},
     violations::{Violation, find_violations},
 };
@@ -79,6 +79,10 @@ pub struct ProjectReport {
     pub graph: DependencyGraph,
     /// Every file that has a namespace. Files without one are absent.
     pub memberships: HashMap<PathBuf, NamespaceMembership>,
+    /// The `folders` declarations this analysis used, for
+    /// `resolve_folder_memberships`. Kept so a caller never has to read
+    /// `depend.json` again, which might have changed since.
+    pub folder_patterns: Vec<NamespacePattern>,
 }
 
 /// The whole-project analysis behind `analyze_project`, keeping the graph and
@@ -105,5 +109,21 @@ pub fn analyze_project_report(
         analysis,
         graph,
         memberships: namespaces.memberships,
+        folder_patterns: config.folders,
     })
+}
+
+/// The folder namespace of each of `directories` (relative to the project
+/// root), from `folder_patterns` (`ProjectReport.folder_patterns`).
+/// Presentation data for callers that show directories: it is not part of
+/// any analysis, and a directory's namespace says nothing about its files.
+/// Directories without one are absent.
+pub fn resolve_folder_memberships(
+    folder_patterns: &[NamespacePattern],
+    directories: &[&Path],
+) -> Result<HashMap<PathBuf, String>, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(namespaces::resolve_folder_memberships(
+        folder_patterns,
+        directories,
+    )?)
 }

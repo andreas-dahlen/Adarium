@@ -7,8 +7,9 @@ use axum::http::StatusCode;
 use serde::Serialize;
 
 use super::project_id::{project_name, relative_id};
-use crate::api::api_error::{ApiError, ApiFailure};
+use crate::api::api_returns::{ApiError, ApiFailure, internal_error};
 use crate::api::api_router::ApiState;
+
 use crate::project::{DiscoveredProject, discover_projects};
 
 #[derive(Debug, Serialize)]
@@ -85,13 +86,13 @@ fn project_summary(root: &Path, project: &DiscoveredProject) -> Option<ApiProjec
     })
 }
 
-fn internal_error(message: String) -> ApiFailure {
-    log::error!("GET /api/projects failed: {message}");
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(ApiError::new(message)),
-    )
-}
+// fn internal_error(message: String) -> ApiFailure {
+//     log::error!("GET /api/projects failed: {message}");
+//     (
+//         StatusCode::INTERNAL_SERVER_ERROR,
+//         Json(ApiError::new(message)),
+//     )
+// }
 
 #[cfg(test)]
 mod tests {

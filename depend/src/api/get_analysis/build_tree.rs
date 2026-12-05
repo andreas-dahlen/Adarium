@@ -121,6 +121,7 @@ pub(super) fn tree_node(
     root_name: &str,
     project_id: &str,
     memberships: &HashMap<PathBuf, NamespaceMembership>,
+    folder_memberships: &HashMap<PathBuf, String>,
 ) -> ApiTreeNode {
     let id = path_to_id(path);
     let name = path
@@ -135,6 +136,7 @@ pub(super) fn tree_node(
             id,
             name,
             parent_id,
+            namespace: folder_memberships.get(path).cloned(),
         },
         EntryKind::File => ApiTreeNode::File {
             id,

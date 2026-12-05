@@ -131,6 +131,9 @@ export interface FolderNode {
   kind: 'folder'
   name: string
   parentId: NodeId | null // null only for the root, "."
+  /** Presentation only: the folder namespace of the folder's own path, never used by rules
+   *  and never implying anything about its contents. null: none matches; always null for the root. */
+  namespace: string | null
 }
 
 export interface FileNode {
@@ -273,7 +276,19 @@ The tree contains what `depend` analyses, not the whole disk:
 - a `project` node for every nested project that isn't inside another nested project (the outermost ones). Its contents are never listed;
 - a `folder` node for the project root `"."` and for every ancestor folder of those files and project nodes.
 
-Empty folders, folders with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes. Folders carry no namespaces: memberships belong to files (`design.md`).
+Empty folders, folders with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes.
+
+**Folder namespaces.** `FolderNode.namespace` is presentation metadata, so the tree can show how `folders` declarations classify folders:
+
+- **How it is matched.** A folder is matched by its own project-relative path, against the `folders` declarations only, exactly as a file's path is (`design.md`, *Pattern Matching*). Globs are unchanged, and the last matching declaration wins.
+  - `src/ui/**` matches the folders *below* `src/ui`, not `src/ui` itself.
+  - `src/ui` matches only `src/ui`.
+  - Labelling a folder and the folders below it takes both patterns: `["src/ui", "src/ui/**"]`.
+- **The root `"."`** always has `namespace: null`.
+- **Project nodes** have no `namespace`: they belong to another project's configuration.
+- **It is not a membership in the analysis sense.**
+  - It takes no part in rules, edges or violations.
+  - A folder's namespace says nothing about its files: each file's `namespaces` comes only from its own path. A file can be unclassified inside a labelled folder, and the other way round.
 
 `name` is the last path segment; for `"."` it is the name of the project directory. `ProjectNode.projectId` is the nested project's id relative to `--root`: in the analysis of `packages/a`, the nested project `packages/a/inner` is the node `"inner"` with `projectId: "packages/a/inner"`.
 
@@ -318,13 +333,13 @@ import { x } from './missing'
   "projectId": ".",
   "status": "ok",
   "nodes": [
-    { "id": ".", "kind": "folder", "name": "repo", "parentId": null },
-    { "id": "packages", "kind": "folder", "name": "packages", "parentId": "." },
+    { "id": ".", "kind": "folder", "name": "repo", "parentId": null, "namespace": null },
+    { "id": "packages", "kind": "folder", "name": "packages", "parentId": ".", "namespace": null },
     { "id": "packages/a", "kind": "project", "name": "a", "parentId": "packages", "projectId": "packages/a" },
-    { "id": "src", "kind": "folder", "name": "src", "parentId": "." },
-    { "id": "src/db", "kind": "folder", "name": "db", "parentId": "src" },
+    { "id": "src", "kind": "folder", "name": "src", "parentId": ".", "namespace": null },
+    { "id": "src/db", "kind": "folder", "name": "db", "parentId": "src", "namespace": null },
     { "id": "src/db/client.ts", "kind": "file", "name": "client.ts", "parentId": "src/db", "namespaces": { "file": null, "folder": "db" } },
-    { "id": "src/ui", "kind": "folder", "name": "ui", "parentId": "src" },
+    { "id": "src/ui", "kind": "folder", "name": "ui", "parentId": "src", "namespace": null },
     { "id": "src/ui/view.ts", "kind": "file", "name": "view.ts", "parentId": "src/ui", "namespaces": { "file": null, "folder": "ui" } },
     { "id": "src/main.ts", "kind": "file", "name": "main.ts", "parentId": "src", "namespaces": { "file": "app", "folder": null } }
   ],
@@ -385,6 +400,7 @@ Reading the example:
 - `e2` is allowed (`app` may import `ui`), but `./ui/view` is written in the `inferred` form, which `explicit` rejects.
 - `e3` didn't resolve: it has no connector, and its violation is shown on `src/main.ts`.
 - The scope warning is drawn from `src/main.ts` to the project node `packages/a`. Nothing inside `packages/a` is listed.
+- Every folder's `namespace` is `null`: `src/ui/**` and `src/db/**` match the folders below `src/ui` and `src/db` (there are none here), not the folders themselves. Their files are still in `ui` and `db`.
 
 #### Backing data
 
@@ -396,6 +412,7 @@ The response is a view of the existing analysis output; it introduces no graph m
 | `nodes` (projects) | the outermost of `DiscoveredProject.nested_roots` |
 | `nodes` (folders) | the ancestors of the above (not `DependencyGraph.folders`, which lists every directory) |
 | `FileNode.namespaces` | the file memberships from `namespaces::resolve_memberships` |
+| `FolderNode.namespace` | `project::resolve_folder_memberships` over the folder nodes except the root, with `ProjectReport.folder_patterns` (the `folders` declarations the analysis used) |
 | `edges` | `DependencyGraph.edges`; `targetId` is `ResolvedTarget.path` |
 | `violations` | `violations::Violation` |
 | `specifierWarnings` | `specifiers::SpecifierWarning` |
@@ -429,6 +446,15 @@ The response contains the project's `depend.json` exactly as the backend parses 
 - `specifierPolicy` is omitted when it is `any`.
 - A missing or invalid `depend.json`: `200` `ProjectFailure`. Errors: `400`, `404`, `500`.
 
+What "as the backend parses it" means **today** (the current behaviour of `config::load_depend_config`; it describes the implementation, not a guarantee, and §5 lists what is still open):
+
+- **Order is kept.** `folders`, `files` and `rules` keep the order of the file. Order is part of the configuration's meaning: when a path matches declarations in one collection, the last matching declaration wins (`design.md`, *Pattern Ownership*).
+- **Absent collections are sent as `[]`.** The response always contains `folders`, `files` and `rules`.
+- **It is not the file's text.** Formatting, whitespace and key order are not preserved.
+- **Unknown keys are dropped.** A key `DependConfig` doesn't define (a typo such as `"rule"`, or a future property) is neither returned nor reported.
+- **Glob patterns are not validated.** An invalid pattern is returned with `status: "ok"`. Patterns are compiled only during analysis, so `GET /api/analysis` for the same project returns `failed`.
+- **`failed`** covers a file that isn't valid JSON, lacks a required field (`patterns`, `allowImports`), has an unknown `specifierPolicy`, or can't be read (permissions, not UTF-8, removed after discovery). A project is only discovered while its `depend.json` exists, so a request for a project whose file is gone is normally a `404`.
+
 ## 5. Future mutations
 
 Mutations, such as deleting a namespace or rule or rewiring a dependency, aren't defined yet. When they are, they follow these conventions.
@@ -453,3 +479,23 @@ Mutations, such as deleting a namespace or rule or rewiring a dependency, aren't
   | `401` / `403` | Missing or invalid per-launch token, or a `Host` that isn't allowed. No mutation endpoint exists before these checks do. |
   | `409` | A target no longer matches the state on disk (for example, it was changed or removed in the meantime). The frontend re-queries. |
   | `422` | The request is valid, but the operation is refused, for example because the resulting config would be invalid. |
+
+### Why operations, not whole files
+
+*Decided; the operations themselves are not specified yet.*
+
+The frontend is planned to edit a project's configuration in two views, both built from `GET /api/config` and `GET /api/analysis`: a form (the namespace declarations, their patterns and the rules) and a tree of the project's nodes, where changes such as allowing an import or adding a file to a namespace are made directly. Both views write through operations; neither sends a rewritten `depend.json`:
+
+- Each form field and each tree gesture maps to one operation, so both views share one write model.
+- What an operation means (for example, what deleting or renaming a namespace does to the rules that mention it, or how a file path becomes a glob pattern) is implemented once, in the backend, where it can be tested. The frontend doesn't reproduce glob matching.
+- An operation is applied to the file as it is on disk at that moment, so it combines with edits made elsewhere, for example in an editor. Replacing the whole file would overwrite them.
+
+A form that saves several changes at once is planned as a batch of the same operations, applied together. The batch is not specified yet.
+
+### Open questions
+
+Each of these must be decided before the operations that depend on it are implemented. Answers that concern configuration semantics go into `design.md`.
+
+- **Identity and order of declarations and rules.** A namespace name can appear in several declarations, in `folders`, `files` or both, and their order decides ownership: the last matching declaration wins. Rules have no id. How an operation names one declaration or one rule (by index, by name and collection, or otherwise), and where a new declaration goes, is not defined. An operation that names only a namespace is ambiguous.
+- **Which file paths a request may name.** "Any path the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file.
+- **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys and reformat the file. The options include rejecting unknown keys when a config is loaded (this changes the CLI and LSP too), refusing to write a file that has them (`422`), editing the JSON as a generic value (keeps the keys, but not their order, without enabling a `serde_json` feature), or accepting the loss.

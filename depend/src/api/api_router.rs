@@ -21,8 +21,10 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
 
-use super::api_error::ApiError;
+use crate::api::api_returns::ApiError;
+
 use super::get_analysis::get_analysis;
+use super::get_config::get_config;
 use super::get_projects::get_projects;
 
 /// What every API handler can see, shared through an `Arc`.
@@ -44,6 +46,7 @@ pub(crate) fn api_router(state: Arc<ApiState>) -> Router {
     Router::new()
         .route("/projects", get(get_projects))
         .route("/analysis", get(get_analysis))
+        .route("/config", get(get_config))
         .fallback(api_not_found)
         .with_state(state)
 }

@@ -33,11 +33,11 @@ dependencies ──DependencyGraph──▶ namespaces ──NamespaceDependency
 | `namespaces/` | Mapping paths to namespace memberships (globs), turning graph edges into namespace edges, and generating file declarations from a graph (`generate_file_declarations`, used by `init`). | Read or write files, or evaluate rules. |
 | `violations/` | Evaluating rules against namespace edges and describing violations. | Know about the filesystem, the graph or the output format. |
 | `specifiers/` | Evaluating the project's `specifierPolicy` against already-resolved, already-classified imports, producing `SpecifierWarning`s. | Resolve or classify imports, or know about namespaces and rules. |
-| `project/` | Putting the stages together for one project: the whole project, a single document, or initialising a new `depend.json` (`init_project`). Both analysis entry points return a `ProjectAnalysis` (violations, scope warnings, specifier warnings). `analyze_project_report` runs the whole-project analysis and also keeps its `DependencyGraph` and file memberships (`ProjectReport`), for the config server; `analyze_project` delegates to it. | Hold stage logic itself. |
+| `project/` | Putting the stages together for one project: the whole project, a single document, or initialising a new `depend.json` (`init_project`). Both analysis entry points return a `ProjectAnalysis` (violations, scope warnings, specifier warnings). `analyze_project_report` runs the whole-project analysis and also keeps its `DependencyGraph`, file memberships and `folders` declarations (`ProjectReport`), for the config server; `analyze_project` delegates to it. `resolve_folder_memberships` passes presentation-only directory matching through from `namespaces/`. | Hold stage logic itself. |
 | `cli/`, `graphviz/` | Presentation of violations, warnings and the graph. | Hold analysis logic. |
 | `lsp/` | LSP lifecycle, project/config state per workspace, mapping violations and warnings to diagnostics. | Reimplement analysis. Call into `project/`. |
 | `config_server/` | The `config-server` HTTP lifecycle (bind, readiness line, graceful shutdown), finding the built frontend, serving it, opening the browser, and mounting `api/` at `/api`. | Hold analysis, config or API logic. |
-| `api/` | The `/api` router, its shared state (`ApiState`) and error shape (`ApiError`), and one file (or folder) per handler. Response types are prefixed `Api` (`ApiViolation`) so they never shadow domain types. | Hold analysis or config logic. Handlers are adapters that call into `project/` and `config/`. |
+| `api/` | The `/api` router, its shared state (`ApiState`) and error shape (`ApiError`), and one file (or folder) per handler. Response types are prefixed `Api` (`ApiViolation`) so they never shadow domain types. The one exception is `GET /api/config`, which embeds `config::DependConfig` as it is: `depend.json`'s own format is the contract there, so renaming one of its serde fields changes the API too. | Hold analysis or config logic. Handlers are adapters that call into `project/` and `config/`. |
 | `main.rs` | Command dispatch, exit codes, logger setup. Only rule violations and analysis failures decide the `analyze-rules` exit code; warnings never do. | Grow analysis logic. |
 
 ### `depend init`
@@ -80,6 +80,7 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
     - `project` is an id from `/api/projects`, matched exactly against the discovered projects and never joined onto a path. A missing or empty one gets a JSON `400`, an unknown one a JSON `404`, a discovery failure a JSON `500`.
     - A failed analysis (e.g. an invalid `depend.json`) is `200` with `{"projectId":…,"status":"failed","error":…}`.
     - Violations and specifier warnings reference an edge by `edgeId`. The handler links them by (source file, specifier start offset), which relies on one import statement being exactly one edge.
+    - Folder nodes carry `namespace`: presentation-only folder memberships (see *Folder namespace memberships* below), computed for exactly the response's folder nodes except the root, whose `namespace` is always `null`.
     - Other methods get axum's plain `405`.
 
   Shared id helpers (`path_to_id`, `relative_id`, `join_id`, `project_name`, `find_project`) live in `api/project_id.rs`. Any other `/api` path returns a JSON `404` `{"error":"not found"}`, for every method. Handlers live in `api/`, one file per handler (a folder when the handler has helpers, like `api/get_analysis/`). Every other path goes to the frontend:
@@ -121,6 +122,20 @@ A project is the directory that contains a `depend.json`. Both the CLI and the L
 - A source file that can't be read stays a graph node with no imports (`FileData::default()`, logged). `build_graph` also adds any resolved target the walk missed as a node, so every `ResolvedTarget.path` is in `graph.nodes`. Don't break this invariant: the whole-project and single-document paths only agree because of it.
 
 **Flagged (don't treat as settled):** `design.md` says rules referencing undefined namespaces are disallowed, but the code doesn't validate this. It also says a namespace appears only once per membership; a file can be in the same namespace through both its file and folder membership, so it can appear twice. Ask before you change any of these.
+
+**Folder namespace memberships (decided, see `docs/audit.md` §6.1).**
+- **Directories get folder memberships as presentation data only**, for the `/api/analysis` folder nodes. They never reach namespace edges, rule evaluation, violations, `NamespaceMembership` or `ResolvedNamespaces`.
+- **Matching (Policy A):** `namespaces::resolve_folder_memberships` matches a directory's plain relative path against the `folders` declarations only.
+  - It uses the same compiled globs and the same last-match-wins helper as the folder part of file memberships (`namespaces/resolve_memberships.rs`), so there is one matching policy.
+  - So `src/ui/**` matches the directories below `src/ui`, not `src/ui`.
+  - Don't add a second policy for directories (trailing separators, other `GlobBuilder` options).
+- **The candidate set is the API tree's folder nodes** (`api/get_analysis/build_tree.rs`), not `DependencyGraph.folders`.
+  - The root is never passed to the matcher: its `namespace` is always `null`.
+  - Project nodes get none.
+  - The declarations come from `ProjectReport.folder_patterns`, the snapshot the analysis used. The handler never re-reads `depend.json`.
+- **The CLI and LSP don't present directories,** so they have no counterpart. This is the stated exception to the shared-path invariant.
+- **A folder's namespace must never be read as its files' namespace.**
+- **Changing glob semantics is a separate idea**, exploratory and not approved: see `docs/future-ideas.md`.
 
 ## Rust conventions
 

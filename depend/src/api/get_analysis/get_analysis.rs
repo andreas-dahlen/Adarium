@@ -1,6 +1,7 @@
 mod build_tree;
 mod link_to_edges;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::Json;
@@ -10,11 +11,17 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::project_id::{find_project, path_to_id, project_name};
-use crate::api::api_error::{ApiError, ApiFailure};
+use crate::api::api_returns::{
+    ApiError, ApiFailure, ApiProjectFailure, bad_request, internal_error, not_found,
+};
 use crate::api::api_router::ApiState;
-use crate::project::{DiscoveredProject, ProjectReport, analyze_project_report, discover_projects};
+use crate::api::project_query::{ApiProjectQuery, find_requested_project, project_id_from};
+use crate::project::{
+    DiscoveredProject, ProjectReport, analyze_project_report, discover_projects,
+    resolve_folder_memberships,
+};
 use crate::violations::describe_violation;
-use build_tree::{NodeIndex, build_tree, tree_node};
+use build_tree::{EntryKind, NodeIndex, build_tree, tree_node};
 use link_to_edges::{
     EdgeKeys, edge_id, form_name, import_site, link_to_edges, map_scope_warnings, site_key,
     sorted_edges,
@@ -41,12 +48,12 @@ pub(super) struct ApiAnalysis {
     specifier_warnings: Vec<ApiSpecifierWarning>,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ApiProjectFailure {
-    project_id: String,
-    error: String,
-}
+// #[derive(Debug, Serialize)]
+// #[serde(rename_all = "camelCase")]
+// pub(super) struct ApiProjectFailure {
+//     project_id: String,
+//     error: String,
+// }
 
 #[derive(Debug, Serialize)]
 #[serde(
@@ -60,6 +67,10 @@ enum ApiTreeNode {
         name: String,
         /// `None` only for the root, `"."`.
         parent_id: Option<String>,
+        /// The folder namespace of the folder's own path. Presentation
+        /// only: not used by rules, says nothing about the folder's
+        /// contents. Always `None` for the root.
+        namespace: Option<String>,
     },
     File {
         id: String,
@@ -143,28 +154,16 @@ struct ApiScopeWarning {
     target_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(super) struct ApiAnalysisQuery {
-    project: Option<String>,
-}
-
 /// `GET /api/analysis?project=<id>`: one project's tree, dependency edges and
 /// diagnostics (`docs/config-server-api.md` §4.2). The project is analysed
 /// like `depend analyze-rules` analyses it.
 pub(super) async fn get_analysis(
     State(state): State<Arc<ApiState>>,
-    query: Result<Query<ApiAnalysisQuery>, QueryRejection>,
+    query: Result<Query<ApiProjectQuery>, QueryRejection>,
 ) -> Result<Json<ApiAnalysisResult>, ApiFailure> {
     // Taking the rejection ourselves keeps a malformed query in the JSON
     // error shape instead of axum's plain-text 400.
-    let project_id = match query {
-        Ok(Query(ApiAnalysisQuery { project: Some(id) })) if !id.is_empty() => id,
-        _ => {
-            return Err(bad_request(
-                "the `project` query parameter is missing or empty",
-            ));
-        }
-    };
+    let project_id = project_id_from(query)?;
 
     // Discovery and analysis walk the filesystem and use rayon. A panic in
     // the task is a 500, never a `failed` analysis.
@@ -178,25 +177,20 @@ pub(super) async fn get_analysis(
 /// Discovery failure → 500, unknown id → 404. A failed analysis (for example
 /// an invalid `depend.json`) is a state of the project: `Ok(Failed)`.
 fn analysis_result(state: &ApiState, project_id: String) -> Result<ApiAnalysisResult, ApiFailure> {
+    let project = find_requested_project(state, &project_id)?;
+
     let exclusions: Vec<&str> = state.exclusions.iter().map(String::as_str).collect();
 
-    let projects = discover_projects(&state.root, &exclusions)
-        .map_err(|error| internal_error(error.to_string()))?;
+    let analysis = analyze_project_report(&project.root, &exclusions, &project.nested_roots)
+        .and_then(|report| build_analysis(&project, project_id.clone(), &report));
 
-    let Some(project) = find_project(&state.root, &projects, &project_id) else {
-        return Err(not_found("unknown project"));
-    };
-
-    match analyze_project_report(&project.root, &exclusions, &project.nested_roots) {
-        Ok(report) => Ok(ApiAnalysisResult::Ok(build_analysis(
-            project, project_id, &report,
-        ))),
+    match analysis {
+        Ok(analysis) => Ok(ApiAnalysisResult::Ok(analysis)),
         Err(error) => {
             log::warn!("analysis of project {project_id} failed: {error}");
-            Ok(ApiAnalysisResult::Failed(ApiProjectFailure {
-                project_id,
-                error: error.to_string(),
-            }))
+            Ok(ApiAnalysisResult::Failed(ApiProjectFailure::new(
+                project_id, error,
+            )))
         }
     }
 }
@@ -205,8 +199,17 @@ fn build_analysis(
     project: &DiscoveredProject,
     project_id: String,
     report: &ProjectReport,
-) -> ApiAnalysis {
+) -> Result<ApiAnalysis, Box<dyn std::error::Error + Send + Sync>> {
     let tree = build_tree(&report.graph.nodes, &project.nested_roots);
+
+    // Exactly the folder nodes of the response, except the root: its
+    // namespace is always null.
+    let folders: Vec<&Path> = tree
+        .iter()
+        .filter(|&&(path, kind)| kind == EntryKind::Folder && !path.as_os_str().is_empty())
+        .map(|&(path, _)| path)
+        .collect();
+    let folder_memberships = resolve_folder_memberships(&report.folder_patterns, &folders)?;
 
     let node_index: NodeIndex = tree
         .iter()
@@ -223,11 +226,18 @@ fn build_analysis(
 
     let root_name = project_name(project, &project_id);
 
-    ApiAnalysis {
+    Ok(ApiAnalysis {
         nodes: tree
             .iter()
             .map(|&(path, kind)| {
-                tree_node(path, kind, &root_name, &project_id, &report.memberships)
+                tree_node(
+                    path,
+                    kind,
+                    &root_name,
+                    &project_id,
+                    &report.memberships,
+                    &folder_memberships,
+                )
             })
             .collect(),
         edges: edges
@@ -259,26 +269,26 @@ fn build_analysis(
         ),
         scope_warnings: map_scope_warnings(&report.analysis.scope_warnings, &node_index),
         project_id,
-    }
+    })
 }
 
 // Error responses.
 
-fn bad_request(message: &str) -> ApiFailure {
-    (StatusCode::BAD_REQUEST, Json(ApiError::new(message)))
-}
+// fn bad_request(message: &str) -> ApiFailure {
+//     (StatusCode::BAD_REQUEST, Json(ApiError::new(message)))
+// }
 
-fn not_found(message: &str) -> ApiFailure {
-    (StatusCode::NOT_FOUND, Json(ApiError::new(message)))
-}
+// fn not_found(message: &str) -> ApiFailure {
+//     (StatusCode::NOT_FOUND, Json(ApiError::new(message)))
+// }
 
-fn internal_error(message: String) -> ApiFailure {
-    log::error!("GET /api/analysis failed: {message}");
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(ApiError::new(message)),
-    )
-}
+// fn internal_error(message: String) -> ApiFailure {
+//     log::error!("GET /api/analysis failed: {message}");
+//     (
+//         StatusCode::INTERNAL_SERVER_ERROR,
+//         Json(ApiError::new(message)),
+//     )
+// }
 
 #[cfg(test)]
 mod tests {
@@ -430,11 +440,23 @@ mod tests {
         );
         assert_eq!(
             body["nodes"][0],
-            json!({ "kind": "folder", "id": ".", "name": root_name(root), "parentId": null })
+            json!({
+                "kind": "folder",
+                "id": ".",
+                "name": root_name(root),
+                "parentId": null,
+                "namespace": null,
+            })
         );
         assert_eq!(
             node(&body, "src/ui"),
-            &json!({ "kind": "folder", "id": "src/ui", "name": "ui", "parentId": "src" })
+            &json!({
+                "kind": "folder",
+                "id": "src/ui",
+                "name": "ui",
+                "parentId": "src",
+                "namespace": null,
+            })
         );
         assert_eq!(
             node(&body, "src/main.ts"),
@@ -475,6 +497,170 @@ mod tests {
             json!({ "file": null, "folder": "ui" })
         );
         assert_eq!(node(&body, "other.ts")["namespaces"], Value::Null);
+    }
+
+    fn folder_namespace<'a>(analysis: &'a Value, id: &str) -> &'a Value {
+        let node = node(analysis, id);
+        assert_eq!(node["kind"], "folder", "{node}");
+        &node["namespace"]
+    }
+
+    /// A folder is matched by its own path, like a file: `src/ui/**` matches
+    /// the folders below `src/ui`, not `src/ui`; a literal matches only itself.
+    #[tokio::test]
+    async fn folder_nodes_carry_the_namespace_of_their_own_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{
+                "folders": [
+                    { "namespace": "ui", "patterns": ["src/ui/**"] },
+                    { "namespace": "db", "patterns": ["src/db"] }
+                ]
+            }"#,
+        );
+        write(root, "src/ui/components/button.ts", "");
+        write(root, "src/db/client.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(folder_namespace(&body, "src"), &Value::Null);
+        assert_eq!(folder_namespace(&body, "src/ui"), &Value::Null);
+        assert_eq!(folder_namespace(&body, "src/ui/components"), "ui");
+        assert_eq!(folder_namespace(&body, "src/db"), "db");
+    }
+
+    #[tokio::test]
+    async fn the_last_matching_folder_declaration_wins() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{
+                "folders": [
+                    { "namespace": "a", "patterns": ["src/*"] },
+                    { "namespace": "b", "patterns": ["src/ui"] }
+                ]
+            }"#,
+        );
+        write(root, "src/ui/view.ts", "");
+        write(root, "src/db/client.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(folder_namespace(&body, "src/ui"), "b");
+        assert_eq!(folder_namespace(&body, "src/db"), "a");
+    }
+
+    /// The root is never matched, even by catch-all patterns.
+    #[tokio::test]
+    async fn the_root_folder_has_no_namespace() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{ "folders": [{ "namespace": "all", "patterns": ["**", "*"] }] }"#,
+        );
+        write(root, "src/main.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(folder_namespace(&body, "."), &Value::Null);
+        assert_eq!(folder_namespace(&body, "src"), "all");
+    }
+
+    /// `files` declarations never apply to folders.
+    #[tokio::test]
+    async fn file_declarations_do_not_label_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{ "files": [{ "namespace": "app", "patterns": ["src/**"] }] }"#,
+        );
+        write(root, "src/ui/view.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(folder_namespace(&body, "src/ui"), &Value::Null);
+        assert_eq!(
+            node(&body, "src/ui/view.ts")["namespaces"],
+            json!({ "file": "app", "folder": null })
+        );
+    }
+
+    /// A folder's namespace is presentation only: its files don't inherit
+    /// it, and the edges and diagnostics are the same with or without it.
+    #[tokio::test]
+    async fn a_folder_namespace_changes_neither_files_nor_diagnostics() {
+        let files = [
+            ("src/main.ts", "import { v } from './ui/view';\n"),
+            ("src/ui/view.ts", "import { m } from '../main';\n"),
+        ];
+
+        let mut bodies = Vec::new();
+        for config in [
+            r#"{ "rules": [] }"#,
+            r#"{ "folders": [{ "namespace": "ui", "patterns": ["src/ui"] }], "rules": [] }"#,
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            write_config(temp.path(), ".", config);
+            for (path, contents) in files {
+                write(temp.path(), path, contents);
+            }
+            bodies.push(analysis(temp.path(), &[], "?project=.").await);
+        }
+        let (without, with) = (&bodies[0], &bodies[1]);
+
+        assert_eq!(folder_namespace(with, "src/ui"), "ui");
+        assert_eq!(node(with, "src/ui/view.ts")["namespaces"], Value::Null);
+        assert_eq!(with["edges"], without["edges"]);
+        assert_eq!(with["violations"], without["violations"]);
+        assert_eq!(
+            with["violations"],
+            json!([
+                { "edgeId": "e1", "kind": "undefined-both-namespaces" },
+                { "edgeId": "e2", "kind": "undefined-both-namespaces" },
+            ])
+        );
+        assert_eq!(with["scopeWarnings"], without["scopeWarnings"]);
+        assert_eq!(with["specifierWarnings"], without["specifierWarnings"]);
+    }
+
+    /// Memberships cover exactly the folder nodes: a folder that is only the
+    /// parent of a nested project is matched, the project node and its
+    /// contents are not, and folders that aren't nodes (non-source only,
+    /// excluded) get nothing.
+    #[tokio::test]
+    async fn folder_memberships_cover_exactly_the_folder_nodes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{ "folders": [{ "namespace": "all", "patterns": ["**"] }] }"#,
+        );
+        write_config(root, "packages/a", "{}");
+        write(root, "packages/a/src/x.ts", "");
+        write(root, "src/main.ts", "");
+        write(root, "styles/app.css", "body {}\n");
+        write(root, "src/generated/api.ts", "");
+
+        let body = analysis(root, &["generated"], "?project=.").await;
+
+        assert_eq!(
+            node_ids(&body),
+            [".", "packages", "packages/a", "src", "src/main.ts"]
+        );
+        assert_eq!(folder_namespace(&body, "."), &Value::Null);
+        assert_eq!(folder_namespace(&body, "packages"), "all");
+        assert_eq!(folder_namespace(&body, "src"), "all");
+        assert!(node(&body, "packages/a").get("namespace").is_none());
     }
 
     /// Only the outermost nested projects are nodes, as leaves; their ids

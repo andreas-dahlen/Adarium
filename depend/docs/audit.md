@@ -151,6 +151,62 @@ These are listed, not fixed (CLAUDE.md, rule 6). Each needs a decision about whi
 | `docs/implementation/config-server.md` uses the old `config_server/api…` paths. | **Done** as a note at the top. The steps are a historical log, so their paths are left as written. |
 | CLAUDE.md lists the files `config_server/` owns. | **Done.** There is a new `api/` row, and the `config_server/` row only covers hosting. |
 | CLAUDE.md flags (already): rules referencing undefined namespaces aren't validated; a namespace can appear twice in one membership. | Still open, unchanged. |
+| `design.md` says a directory can belong to a folder namespace; the code gave memberships only to files. | **Done.** Alternative A with Policy A matching. See §6.1. |
+
+### 6.1 Folder namespace memberships (decided)
+
+**Decision (2026-12-05):** alternative A, with **Policy A** matching. Implemented for `GET /api/analysis` only.
+
+- **Policy A:** a directory is matched by its plain relative path, with the existing globs, options and last-match-wins order. There is no second policy for directories.
+- **API:** folder nodes carry `namespace` (contract §3, §4.2).
+- **Code:**
+  - `namespaces::resolve_folder_memberships` matches them, sharing the compiled globs and last-match helper with file memberships.
+  - The candidate set is the API tree's folder nodes, not `DependencyGraph.folders`.
+  - The declarations come from `ProjectReport.folder_patterns`.
+- **Answers to the open questions below:**
+  - Only `folders` declarations apply to directories.
+  - The root is never matched: its `namespace` is always `null`.
+  - Project nodes get none.
+  - Folder nodes use their own field, `namespace: string | null`, not the file nodes' `namespaces` shape, so a folder never looks like it has a file namespace or takes part in rules.
+- **The cost:** `X/**` doesn't label `X` itself. Labelling both takes `["X", "X/**"]`.
+- **Not part of this decision:** making directory-oriented patterns more intuitive would change glob semantics for every consumer. It is recorded as an exploratory idea in `docs/future-ideas.md`.
+
+The rest of this section is the record the decision was made from, kept as it was.
+
+**Historical.**
+- `0a1aa23` (2026-11-28), the first Rust namespace code, computed a separate map of directory memberships: `NamespaceMemberships.folders`, built by `resolve_folder_priority`. It matched the `folders` declarations against directory paths (`DependencyGraph.folders`, or a file's ancestors on the single-file path), with the same last-match-wins order.
+- `design.md` was written in the same commit and describes this.
+- Nothing ever read the map: rule evaluation used only the file memberships.
+- `6cdb2c2` (2026-11-30) removed it as unused. The model wasn't changed deliberately.
+
+**Current.**
+- Both `files` and `folders` declarations are matched against file paths only. A file gets at most one namespace from each collection (`namespaces/resolve_memberships.rs`).
+- Directories get none.
+- `DependencyGraph.folders` still lists every walked directory, and graphviz uses it.
+- The `/api/analysis` folder nodes are the ancestors of the graph's files and carry no namespaces (contract §4.2).
+
+**Alternatives.**
+- **A. Restore directory memberships as presentation data.** The existing `folders` declarations are evaluated against directory paths, as a separate output that never reaches namespace edges or violations, and the API exposes it on folder nodes.
+  - Makes `design.md` true again.
+  - It's an additive change to the analysis contract.
+  - It needs a stated justification, because only the API would use it (CLAUDE.md: the CLI and LSP share one analysis path).
+- **B. The frontend summarises folders from their files' memberships.** No backend change, but it isn't membership: it's empty for folders whose files match nothing, and `design.md` stays inaccurate.
+- **C. Change `design.md` to match the code.** The cheapest option. It drops the feature, and reverses the model as originally designed.
+
+The current leaning is A. **Nothing is decided.**
+
+**To investigate before deciding.**
+- **How directory paths should match patterns.**
+  - With globset's defaults, `a/**` compiles to `^a/.*$` (globset's own tests), so `src/ui/**` doesn't match the directory `src/ui` itself, only paths below it.
+  - Options include matching directories plainly, as the original code did, or matching a directory if a pattern matches either `dir` or `dir/`.
+  - Neither is decided. Both need checking against existing patterns, including `*` crossing `/` (`literal_separator` isn't set) and path separators on other platforms.
+- **Which collections apply to directories.** Presumably only `folders`.
+- **The project root (`.`, the empty path) and nested project nodes.**
+- **Whether folder nodes reuse the file nodes' `namespaces` shape.**
+
+**Constraints, whatever is chosen.**
+- Dependencies, namespace edges and rule evaluation stay file-only and unchanged.
+- A folder's namespace never implies anything about its files: each file's namespace comes only from its own path matching a pattern (`design.md`, *Pattern Matching*).
 
 ## 7. Backlog, in suggested order
 

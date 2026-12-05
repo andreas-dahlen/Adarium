@@ -132,6 +132,8 @@ The server also runs as its own process and shares no state with the LSP.
 
 ## 5. How to write an API endpoint
 
+This section explains the pattern using `GET /api/projects`. For a complete, verified walkthrough of the next endpoint (`GET /api/config`), and a roadmap to editing `depend.json` (auth, an overwrite writer, the first mutation), see [`config-endpoint-guide.md`](config-endpoint-guide.md).
+
 ### 5.0 The rules (read these first)
 
 These come from the doc comment at the top of `api/api_router.rs` and from `CLAUDE.md`:
@@ -183,7 +185,7 @@ pub(super) async fn get_projects(
 
 Things to copy from it:
 
-- **The response type (DTO) is defined in the handler's file, and its name starts with `Api`** (`ApiProjectList`, `ApiViolation`). Every type serialised to JSON has the prefix, so it never shadows the domain type it is built from (`violations::Violation`), and searching for `Api` finds the whole contract. The internal types in `project/` don't derive `Serialize` and shouldn't need to. A small struct describes exactly what the frontend gets, so `project/` can change without breaking the API. Wrapping the list in an object (`{"projects": [...]}`) leaves room to add fields later.
+- **The response type (DTO) is defined in the handler's file, and its name starts with `Api`** (`ApiProjectList`, `ApiViolation`). Every type serialised to JSON has the prefix, so it never shadows the domain type it is built from (`violations::Violation`), and searching for `Api` finds the whole contract. The internal types in `project/` don't derive `Serialize` and shouldn't need to. A small struct describes exactly what the frontend gets, so `project/` can change without breaking the API. Wrapping the list in an object (`{"projects": [...]}`) leaves room to add fields later. The one exception is `GET /api/config`, which embeds `config::DependConfig` as it is: `depend.json`'s format is a contract of its own, so renaming one of `DependConfig`'s serde fields changes the API too (contract §4.3).
 - **Return type:** `Result<Json<T>, ApiFailure>`, where `ApiFailure` is `(StatusCode, Json<ApiError>)`. Both sides implement axum's `IntoResponse`, so `?` works, and errors are always the standard JSON shape.
 - **Blocking work goes in `spawn_blocking`**, with two `map_err`s: one for a panicked task, one for the function's own error.
 - **Visibility is `pub(super)`.** Only `api_router.rs`, a sibling in `api/`, uses the handler.
@@ -203,22 +205,9 @@ Things to copy from it:
 
 `project::discover_projects` works out the parent (`DiscoveredProject.parent`). The handler only turns paths into ids.
 
-A handler that **receives** an id must only **compare** it against the discovered projects and never join it onto a path. The next natural endpoint looks like this:
-
-```rust
-pub(super) async fn get_project_config(
-    State(state): State<Arc<ApiState>>,
-    UrlPath(id): UrlPath<String>,
-) -> Result<Json<DependConfig>, ApiFailure> {
-    // 1. discover projects (spawn_blocking)
-    // 2. find the one whose id == id   → otherwise 404 {"error":"unknown project"}
-    // 3. config::load_depend_config(&project.root)  (also spawn_blocking: it reads a file)
-}
-```
+A handler that **receives** an id must only **compare** it against the discovered projects and never join it onto a path. Ids are passed in the `project` query parameter, never as path segments (contract §1). The `GET /api/config` handler is the smallest example; [`config-endpoint-guide.md`](config-endpoint-guide.md) walks through it.
 
 The id helpers live in `api/project_id.rs`, shared by every handler: `relative_id` and `path_to_id` turn paths into ids, `join_id` builds a nested id from a parent id, `project_name` gives the display name, and `find_project` looks a project up by exact id. Use them; don't copy them into a handler.
-
-`DependConfig` already derives `Serialize`, so it can be returned as-is. Whether you *should* expose it directly or wrap it in a DTO is a judgement call: exposing it means renaming a field in `depend.json`'s struct changes the API too.
 
 ### 5.3 Step 2: register it
 
@@ -226,20 +215,21 @@ Declare the file in the facade, import the handler in the router and add the rou
 
 ```rust
 // api/api.rs
-mod get_projects;
-mod get_project_config;                              // new
+#[path = "get_config/get_config.rs"]
+mod get_config;                                      // new
 
 // api/api_router.rs
-use super::get_project_config::get_project_config;   // new
+use super::get_config::get_config;                   // new
 
 Router::new()
     .route("/projects", get(get_projects))
-    .route("/projects/{id}/config", get(get_project_config)) // new
+    .route("/analysis", get(get_analysis))
+    .route("/config", get(get_config))               // new
     .fallback(api_not_found)
     .with_state(state)
 ```
 
-Routes are relative to the nest point, so `"/projects"` serves `/api/projects`. axum 0.8 writes path parameters with braces (`{id}`). A known route called with the wrong method gets axum's plain-text `405`, not JSON. Making that JSON is a listed follow-up (section 6).
+Routes are relative to the nest point, so `"/projects"` serves `/api/projects`. axum 0.8 writes path parameters with braces (`{id}`), though the API passes project ids as a query parameter, not a path parameter (contract §1). A known route called with the wrong method gets axum's plain-text `405`, not JSON. Making that JSON is a listed follow-up (section 6).
 
 ### 5.4 Step 3: test it
 
@@ -301,6 +291,8 @@ curl -s http://127.0.0.1:<port>/api/projects
 ---
 
 ## 6. Things you'll probably want soon (not done yet)
+
+The editing-related rows are worked out in more detail, with the decisions each one needs, in [`config-endpoint-guide.md`](config-endpoint-guide.md) Part B.
 
 | Need | Where it goes |
 |---|---|
