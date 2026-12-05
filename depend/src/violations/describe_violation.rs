@@ -1,20 +1,20 @@
 use crate::{
     namespaces::NamespaceMembership,
-    violations::{Violation, ViolationReason},
+    violations::{Violation, ViolationKind},
 };
 
 pub struct ViolationDescription {
-    pub code: &'static str,
+    pub kind: &'static str,
     pub message: String,
 }
 
 pub fn describe_violation(violation: &Violation) -> ViolationDescription {
-    let (code, message) = match &violation.reason {
-        ViolationReason::UndefinedBothNamespaces => (
+    let (kind, message) = match &violation.kind {
+        ViolationKind::UndefinedBothNamespaces => (
             "undefined-both-namespaces",
             "Neither the source nor the dependency belongs to a namespace.".to_string(),
         ),
-        ViolationReason::UndefinedSourceNamespace => {
+        ViolationKind::UndefinedSourceNamespace => {
             let dependency = violation
                 .dependency_namespaces
                 .as_ref()
@@ -26,7 +26,7 @@ pub fn describe_violation(violation: &Violation) -> ViolationDescription {
                 format!("Source has no namespace; dependency belongs to {dependency}."),
             )
         }
-        ViolationReason::UndefinedDependencyNamespace => {
+        ViolationKind::UndefinedDependencyNamespace => {
             let source = violation
                 .source_namespaces
                 .as_ref()
@@ -38,7 +38,7 @@ pub fn describe_violation(violation: &Violation) -> ViolationDescription {
                 format!("Dependency has no namespace; source belongs to {source}."),
             )
         }
-        ViolationReason::DisallowedImport => {
+        ViolationKind::DisallowedImport => {
             let source = violation
                 .source_namespaces
                 .as_ref()
@@ -58,7 +58,7 @@ pub fn describe_violation(violation: &Violation) -> ViolationDescription {
         }
     };
 
-    ViolationDescription { code, message }
+    ViolationDescription { kind, message }
 }
 
 fn format_memberships(membership: &NamespaceMembership) -> String {

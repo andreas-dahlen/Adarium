@@ -22,7 +22,7 @@ pub enum InitOutcome {
 /// never overwritten.
 pub fn init_project(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
 ) -> Result<InitOutcome, Box<dyn std::error::Error + Send + Sync>> {
     let config_path = root.join(CONFIG_FILE_NAME);
 

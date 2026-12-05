@@ -44,7 +44,7 @@ pub(super) fn not_found(message: &str) -> ApiFailure {
 }
 
 pub(super) fn internal_error(message: String) -> ApiFailure {
-    log::error!("GET /api/analysis failed: {message}");
+    log::error!("API request failed: {message}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(ApiError::new(message)),

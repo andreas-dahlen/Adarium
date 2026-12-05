@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::config::CONFIG_FILE_NAME;
+use crate::{config::CONFIG_FILE_NAME, dependencies::nested_root_containing};
 
 /// A project discovered under the workspace root.
 ///
@@ -23,9 +23,11 @@ pub struct DiscoveredProject {
 
 pub fn discover_projects(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
 ) -> Result<Vec<DiscoveredProject>, Box<dyn std::error::Error + Send + Sync>> {
-    let discovery = recurse::discover(root, &[CONFIG_FILE_NAME], &[], exclusions)?;
+    // `recurse` takes `&str` names: the one conversion at that boundary.
+    let exclusions: Vec<&str> = exclusions.iter().map(String::as_str).collect();
+    let discovery = recurse::discover(root, &[CONFIG_FILE_NAME], &[], &exclusions)?;
 
     let mut project_roots: Vec<PathBuf> = discovery
         .files
@@ -72,11 +74,8 @@ fn parent_root(project_root: &Path, all_roots: &[PathBuf]) -> Option<PathBuf> {
 /// `root` and not beneath any of its nested project roots. At most one
 /// discovered project owns any given path.
 pub fn owns_path(root: &Path, nested_roots: &[PathBuf], path: &Path) -> bool {
-    path.strip_prefix(root).is_ok_and(|relative| {
-        !nested_roots
-            .iter()
-            .any(|nested| relative.starts_with(nested))
-    })
+    path.strip_prefix(root)
+        .is_ok_and(|relative| nested_root_containing(relative, nested_roots).is_none())
 }
 
 #[cfg(test)]

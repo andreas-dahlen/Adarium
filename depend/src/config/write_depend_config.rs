@@ -27,18 +27,18 @@ pub fn write_depend_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{NamespacePattern, NamespaceRules, SpecifierPolicy, load_depend_config};
+    use crate::config::{NamespaceDeclaration, NamespaceRule, SpecifierPolicy, load_depend_config};
     use std::fs;
 
     fn sample_config() -> DependConfig {
         DependConfig {
             specifier_policy: SpecifierPolicy::default(),
             folders: vec![],
-            files: vec![NamespacePattern {
+            files: vec![NamespaceDeclaration {
                 namespace: "src/a.ts".into(),
                 patterns: vec!["src/a.ts".into()],
             }],
-            rules: vec![NamespaceRules {
+            rules: vec![NamespaceRule {
                 namespaces: vec!["src/a.ts".into()],
                 allow_imports: vec!["src/b.ts".into()],
             }],

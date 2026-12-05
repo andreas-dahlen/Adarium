@@ -1,16 +1,20 @@
 //! Turning paths into the ids the API uses, and finding a project by id.
 //! Shared by every handler that names projects or project-relative paths.
 
+use std::ffi::OsStr;
+use std::fmt::Write;
 use std::path::Path;
 
 use crate::project::DiscoveredProject;
 
 /// A relative path as an id: its components joined with `/` whatever the
-/// platform, and `"."` for the empty path.
+/// platform, and `"."` for the empty path. Each component is percent-encoded
+/// (`encode_component`), so distinct paths always get distinct ids
+/// (`docs/config-server-api.md` §1).
 pub(super) fn path_to_id(relative: &Path) -> String {
     let segments: Vec<String> = relative
         .components()
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .map(|component| encode_component(component.as_os_str()))
         .collect();
 
     if segments.is_empty() {
@@ -18,6 +22,30 @@ pub(super) fn path_to_id(relative: &Path) -> String {
     } else {
         segments.join("/")
     }
+}
+
+/// A path component as id text. Valid UTF-8 is kept, except `%`, which is
+/// written `%25`; each byte that isn't valid UTF-8 is written `%XX` (uppercase
+/// hex). Such a byte is never `0x25`, so the encoding is reversible.
+fn encode_component(component: &OsStr) -> String {
+    let mut encoded = String::new();
+
+    for chunk in component.as_encoded_bytes().utf8_chunks() {
+        for character in chunk.valid().chars() {
+            if character == '%' {
+                encoded.push_str("%25");
+            } else {
+                encoded.push(character);
+            }
+        }
+
+        for byte in chunk.invalid() {
+            // Writing to a `String` cannot fail.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+
+    encoded
 }
 
 /// The id of the absolute `path`: relative to `root`. `None` if `path` is not
@@ -81,6 +109,46 @@ mod tests {
     fn the_empty_path_is_dot() {
         assert_eq!(path_to_id(Path::new("")), ".");
         assert_eq!(path_to_id(Path::new("src/ui/view.ts")), "src/ui/view.ts");
+    }
+
+    #[test]
+    fn valid_names_are_kept_except_percent() {
+        assert_eq!(path_to_id(Path::new("src/été [1].ts")), "src/été [1].ts");
+        assert_eq!(
+            path_to_id(Path::new("src/50%/a%b.ts")),
+            "src/50%25/a%25b.ts"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_bytes_are_percent_encoded() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = |bytes: &[u8]| Path::new(OsStr::from_bytes(bytes)).to_path_buf();
+
+        assert_eq!(path_to_id(&path(b"src/bad\xff/x.ts")), "src/bad%FF/x.ts");
+        assert_eq!(path_to_id(&path(b"a\xc3\xa9\xfe")), "aé%FE");
+    }
+
+    /// The encoding is reversible, so no two of these get the same id: two
+    /// invalid bytes, and a valid name spelling one of them.
+    #[cfg(unix)]
+    #[test]
+    fn distinct_paths_get_distinct_ids() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let ids: std::collections::BTreeSet<String> = [
+            &b"src/bad\xff"[..],
+            b"src/bad\xfe",
+            b"src/bad%FF",
+            b"src/bad%25FF",
+        ]
+        .into_iter()
+        .map(|bytes| path_to_id(Path::new(OsStr::from_bytes(bytes))))
+        .collect();
+
+        assert_eq!(ids.len(), 4, "{ids:?}");
     }
 
     #[test]

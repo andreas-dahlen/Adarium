@@ -14,13 +14,13 @@ pub struct DependConfig {
     pub specifier_policy: SpecifierPolicy,
 
     #[serde(default)]
-    pub folders: Vec<NamespacePattern>,
+    pub folders: Vec<NamespaceDeclaration>,
 
     #[serde(default)]
-    pub files: Vec<NamespacePattern>,
+    pub files: Vec<NamespaceDeclaration>,
 
     #[serde(default)]
-    pub rules: Vec<NamespaceRules>,
+    pub rules: Vec<NamespaceRule>,
 }
 
 /// Which specifier forms a project accepts for resolved relative imports.
@@ -44,12 +44,12 @@ impl SpecifierPolicy {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct NamespacePattern {
+pub struct NamespaceDeclaration {
     pub namespace: String,
     pub patterns: Vec<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
-pub struct NamespaceRules {
+pub struct NamespaceRule {
     pub namespaces: Vec<String>,
     #[serde(rename = "allowImports")]
     pub allow_imports: Vec<String>,

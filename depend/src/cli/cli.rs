@@ -3,18 +3,16 @@ use crate::{
         describe_warnings::{
             SCOPE_CODE, SPECIFIER_CODE, describe_scope_warning, describe_specifier_warning,
         },
-        print_violations::{print_diagnostic, print_violation},
+        print_diagnostic::{print_diagnostic, print_violation},
     },
     project::ProjectAnalysis,
 };
 mod describe_warnings;
-mod print_violations;
+mod print_diagnostic;
 
 /// Prints the analysis and returns whether it contains rule violations.
 /// Warnings are printed and counted but never count as violations.
-pub fn handle_cli(
-    analysis: &ProjectAnalysis,
-) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+pub fn print_analysis(analysis: &ProjectAnalysis) -> bool {
     for violation in &analysis.violations {
         print_violation(violation);
     }
@@ -46,5 +44,5 @@ pub fn handle_cli(
         println!("\nFound {violations} violations.");
     }
 
-    Ok(violations > 0)
+    violations > 0
 }

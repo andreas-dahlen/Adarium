@@ -1,6 +1,9 @@
 # Native builds only; this names the output directory, it does not cross-compile.
 platform := "linux-x64"
 
+# Port of `just dev-api`; `just dev-frontend` proxies /api to it.
+api_port := "3737"
+
 # Stage the distribution into depend-vscode/bin/<platform>/ and bundle the extension.
 build-vscode: dist
     bash scripts/package-vscode.sh '{{platform}}'
@@ -15,9 +18,14 @@ install-extension: package-vscode
 build:
     cargo build
 
-# Vite dev server with HMR; no production build needed.
+# Vite dev server with HMR; no production build needed. Proxies /api to `just dev-api`.
 dev-frontend:
-    cd depend-frontend && pnpm run dev
+    cd depend-frontend && DEPEND_API_PORT={{api_port}} pnpm run dev
+
+# config-server on api_port for the Vite dev server. Extra flags pass through,
+# e.g. `just dev-api --root example`.
+dev-api *args:
+    cargo run -- config-server --port {{api_port}} {{args}}
 
 # Production frontend build into staging/ (served directly by debug `cargo run -- config-server`).
 build-frontend:

@@ -3,11 +3,10 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
 use serde::Serialize;
 
 use super::project_id::{project_name, relative_id};
-use crate::api::api_returns::{ApiError, ApiFailure, internal_error};
+use crate::api::api_returns::{ApiFailure, internal_error};
 use crate::api::api_router::ApiState;
 
 use crate::project::{DiscoveredProject, discover_projects};
@@ -41,13 +40,11 @@ pub(super) async fn get_projects(
     let root = state.root.clone();
 
     // Discovery walks the filesystem, so it stays off the async runtime.
-    let projects = tokio::task::spawn_blocking(move || {
-        let exclusions: Vec<&str> = state.exclusions.iter().map(String::as_str).collect();
-        discover_projects(&state.root, &exclusions)
-    })
-    .await
-    .map_err(|error| internal_error(error.to_string()))?
-    .map_err(|error| internal_error(error.to_string()))?;
+    let projects =
+        tokio::task::spawn_blocking(move || discover_projects(&state.root, &state.exclusions))
+            .await
+            .map_err(|error| internal_error(error.to_string()))?
+            .map_err(|error| internal_error(error.to_string()))?;
 
     let projects = projects
         .iter()
@@ -85,14 +82,6 @@ fn project_summary(root: &Path, project: &DiscoveredProject) -> Option<ApiProjec
         parent_id,
     })
 }
-
-// fn internal_error(message: String) -> ApiFailure {
-//     log::error!("GET /api/projects failed: {message}");
-//     (
-//         StatusCode::INTERNAL_SERVER_ERROR,
-//         Json(ApiError::new(message)),
-//     )
-// }
 
 #[cfg(test)]
 mod tests {

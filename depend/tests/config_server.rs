@@ -327,6 +327,13 @@ async fn announces_a_loopback_address_and_serves_http() {
     }
     assert_api_not_found(&http(address, "DELETE", "/api/nope").await, "DELETE");
 
+    // A known endpoint with a method it doesn't accept: JSON 405.
+    let api_post = http(address, "POST", "/api/projects").await;
+    assert_eq!(api_post.status, 405);
+    assert_eq!(api_post.header("content-type"), Some("application/json"));
+    assert_eq!(api_post.header("allow"), Some("GET,HEAD"));
+    assert_eq!(api_post.body, r#"{"error":"method not allowed"}"#);
+
     // Same answer with and without a frontend (debug builds may find staging/).
     let post = http(address, "POST", "/").await;
     assert_eq!(post.status, 405);
@@ -404,6 +411,33 @@ async fn analyses_a_project_under_the_root() {
         body["violations"][0],
         serde_json::json!({ "edgeId": "e1", "kind": "undefined-both-namespaces" })
     );
+}
+
+/// `--root` reaches the config endpoint, which discovers projects and reads
+/// `depend.json` on each request, so no restart is needed.
+#[tokio::test]
+async fn reads_the_config_of_a_project_under_the_root() {
+    let mut server = ServerProcess::spawn(&[]);
+    let address = server.read_address().await;
+
+    let unknown = http(address, "GET", "/api/config?project=.").await;
+    assert_eq!(unknown.status, 404);
+    assert_eq!(unknown.header("content-type"), Some("application/json"));
+
+    std::fs::write(
+        server.root().join("depend.json"),
+        r#"{ "specifierPolicy": "explicit" }"#,
+    )
+    .unwrap();
+
+    let config = http(address, "GET", "/api/config?project=.").await;
+    assert_eq!(config.status, 200);
+    assert_eq!(config.header("content-type"), Some("application/json"));
+
+    let body: serde_json::Value = serde_json::from_str(&config.body).unwrap();
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["projectId"], ".");
+    assert_eq!(body["config"]["specifierPolicy"], "explicit");
 }
 
 #[cfg(unix)]

@@ -591,6 +591,74 @@ async fn startup_analysis_publishes_warnings_without_opening_documents() {
     );
 }
 
+/// Loading `depend.json` checks only its JSON shape; globs are compiled during
+/// analysis. An invalid one therefore passes `initialize`, fails the startup
+/// analysis, and is reported to the user as an error message.
+#[tokio::test]
+async fn failed_startup_analysis_is_shown_as_an_error_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write(
+        root,
+        "depend.json",
+        r#"{ "folders": [{ "namespace": "app", "patterns": ["src/["] }] }"#,
+    );
+    write(root, "src/main.ts", "export const main = 1;");
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .arg("lsp")
+        .arg("--root")
+        .arg(root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("Failed to start LSP server");
+
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "processId": null, "capabilities": {}, "rootUri": null }
+        }),
+    )
+    .await;
+    receive(&mut stdout).await;
+
+    send(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    )
+    .await;
+
+    let wait = async {
+        loop {
+            let message = receive(&mut stdout).await;
+
+            if message["method"] == "window/showMessage" {
+                return message["params"].clone();
+            }
+        }
+    };
+    let params = tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+        .await
+        .expect("timed out waiting for window/showMessage");
+
+    server.kill().await.unwrap();
+
+    assert_eq!(params["type"], 1, "MessageType::ERROR");
+    let message = params["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!("Depend analysis error in {}: ", root.display())),
+        "{message}"
+    );
+}
+
 /// Every file under `src/` is in `app`, and `app` may import `app`.
 /// `src/main.ts` imports files in `src/generated/` (excluded only when asked)
 /// and in the default-excluded `src/dist/`, and an unreadable file.
@@ -867,4 +935,112 @@ async fn cli_and_lsp_agree_without_the_exclusion() {
         vec![(2, "violation".to_string()), (6, "scope".to_string())]
     );
     assert_eq!(cli["src/generated/api.ts"], vec![(2, "scope".to_string())]);
+}
+
+/// A document opened through a symlinked directory is analysed as its real
+/// file, like the CLI (whose walk skips symlinks), but its diagnostics are
+/// published to the URI the editor opened. `src/real/` is `real`, which may
+/// not import `lib`; `src/link/` (the symlink's own path) has no namespace,
+/// so analysis by the link path would report an undefined source namespace.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_document_opened_through_a_symlink_is_analysed_by_its_real_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    write(
+        root,
+        "depend.json",
+        r#"{
+            "folders": [
+                { "namespace": "real", "patterns": ["src/real/**"] },
+                { "namespace": "lib", "patterns": ["src/lib/**"] }
+            ],
+            "rules": []
+        }"#,
+    );
+    write(root, "src/real/a.ts", "import { x } from '../lib/x';\n");
+    write(root, "src/lib/x.ts", "export const x = 1;\n");
+    std::os::unix::fs::symlink("real", root.join("src/link")).unwrap();
+
+    let link_path = root.join("src/link/a.ts");
+    let link_uri = format!("file://{}", link_path.display());
+    let text = std::fs::read_to_string(&link_path).unwrap();
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .arg("lsp")
+        .arg("--root")
+        .arg(root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .expect("Failed to start LSP server");
+
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "processId": null, "capabilities": {}, "rootUri": null }
+        }),
+    )
+    .await;
+    receive(&mut stdout).await;
+    send(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    )
+    .await;
+
+    let version = 3;
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": link_uri,
+                    "languageId": "typescript",
+                    "version": version,
+                    "text": text
+                }
+            }
+        }),
+    )
+    .await;
+
+    // Startup publications carry no version and use real paths, so only the
+    // `didOpen` publication for the link URI matches.
+    let wait = async {
+        loop {
+            let message = receive(&mut stdout).await;
+            if message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == link_uri
+                && message["params"]["version"] == version
+            {
+                return message["params"]["diagnostics"].as_array().unwrap().clone();
+            }
+        }
+    };
+    let diagnostics = tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+        .await
+        .expect("timed out waiting for didOpen diagnostics on the link URI");
+
+    server.kill().await.unwrap();
+
+    let messages: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        ["Import violates namespace dependency rules."],
+        "{diagnostics:#?}"
+    );
 }

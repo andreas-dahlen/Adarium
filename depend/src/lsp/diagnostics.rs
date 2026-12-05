@@ -5,7 +5,7 @@ use crate::{
         OutOfScopeImport, OutOfScopeReason, SourceLocation, SourcePosition, SpecifierForm,
     },
     specifiers::SpecifierWarning,
-    violations::{Violation, ViolationReason},
+    violations::{Violation, ViolationKind},
 };
 
 fn to_lsp_position(position: &SourcePosition) -> Position {
@@ -23,13 +23,13 @@ fn to_lsp_range(location: &SourceLocation) -> Range {
 }
 
 pub(super) fn violation_to_diagnostic(violation: &Violation) -> Diagnostic {
-    let message = match violation.reason {
-        ViolationReason::UndefinedBothNamespaces => {
+    let message = match violation.kind {
+        ViolationKind::UndefinedBothNamespaces => {
             "Neither source nor dependency has a namespace defined."
         }
-        ViolationReason::UndefinedSourceNamespace => "Source file has no namespace defined.",
-        ViolationReason::UndefinedDependencyNamespace => "Dependency has no namespace defined.",
-        ViolationReason::DisallowedImport => "Import violates namespace dependency rules.",
+        ViolationKind::UndefinedSourceNamespace => "Source file has no namespace defined.",
+        ViolationKind::UndefinedDependencyNamespace => "Dependency has no namespace defined.",
+        ViolationKind::DisallowedImport => "Import violates namespace dependency rules.",
     };
 
     Diagnostic {

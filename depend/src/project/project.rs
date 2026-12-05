@@ -9,13 +9,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rayon::prelude::*;
+
 use crate::{
-    config::{DependConfig, NamespacePattern, load_depend_config},
-    dependencies::{
-        DependencyGraph, OutOfScopeImport, create_dependency_graph,
-        create_file_dependency_graph_from_source,
-    },
-    namespaces::{self, NamespaceMembership, resolve_namespace_file, resolve_namespaces},
+    config::{DependConfig, NamespaceDeclaration, load_depend_config},
+    dependencies::{DependencyGraph, OutOfScopeImport, create_dependency_graph, create_file_graph},
+    namespaces::{self, NamespaceMembership, resolve_file_namespaces, resolve_namespaces},
     specifiers::{SpecifierWarning, evaluate_specifier_policy},
     violations::{Violation, find_violations},
 };
@@ -29,36 +28,61 @@ pub struct ProjectAnalysis {
     pub specifier_warnings: Vec<SpecifierWarning>,
 }
 
+impl ProjectAnalysis {
+    /// Moves everything `other` reports to the end of this analysis, keeping
+    /// the order within each list.
+    pub fn append(&mut self, other: &mut ProjectAnalysis) {
+        self.violations.append(&mut other.violations);
+        self.scope_warnings.append(&mut other.scope_warnings);
+        self.specifier_warnings
+            .append(&mut other.specifier_warnings);
+    }
+}
+
 /// `nested_roots` are roots of projects nested inside `root`, relative to it.
 /// Each nested project owns its subtree, so it is not analysed here.
 pub fn analyze_project(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
     nested_roots: &[PathBuf],
 ) -> Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>> {
     Ok(analyze_project_report(root, exclusions, nested_roots)?.analysis)
 }
 
+/// Analyses each `(root, nested_roots)` project with `analyze_project`: one
+/// directly, several in parallel. The results are in input order, so a
+/// failure belongs to the project at the same index. The CLI and the LSP's
+/// startup analysis both go through here.
+pub fn analyze_projects(
+    projects: &[(PathBuf, Vec<PathBuf>)],
+    exclusions: &[String],
+) -> Vec<Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>> {
+    let analyze = |(root, nested_roots): &(PathBuf, Vec<PathBuf>)| {
+        log::debug!("Analyzing project: {:?}", root);
+        analyze_project(root, exclusions, nested_roots)
+    };
+
+    if projects.len() == 1 {
+        vec![analyze(&projects[0])]
+    } else {
+        projects.par_iter().map(analyze).collect()
+    }
+}
+
 /// Analyses one document from its in-memory `source`, with the same
 /// `exclusions` and `nested_roots` as `analyze_project`. An excluded document
 /// gets an empty analysis.
-pub fn analyze_project_file(
+pub fn analyze_document(
     root: &Path,
     relative_path: &Path,
     source: &str,
     config: &DependConfig,
-    exclusions: &[&str],
+    exclusions: &[String],
     nested_roots: &[PathBuf],
 ) -> Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>> {
-    let file_graph = create_file_dependency_graph_from_source(
-        root,
-        relative_path,
-        source,
-        exclusions,
-        nested_roots,
-    )?;
+    let file_graph = create_file_graph(root, relative_path, source, exclusions, nested_roots)?;
 
-    let namespaces = resolve_namespace_file(&config.folders, &config.files, &file_graph)?;
+    let namespaces = resolve_file_namespaces(&config.folders, &config.files, &file_graph)?;
 
     let violations = find_violations(&config.rules, &namespaces.namespace_edges);
 
@@ -82,14 +106,14 @@ pub struct ProjectReport {
     /// The `folders` declarations this analysis used, for
     /// `resolve_folder_memberships`. Kept so a caller never has to read
     /// `depend.json` again, which might have changed since.
-    pub folder_patterns: Vec<NamespacePattern>,
+    pub folder_patterns: Vec<NamespaceDeclaration>,
 }
 
 /// The whole-project analysis behind `analyze_project`, keeping the graph and
 /// memberships instead of dropping them. Same parameters and semantics.
 pub fn analyze_project_report(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
     nested_roots: &[PathBuf],
 ) -> Result<ProjectReport, Box<dyn std::error::Error + Send + Sync>> {
     let graph = create_dependency_graph(root, exclusions, nested_roots)?;
@@ -119,11 +143,98 @@ pub fn analyze_project_report(
 /// any analysis, and a directory's namespace says nothing about its files.
 /// Directories without one are absent.
 pub fn resolve_folder_memberships(
-    folder_patterns: &[NamespacePattern],
+    folder_patterns: &[NamespaceDeclaration],
     directories: &[&Path],
 ) -> Result<HashMap<PathBuf, String>, Box<dyn std::error::Error + Send + Sync>> {
     Ok(namespaces::resolve_folder_memberships(
         folder_patterns,
         directories,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    /// A project without rules whose `src/<name>.ts` has one import, so it
+    /// reports exactly one violation, from that file.
+    fn write_project(root: &Path, name: &str) {
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("depend.json"), "{}").unwrap();
+        fs::write(
+            root.join(format!("src/{name}.ts")),
+            "import { t } from './t';\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/t.ts"), "").unwrap();
+    }
+
+    fn violation_sources(analysis: &ProjectAnalysis) -> Vec<PathBuf> {
+        analysis
+            .violations
+            .iter()
+            .map(|violation| violation.source.clone())
+            .collect()
+    }
+
+    #[test]
+    fn analyzes_a_single_project() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path(), "only");
+
+        let results = analyze_projects(&[(temp.path().to_path_buf(), Vec::new())], &[]);
+
+        assert_eq!(results.len(), 1);
+        let analysis = results[0].as_ref().unwrap();
+        assert_eq!(violation_sources(analysis), [PathBuf::from("src/only.ts")]);
+    }
+
+    /// Projects run in parallel, but each result stays at its project's
+    /// index, and a failing project fails only its own slot.
+    #[test]
+    fn results_are_in_input_order_and_failures_stay_in_their_slot() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots = ["zero", "one", "two"].map(|name| temp.path().join(name));
+        write_project(&roots[0], "zero");
+        write_project(&roots[1], "one");
+        write_project(&roots[2], "two");
+        fs::write(roots[1].join("depend.json"), "not json").unwrap();
+
+        let projects: Vec<_> = roots
+            .iter()
+            .map(|root| (root.clone(), Vec::new()))
+            .collect();
+        let results = analyze_projects(&projects, &[]);
+
+        assert_eq!(results.len(), 3);
+        assert_eq!(
+            violation_sources(results[0].as_ref().unwrap()),
+            [PathBuf::from("src/zero.ts")]
+        );
+        assert!(results[1].is_err());
+        assert_eq!(
+            violation_sources(results[2].as_ref().unwrap()),
+            [PathBuf::from("src/two.ts")]
+        );
+    }
+
+    #[test]
+    fn append_keeps_the_order_within_each_list() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots = ["a", "b"].map(|name| temp.path().join(name));
+        write_project(&roots[0], "a");
+        write_project(&roots[1], "b");
+
+        let mut analysis = analyze_project(&roots[0], &[], &[]).unwrap();
+        let mut other = analyze_project(&roots[1], &[], &[]).unwrap();
+        analysis.append(&mut other);
+
+        assert_eq!(
+            violation_sources(&analysis),
+            [PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")]
+        );
+        assert!(other.violations.is_empty());
+    }
 }

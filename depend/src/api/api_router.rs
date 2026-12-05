@@ -1,7 +1,8 @@
 //! Routes under `/api`: the frontend's interface to the Rust backend.
 //!
 //! Handlers live in `api/`, one file per handler, and are registered in
-//! `api_router`. Shared types: `ApiState` here, `ApiError` in `api_error.rs`.
+//! `api_router`. Shared types: `ApiState` here; `ApiError`, the error
+//! helpers and `ApiProjectFailure` in `api_returns.rs`.
 //! Rules for every endpoint:
 //! - handlers are thin adapters over `project::` and `config::`: parse the
 //!   request, call the owning component, map the result to a DTO in the
@@ -42,11 +43,14 @@ pub(crate) struct ApiState {
 ///
 /// It has its own fallback, so a request under `/api` that matches no
 /// endpoint gets a JSON 404 instead of inheriting the frontend's fallback.
+/// A known endpoint called with a method it doesn't accept gets a JSON 405.
 pub(crate) fn api_router(state: Arc<ApiState>) -> Router {
     Router::new()
         .route("/projects", get(get_projects))
         .route("/analysis", get(get_analysis))
         .route("/config", get(get_config))
+        // Applies only to the routes registered above it: keep it after them.
+        .method_not_allowed_fallback(api_method_not_allowed)
         .fallback(api_not_found)
         .with_state(state)
 }
@@ -54,6 +58,15 @@ pub(crate) fn api_router(state: Arc<ApiState>) -> Router {
 /// JSON 404 for any API path that matches no endpoint, for every method.
 pub(crate) async fn api_not_found() -> (StatusCode, Json<ApiError>) {
     (StatusCode::NOT_FOUND, Json(ApiError::new("not found")))
+}
+
+/// JSON 405 for a known endpoint called with a method it doesn't accept.
+/// axum adds the `Allow` header.
+async fn api_method_not_allowed() -> (StatusCode, Json<ApiError>) {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        Json(ApiError::new("method not allowed")),
+    )
 }
 
 /// State for router tests that never touch the filesystem.
@@ -95,6 +108,30 @@ mod tests {
         }
     }
 
+    fn assert_json_405(response: &TestResponse, label: &str) {
+        assert_eq!(response.status, 405, "{label}");
+        assert_eq!(
+            response.header("content-type"),
+            Some("application/json"),
+            "{label}"
+        );
+        assert_eq!(response.header("allow"), Some("GET,HEAD"), "{label}");
+        assert_eq!(
+            response.body, r#"{"error":"method not allowed"}"#,
+            "{label}"
+        );
+    }
+
+    #[tokio::test]
+    async fn known_endpoints_answer_other_methods_with_json_405() {
+        for path in ["/projects", "/analysis", "/config"] {
+            for method in ["POST", "PUT", "DELETE", "PATCH"] {
+                let response = request(api_router(test_state()), method, path).await;
+                assert_json_405(&response, &format!("{method} {path}"));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn head_gets_a_404_without_a_body() {
         let response = request(api_router(test_state()), "HEAD", "/anything").await;
@@ -119,6 +156,9 @@ mod tests {
 
         let delete = request(app(), "DELETE", "/api/unknown").await;
         assert_json_404(&delete, "DELETE /api/unknown");
+
+        let post = request(app(), "POST", "/api/projects").await;
+        assert_json_405(&post, "POST /api/projects");
 
         // Outside `/api` the outer fallback still applies.
         assert_eq!(

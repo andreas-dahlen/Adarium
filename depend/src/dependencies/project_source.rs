@@ -1,20 +1,17 @@
-mod gather_paths;
-
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
 
 use crate::dependencies::{
-    process_source::{FileData, is_source_file, process_source},
-    project_source::gather_paths::gather_paths,
+    gather_paths::gather_paths,
+    parse_dependencies::{ParsedFile, is_source_file, parse_dependencies},
 };
 
 #[derive(Debug)]
-pub struct ProjectSourceData {
-    pub files: HashMap<PathBuf, FileData>,
-    pub folders: Vec<PathBuf>,
+pub struct ProjectSources {
+    pub files: BTreeMap<PathBuf, ParsedFile>,
 }
 
 /// Only supported source files become entries in `files`; other files are
@@ -25,14 +22,13 @@ pub struct ProjectSourceData {
 /// failure is logged.
 pub(super) fn build_project_source_data(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
-) -> io::Result<ProjectSourceData> {
+) -> io::Result<ProjectSources> {
     let paths = gather_paths(root, exclusions, excluded_paths)?;
 
-    let mut project_data = ProjectSourceData {
-        files: HashMap::new(),
-        folders: paths.folders,
+    let mut project_data = ProjectSources {
+        files: BTreeMap::new(),
     };
 
     for path in paths.files.into_iter().filter(|path| is_source_file(path)) {
@@ -43,7 +39,7 @@ pub(super) fn build_project_source_data(
                     "Failed to read {}: {error}. It stays in the graph without its imports.",
                     path.display()
                 );
-                FileData::default()
+                ParsedFile::default()
             }
         };
 
@@ -52,11 +48,11 @@ pub(super) fn build_project_source_data(
     Ok(project_data)
 }
 
-fn process_file(root: &Path, relative_path: &Path) -> io::Result<FileData> {
+fn process_file(root: &Path, relative_path: &Path) -> io::Result<ParsedFile> {
     let absolute_path = root.join(relative_path);
     let source = std::fs::read_to_string(absolute_path)?;
 
-    Ok(process_source(&source, relative_path))
+    Ok(parse_dependencies(&source, relative_path))
 }
 
 #[cfg(test)]
@@ -101,7 +97,6 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
-        assert_eq!(project_data.folders, vec![PathBuf::from("src")]);
     }
 
     #[test]
@@ -121,7 +116,7 @@ mod tests {
 
         assert_eq!(
             project_data.files.get(Path::new("src/bad.ts")),
-            Some(&FileData::default())
+            Some(&ParsedFile::default())
         );
         assert_eq!(
             project_data.files[Path::new("src/main.ts")]

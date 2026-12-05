@@ -4,10 +4,10 @@ use oxc_resolver::{ResolveOptions, Resolver};
 
 use crate::dependencies::{
     classify_specifier::{SpecifierForm, classify_specifier},
-    is_excluded::has_excluded_component,
+    is_excluded::{has_excluded_component, nested_root_containing},
     lexical_target::lexical_target,
-    process_source::{Dependency, is_source_file},
-    project_source::ProjectSourceData,
+    parse_dependencies::{Dependency, is_source_file},
+    project_source::ProjectSources,
 };
 
 /// One relative dependency of a project file: an edge of the graph.
@@ -33,7 +33,9 @@ pub struct ResolvedTarget {
 }
 
 /// A relative import that leaves the project being analysed. It is not a
-/// graph edge and takes no part in namespace analysis.
+/// graph edge and takes no part in namespace analysis. Callers present it as
+/// a scope warning; the name states the fact, because `dependencies/` knows
+/// nothing about warnings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutOfScopeImport {
     pub source: PathBuf,
@@ -116,7 +118,7 @@ pub(super) fn resolve_file_dependencies(
     root: &Path,
     source_path: &Path,
     dependencies: &[Dependency],
-    exclusions: &[&str],
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
 ) -> FileResolution {
     let resolver = create_resolver();
@@ -132,8 +134,8 @@ pub(super) fn resolve_file_dependencies(
 
 pub(super) fn resolve_dependencies(
     root: &Path,
-    project_data: &ProjectSourceData,
-    exclusions: &[&str],
+    project_data: &ProjectSources,
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
 ) -> ProjectResolution {
     let resolver = create_resolver();
@@ -163,7 +165,7 @@ fn resolve_dependencies_for_file(
     root: &Path,
     source_path: &Path,
     dependencies: &[Dependency],
-    exclusions: &[&str],
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
     resolver: &Resolver,
 ) -> FileResolution {
@@ -306,10 +308,8 @@ fn resolve_dependencies_for_file(
 }
 
 fn excluded_reason(relative_path: &Path, excluded_paths: &[PathBuf]) -> Option<OutOfScopeReason> {
-    excluded_paths
-        .iter()
-        .find(|excluded| relative_path.starts_with(excluded))
-        .map(|excluded| OutOfScopeReason::ExcludedPath(excluded.clone()))
+    nested_root_containing(relative_path, excluded_paths)
+        .map(|root| OutOfScopeReason::ExcludedPath(root.clone()))
 }
 
 fn has_known_non_source_extension(specifier: &str) -> bool {
@@ -327,11 +327,11 @@ fn has_known_non_source_extension(specifier: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use crate::dependencies::{
         SourceLocation, SourcePosition,
-        process_source::{DependencyKind, FileData, SourceExcerpt},
+        parse_dependencies::{DependencyKind, ParsedFile, SourceExcerpt},
     };
 
     use super::*;
@@ -360,7 +360,7 @@ mod tests {
         }
     }
 
-    fn create_project_source_data(root: &Path) -> ProjectSourceData {
+    fn create_project_source_data(root: &Path) -> ProjectSources {
         let src = root.join("src");
 
         std::fs::create_dir_all(src.join("utils")).unwrap();
@@ -370,11 +370,11 @@ mod tests {
         std::fs::write(src.join("utils/date.ts"), "").unwrap();
         std::fs::write(src.join("components/Button.tsx"), "").unwrap();
 
-        let mut files = HashMap::new();
+        let mut files = BTreeMap::new();
 
         files.insert(
             PathBuf::from("src/main.ts"),
-            FileData {
+            ParsedFile {
                 dependencies: vec![
                     create_dependency("./utils/date"),
                     create_dependency("./components/Button"),
@@ -383,17 +383,14 @@ mod tests {
             },
         );
 
-        files.insert(PathBuf::from("src/utils/date.ts"), FileData::default());
+        files.insert(PathBuf::from("src/utils/date.ts"), ParsedFile::default());
 
         files.insert(
             PathBuf::from("src/components/Button.tsx"),
-            FileData::default(),
+            ParsedFile::default(),
         );
 
-        ProjectSourceData {
-            files,
-            folders: vec![],
-        }
+        ProjectSources { files }
     }
 
     fn resolve(
@@ -409,7 +406,7 @@ mod tests {
         root: &Path,
         source: &str,
         specifiers: &[&str],
-        exclusions: &[&str],
+        exclusions: &[String],
         excluded_paths: &[&str],
     ) -> FileResolution {
         let dependencies: Vec<_> = specifiers.iter().map(|s| create_dependency(s)).collect();
@@ -524,7 +521,7 @@ mod tests {
 
         project_data.files.insert(
             PathBuf::from("src/main.ts"),
-            FileData {
+            ParsedFile {
                 dependencies: vec![create_dependency("vue")],
             },
         );
@@ -597,7 +594,7 @@ mod tests {
 
         project_data.files.insert(
             PathBuf::from("src/main.ts"),
-            FileData {
+            ParsedFile {
                 dependencies: vec![
                     create_dependency("./missing"),
                     create_dependency("./missing.js"),
@@ -919,7 +916,7 @@ mod tests {
                 "./fixture",
                 "./utils/date",
             ],
-            &["generated", "fixture.ts"],
+            &["generated", "fixture.ts"].map(String::from),
             &[],
         );
 
@@ -953,7 +950,7 @@ mod tests {
                 // Leaving the root is a scope warning, checked first.
                 "../../generated/missing",
             ],
-            &["generated"],
+            &["generated"].map(String::from),
             &[],
         );
 
@@ -982,7 +979,7 @@ mod tests {
             &root,
             "src/main.ts",
             &["./utils/date", "./missing"],
-            &["build"],
+            &["build"].map(String::from),
             &[],
         );
 
@@ -1008,7 +1005,7 @@ mod tests {
             root,
             "src/main.ts",
             &["../packages/child/dist/x", "../packages/child/dist/missing"],
-            &["dist"],
+            &["dist"].map(String::from),
             &["packages/child"],
         );
 

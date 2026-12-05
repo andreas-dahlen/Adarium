@@ -40,9 +40,7 @@ pub(super) fn find_requested_project(
     state: &ApiState,
     project_id: &str,
 ) -> Result<DiscoveredProject, ApiFailure> {
-    let exclusions: Vec<&str> = state.exclusions.iter().map(String::as_str).collect();
-
-    let projects = discover_projects(&state.root, &exclusions)
+    let projects = discover_projects(&state.root, &state.exclusions)
         .map_err(|error| internal_error(error.to_string()))?;
 
     find_project(&state.root, &projects, project_id)

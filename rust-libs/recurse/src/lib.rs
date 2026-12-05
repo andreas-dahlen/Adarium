@@ -41,7 +41,18 @@ fn load_node(
         return discovery;
     };
 
-    if current.is_file() {
+    // `symlink_metadata` doesn't follow symlinks, so a symlink is seen as
+    // one and skipped. Following them could loop or leave the root.
+    let Ok(metadata) = fs::symlink_metadata(current) else {
+        return discovery;
+    };
+    let file_type = metadata.file_type();
+
+    if file_type.is_symlink() {
+        return discovery;
+    }
+
+    if file_type.is_file() {
         if let Some(name) = name.to_str()
             && file_names.contains(&name)
             && let Ok(relative) = current.strip_prefix(root)
@@ -56,7 +67,7 @@ fn load_node(
         return discovery;
     }
 
-    if !current.is_dir() {
+    if !file_type.is_dir() {
         return discovery;
     }
 
@@ -96,6 +107,10 @@ fn load_node(
     discovery
 }
 
+/// Finds the files named in `file_names` and the folders named in
+/// `folder_names` under `root`, skipping folders named in `excluded_folders`.
+/// Paths are relative to `root`. Symlinks are not followed: a symlinked file
+/// or folder is neither matched nor searched.
 pub fn discover(
     root: &Path,
     file_names: &[&str],
@@ -230,5 +245,37 @@ mod tests {
         let result = discover(&root, &["Cargo.toml"], &["src"], &[]);
 
         assert!(result.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_symlinks() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempdir().unwrap();
+
+        fs::create_dir_all(root.join("src/real")).unwrap();
+        fs::write(root.join("depend.json"), "").unwrap();
+        fs::write(root.join("src/real/depend.json"), "").unwrap();
+        fs::write(outside.path().join("depend.json"), "").unwrap();
+        std::os::unix::fs::symlink("real/depend.json", root.join("src/file-link.json")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("src/link")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("src/outside")).unwrap();
+        // Back to the root: followed, it would repeat until the OS gives up.
+        std::os::unix::fs::symlink("..", root.join("src/loop")).unwrap();
+
+        let discovery = discover(root, &["depend.json", "file-link.json"], &["real"], &[]).unwrap();
+
+        let mut found = discovery.files["depend.json"].clone();
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                PathBuf::from("depend.json"),
+                PathBuf::from("src/real/depend.json")
+            ]
+        );
+        assert!(!discovery.files.contains_key("file-link.json"));
+        assert_eq!(discovery.folders["real"], vec![PathBuf::from("src/real")]);
     }
 }

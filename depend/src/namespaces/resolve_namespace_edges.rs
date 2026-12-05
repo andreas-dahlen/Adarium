@@ -5,17 +5,17 @@ use crate::{
     namespaces::resolve_memberships::NamespaceMembership,
 };
 
-pub struct NamespaceDependencyEdge {
+pub struct NamespaceEdge {
     pub source: PathBuf,
     pub dependency: Dependency,
     pub source_namespaces: NamespaceMembership,
     pub dependency_namespaces: NamespaceMembership,
 }
 
-pub(super) fn resolve_dependencies(
+pub(super) fn resolve_namespace_edges(
     edges: &[DependencyEdge],
     namespace_files: &HashMap<PathBuf, NamespaceMembership>,
-) -> Vec<NamespaceDependencyEdge> {
+) -> Vec<NamespaceEdge> {
     let mut dependency_edges = Vec::new();
 
     for edge in edges {
@@ -33,7 +33,7 @@ pub(super) fn resolve_dependencies(
             .cloned()
             .unwrap_or_default();
 
-        dependency_edges.push(NamespaceDependencyEdge {
+        dependency_edges.push(NamespaceEdge {
             source: edge.source.clone(),
             dependency: edge.dependency.clone(),
             source_namespaces: source_namespace,
@@ -49,7 +49,7 @@ mod tests {
     use super::*;
 
     use crate::{
-        config::NamespacePattern,
+        config::NamespaceDeclaration,
         dependencies::{
             DependencyKind, ResolvedTarget, SourceExcerpt, SourceLocation, SourcePosition,
         },
@@ -88,19 +88,19 @@ mod tests {
     #[test]
     fn unresolved_dependencies_have_no_namespace() {
         // `src/**` would match any path synthesized under `src/`.
-        let folders = vec![NamespacePattern {
+        let folders = vec![NamespaceDeclaration {
             namespace: "app".to_owned(),
             patterns: vec!["src/**".to_owned()],
         }];
         let file_paths = vec![PathBuf::from("src/main.ts"), PathBuf::from("src/utils.ts")];
         let memberships = resolve_memberships(&folders, &[], &file_paths).unwrap();
 
-        let edges = resolve_dependencies(
+        let edges = resolve_namespace_edges(
             &[
                 edge("src/main.ts", None),
                 edge("src/main.ts", Some("src/utils.ts")),
             ],
-            &memberships.files,
+            &memberships,
         );
 
         assert!(edges[0].dependency_namespaces.is_none());

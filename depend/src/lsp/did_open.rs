@@ -1,7 +1,4 @@
-use crate::{
-    lsp::publish::publish_violations,
-    project::{analyze_project_file, owns_path},
-};
+use crate::{lsp::publish_diagnostics::publish_diagnostics, project::owns_path};
 
 use super::Backend;
 
@@ -26,6 +23,19 @@ impl Backend {
             return;
         };
 
+        // A document opened through a symlink is analysed as its real file,
+        // like the CLI, whose walk skips symlinks (`docs/design.md`, *Commands
+        // › lsp*). Diagnostics still go to `uri`, the document the editor
+        // opened. A path that can't be resolved (e.g. no longer on disk) is
+        // used as it is.
+        let absolute_path = std::fs::canonicalize(&absolute_path).unwrap_or_else(|error| {
+            log::debug!(
+                "Could not resolve {}: {error}; analysing it as it is.",
+                absolute_path.display()
+            );
+            absolute_path.into_owned()
+        });
+
         let projects = self.projects.read().await;
 
         let Some(project) = projects
@@ -39,23 +49,25 @@ impl Backend {
             return;
         };
 
-        let exclusions: Vec<&str> = self.exclusions.iter().map(String::as_str).collect();
-
-        let analysis = match analyze_project_file(
+        // The project's analysis of this document's text; this method
+        // then publishes it.
+        let analysis = match crate::project::analyze_document(
             &project.root,
             relative_path,
             text,
             &project.config,
-            &exclusions,
+            &self.exclusions,
             &project.nested_roots,
         ) {
             Ok(analysis) => analysis,
+            // Logged only: the cause is the project's startup config (its globs), which
+            // `handle_initialized` already reported once; a message per open/save would repeat it.
             Err(error) => {
                 log::error!("Failed to analyze document: {error}");
                 return;
             }
         };
 
-        publish_violations(&self.client, uri, &analysis, version).await;
+        publish_diagnostics(&self.client, uri, &analysis, version).await;
     }
 }

@@ -7,6 +7,10 @@ const projectRoot = path.resolve(import.meta.dirname)
 const fromRoot = (relativePath: string) =>
   path.resolve(projectRoot, relativePath)
 
+// Set by `just dev-frontend` to the port `just dev-api` serves on. Unset: no
+// proxy, so `/api` isn't reachable from the dev server.
+const apiPort = process.env.DEPEND_API_PORT
+
 export default defineConfig({
   base: './',
 
@@ -15,6 +19,19 @@ export default defineConfig({
   },
 
   plugins: [solid()],
+
+  server: {
+    proxy: apiPort
+      ? {
+          '/api': {
+            // config-server binds 127.0.0.1 only; `localhost` may resolve to ::1.
+            target: `http://127.0.0.1:${apiPort}`,
+            // Forward the server's own Host, not the dev server's.
+            changeOrigin: true,
+          },
+        }
+      : undefined,
+  },
 
   build: {
     outDir: '../staging',

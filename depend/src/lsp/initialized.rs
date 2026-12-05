@@ -1,14 +1,11 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
-use rayon::prelude::*;
-use tower_lsp_server::ls_types::{InitializedParams, Uri};
+use tower_lsp_server::ls_types::{InitializedParams, MessageType, Uri};
 
 use crate::{
-    lsp::{Backend, publish::publish_violations},
-    project::{ProjectAnalysis, analyze_project},
+    lsp::{Backend, publish_diagnostics::publish_diagnostics},
+    project::{ProjectAnalysis, analyze_projects},
 };
-
-type AnalysisResult = Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>;
 
 impl Backend {
     pub(super) async fn handle_initialized(&self, _: InitializedParams) {
@@ -24,23 +21,16 @@ impl Backend {
         let exclusions = self.exclusions.clone();
 
         // Whole-project analysis is blocking filesystem and CPU work, so it runs
-        // off the async runtime, with projects analysed in parallel by Rayon.
+        // off the async runtime (`analyze_projects` runs projects in parallel).
         let results = tokio::task::spawn_blocking(move || {
-            let exclusions: Vec<&str> = exclusions.iter().map(String::as_str).collect();
+            let results = analyze_projects(&project_roots, &exclusions);
 
-            let analyze = |(project_root, nested_roots): &(PathBuf, Vec<PathBuf>)| -> (PathBuf, AnalysisResult) {
-                log::debug!("Analyzing project: {:?}", project_root);
-                (
-                    project_root.clone(),
-                    analyze_project(project_root, &exclusions, nested_roots),
-                )
-            };
-
-            if project_roots.len() == 1 {
-                vec![analyze(&project_roots[0])]
-            } else {
-                project_roots.par_iter().map(analyze).collect::<Vec<_>>()
-            }
+            // Results are in input order: pair each with its project root.
+            project_roots
+                .into_iter()
+                .map(|(project_root, _)| project_root)
+                .zip(results)
+                .collect::<Vec<_>>()
         })
         .await;
 
@@ -48,6 +38,12 @@ impl Backend {
             Ok(results) => results,
             Err(error) => {
                 log::error!("Project analysis task failed: {error}");
+                self.client
+                    .show_message(
+                        MessageType::ERROR,
+                        format!("Depend analysis error: {error}"),
+                    )
+                    .await;
                 return;
             }
         };
@@ -57,6 +53,15 @@ impl Backend {
                 Ok(analysis) => analysis,
                 Err(error) => {
                     log::error!("Failed to analyze project {:?}: {error}", project_root);
+                    self.client
+                        .show_message(
+                            MessageType::ERROR,
+                            format!(
+                                "Depend analysis error in {}: {error}",
+                                project_root.display()
+                            ),
+                        )
+                        .await;
                     continue;
                 }
             };
@@ -93,7 +98,7 @@ impl Backend {
                     continue;
                 };
 
-                publish_violations(&self.client, uri, &file_analysis, None).await;
+                publish_diagnostics(&self.client, uri, &file_analysis, None).await;
             }
         }
     }

@@ -1,28 +1,15 @@
-## Usage
+# depend-frontend
 
-```bash
-$ npm install # or pnpm install or yarn install
-```
+The web frontend of `depend config-server` (Solid, Vite). It talks to the backend only through the JSON API under `/api`, specified in [`../docs/config-server-api.md`](../docs/config-server-api.md).
 
-### Learn more on the [Solid Website](https://solidjs.com) and come chat with us on our [Discord](https://discord.com/invite/solidjs)
+Use pnpm. From this directory:
 
-## Available Scripts
+| Script | What it does |
+|---|---|
+| `pnpm run dev` | Vite dev server with HMR. When `DEPEND_API_PORT` is set, it proxies `/api` to `http://127.0.0.1:$DEPEND_API_PORT`; otherwise the API isn't reachable from it. `just dev-frontend` sets it, and `just dev-api` starts the server on that port. |
+| `pnpm run build` | Type-checks, then builds into `../staging/`, which debug builds of `depend config-server` serve directly. |
+| `pnpm run type` | Type-checks only. |
+| `pnpm run test` | Vitest. |
+| `pnpm run lint` | oxlint, ESLint and Stylelint. |
 
-In the project directory, you can run:
-
-### `npm run dev`
-
-Runs the app in the development mode.<br>
-Open [http://localhost:5173](http://localhost:5173) to view it in the browser.
-
-### `npm run build`
-
-Builds the app for production to the `dist` folder.<br>
-It correctly bundles Solid in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.<br>
-Your app is ready to be deployed!
-
-## Deployment
-
-Learn more about deploying your application with the [documentations](https://vite.dev/guide/static-deploy.html)
+The usual entry points are the Justfile recipes (`just dev-frontend`, `just build-frontend`, `just dist`), described with the packaging rules in [`../CLAUDE.md`](../CLAUDE.md), *Build and packaging*.

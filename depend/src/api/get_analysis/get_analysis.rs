@@ -7,18 +7,14 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use super::project_id::{find_project, path_to_id, project_name};
-use crate::api::api_returns::{
-    ApiError, ApiFailure, ApiProjectFailure, bad_request, internal_error, not_found,
-};
+use super::project_id::{path_to_id, project_name};
+use crate::api::api_returns::{ApiFailure, ApiProjectFailure, internal_error};
 use crate::api::api_router::ApiState;
 use crate::api::project_query::{ApiProjectQuery, find_requested_project, project_id_from};
 use crate::project::{
-    DiscoveredProject, ProjectReport, analyze_project_report, discover_projects,
-    resolve_folder_memberships,
+    DiscoveredProject, ProjectReport, analyze_project_report, resolve_folder_memberships,
 };
 use crate::violations::describe_violation;
 use build_tree::{EntryKind, NodeIndex, build_tree, tree_node};
@@ -47,13 +43,6 @@ pub(super) struct ApiAnalysis {
     scope_warnings: Vec<ApiScopeWarning>,
     specifier_warnings: Vec<ApiSpecifierWarning>,
 }
-
-// #[derive(Debug, Serialize)]
-// #[serde(rename_all = "camelCase")]
-// pub(super) struct ApiProjectFailure {
-//     project_id: String,
-//     error: String,
-// }
 
 #[derive(Debug, Serialize)]
 #[serde(
@@ -179,9 +168,7 @@ pub(super) async fn get_analysis(
 fn analysis_result(state: &ApiState, project_id: String) -> Result<ApiAnalysisResult, ApiFailure> {
     let project = find_requested_project(state, &project_id)?;
 
-    let exclusions: Vec<&str> = state.exclusions.iter().map(String::as_str).collect();
-
-    let analysis = analyze_project_report(&project.root, &exclusions, &project.nested_roots)
+    let analysis = analyze_project_report(&project.root, &state.exclusions, &project.nested_roots)
         .and_then(|report| build_analysis(&project, project_id.clone(), &report));
 
     match analysis {
@@ -255,7 +242,7 @@ fn build_analysis(
             |violation| (&violation.source, &violation.dependency),
             |edge_id, violation| ApiViolation {
                 edge_id,
-                kind: describe_violation(violation).code,
+                kind: describe_violation(violation).kind,
             },
         ),
         specifier_warnings: link_to_edges(
@@ -271,24 +258,6 @@ fn build_analysis(
         project_id,
     })
 }
-
-// Error responses.
-
-// fn bad_request(message: &str) -> ApiFailure {
-//     (StatusCode::BAD_REQUEST, Json(ApiError::new(message)))
-// }
-
-// fn not_found(message: &str) -> ApiFailure {
-//     (StatusCode::NOT_FOUND, Json(ApiError::new(message)))
-// }
-
-// fn internal_error(message: String) -> ApiFailure {
-//     log::error!("GET /api/analysis failed: {message}");
-//     (
-//         StatusCode::INTERNAL_SERVER_ERROR,
-//         Json(ApiError::new(message)),
-//     )
-// }
 
 #[cfg(test)]
 mod tests {
@@ -913,5 +882,48 @@ mod tests {
         let response = request(api_router(state), "POST", "/analysis?project=.").await;
 
         assert_eq!(response.status, 405);
+    }
+
+    /// Directory names that differ only in bytes that aren't valid UTF-8 get
+    /// distinct, percent-encoded ids (`docs/config-server-api.md` §1), and
+    /// edges name their source by the same id.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn non_utf8_names_get_distinct_percent_encoded_ids() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write(root, "src/ok/b.ts", "export const b = 1;\n");
+        for name in [&b"bad\xff"[..], b"bad\xfe"] {
+            let dir = root.join("src").join(OsStr::from_bytes(name));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("x.ts"), "import { b } from '../ok/b';\n").unwrap();
+        }
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        let ids = node_ids(&body);
+        let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate node ids: {ids:?}");
+        for id in [
+            "src/bad%FE",
+            "src/bad%FE/x.ts",
+            "src/bad%FF",
+            "src/bad%FF/x.ts",
+        ] {
+            assert!(ids.contains(&id), "{id} missing from {ids:?}");
+        }
+
+        let sources: std::collections::BTreeSet<_> = body["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edge| edge["sourceId"].as_str().unwrap())
+            .collect();
+        assert!(sources.contains("src/bad%FE/x.ts"), "{sources:?}");
+        assert!(sources.contains("src/bad%FF/x.ts"), "{sources:?}");
     }
 }

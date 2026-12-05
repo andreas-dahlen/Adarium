@@ -9,7 +9,7 @@ pub(super) fn print_violation(violation: &Violation) {
     let description = describe_violation(violation);
 
     print_diagnostic(
-        description.code,
+        description.kind,
         &description.message,
         &violation.source,
         &violation.dependency,

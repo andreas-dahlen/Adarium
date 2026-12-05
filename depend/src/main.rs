@@ -1,5 +1,7 @@
 #[path = "api/api.rs"]
 mod api;
+#[path = "args/args.rs"]
+mod args;
 #[path = "cli/cli.rs"]
 mod cli;
 #[path = "config/config.rs"]
@@ -8,8 +10,6 @@ mod config;
 mod config_server;
 #[path = "dependencies/dependencies.rs"]
 mod dependencies;
-#[path = "graphviz/graphviz.rs"]
-mod graphviz;
 #[path = "lsp/lsp.rs"]
 mod lsp;
 #[path = "namespaces/namespaces.rs"]
@@ -23,24 +23,21 @@ mod test_http;
 #[path = "violations/violations.rs"]
 mod violations;
 
-use rayon::prelude::*;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::cli::handle_cli;
+use crate::cli::print_analysis;
 
-use crate::config::process_args;
-use crate::dependencies::create_dependency_graph;
-use crate::graphviz::build_graphviz;
+use crate::args::{Command, parse_args};
 use crate::project::{
-    DiscoveredProject, InitOutcome, ProjectAnalysis, analyze_project, discover_projects,
-    init_project,
+    InitOutcome, ProjectAnalysis, analyze_projects, discover_projects, init_project,
 };
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    let config = match process_args(&args) {
+    let config = match parse_args(&args) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("Invalid arguments: {error}");
@@ -52,25 +49,16 @@ async fn main() -> std::process::ExitCode {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(log_level)).init();
 
-    let exclusions: Vec<&str> = config.exclusions.iter().map(String::as_str).collect();
+    let exclusions = config.exclusions;
 
     let root = config.root;
     let command = config.command;
     let port = config.port;
 
     let result: Result<ExitCode, Box<dyn std::error::Error + Send + Sync>> = async {
-        match command.as_str() {
-            "build-graph" => {
-                let _graph = create_dependency_graph(&root, &exclusions, &[])?;
-                // Export or otherwise output the graph
-                Ok(std::process::ExitCode::SUCCESS)
-            }
-            "build-graphviz" => {
-                let graph = create_dependency_graph(&root, &exclusions, &[])?;
-                build_graphviz(&root, &graph)?;
-                Ok(std::process::ExitCode::SUCCESS)
-            }
-            "init" => match init_project(&root, &exclusions)? {
+        // Exhaustive: every `Command` is handled here.
+        match command {
+            Command::Init => match init_project(&root, &exclusions)? {
                 InitOutcome::Created {
                     config_path,
                     files,
@@ -90,42 +78,29 @@ async fn main() -> std::process::ExitCode {
                     Ok(std::process::ExitCode::FAILURE)
                 }
             },
-            "analyze-rules" => {
-                let projects = discover_projects(&root, &exclusions)?;
+            Command::AnalyzeRules => {
+                let projects: Vec<(PathBuf, Vec<PathBuf>)> = discover_projects(&root, &exclusions)?
+                    .into_iter()
+                    .map(|project| (project.root, project.nested_roots))
+                    .collect();
 
-                let analyze = |project: &DiscoveredProject| {
-                    analyze_project(&project.root, &exclusions, &project.nested_roots)
-                };
-
-                let results: Vec<_> = if projects.len() == 1 {
-                    vec![analyze(&projects[0])]
-                } else {
-                    projects.par_iter().map(analyze).collect()
-                };
+                let results = analyze_projects(&projects, &exclusions);
 
                 let mut analysis = ProjectAnalysis::default();
                 let mut analysis_failed = false;
 
-                for (project, result) in projects.iter().zip(results) {
+                for ((project_root, _), result) in projects.iter().zip(results) {
                     match result {
-                        Ok(mut project_analysis) => {
-                            analysis.violations.append(&mut project_analysis.violations);
-                            analysis
-                                .scope_warnings
-                                .append(&mut project_analysis.scope_warnings);
-                            analysis
-                                .specifier_warnings
-                                .append(&mut project_analysis.specifier_warnings);
-                        }
+                        Ok(mut project_analysis) => analysis.append(&mut project_analysis),
                         Err(error) => {
-                            log::error!("Failed to analyze project {:?}: {error}", project.root);
+                            log::error!("Failed to analyze project {:?}: {error}", project_root);
                             analysis_failed = true;
                         }
                     }
                 }
 
                 // Only rule violations decide the exit code; warnings never do.
-                let has_violations = handle_cli(&analysis)?;
+                let has_violations = print_analysis(&analysis);
 
                 if has_violations || analysis_failed {
                     Ok(std::process::ExitCode::FAILURE)
@@ -133,34 +108,25 @@ async fn main() -> std::process::ExitCode {
                     Ok(std::process::ExitCode::SUCCESS)
                 }
             }
-            "lsp" => {
-                lsp::lsp_start(&root, &exclusions).await;
+            Command::Lsp => {
+                lsp::serve_lsp(&root, &exclusions).await;
 
                 Ok(ExitCode::SUCCESS)
             }
-            "config-server" => {
+            // One startup path: `config` is `config-server` that also opens
+            // the browser.
+            Command::ConfigServer | Command::Config => {
+                let open_browser = command == Command::Config;
                 config_server::serve_config_server(
                     port,
-                    false,
+                    open_browser,
                     root.clone(),
-                    config.exclusions.clone(),
+                    exclusions.clone(),
                 )
                 .await?;
 
                 Ok(ExitCode::SUCCESS)
             }
-            "config" => {
-                config_server::serve_config_server(
-                    port,
-                    true,
-                    root.clone(),
-                    config.exclusions.clone(),
-                )
-                .await?;
-
-                Ok(ExitCode::SUCCESS)
-            }
-            _ => Err(format!("Unknown command: {command}").into()),
         }
     }
     .await;

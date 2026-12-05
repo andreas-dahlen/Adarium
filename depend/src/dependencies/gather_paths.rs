@@ -2,26 +2,24 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::dependencies::is_excluded::has_excluded_component;
+use crate::dependencies::is_excluded::{has_excluded_component, nested_root_containing};
 
 #[derive(Debug)]
-pub struct ProjectPaths {
-    pub files: Vec<PathBuf>,
-    pub folders: Vec<PathBuf>,
+pub(super) struct ProjectPaths {
+    pub(super) files: Vec<PathBuf>,
 }
 
-//add traversal stop integration and exclusions... add file ending analysis to sort relevancy...
+/// Every file under `root`, relative to it, except excluded ones. Symlinks
+/// are not followed: a symlinked file or directory is skipped (imports
+/// through a symlink are resolved to their real target by the resolver).
 pub(super) fn gather_paths(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
 ) -> io::Result<ProjectPaths> {
     let entries = fs::read_dir(root)?;
 
-    let mut paths = ProjectPaths {
-        files: Vec::new(),
-        folders: Vec::new(),
-    };
+    let mut paths = ProjectPaths { files: Vec::new() };
 
     for entry in entries {
         let entry = match entry {
@@ -41,29 +39,39 @@ pub(super) fn gather_paths(
         current: &Path,
         root: &Path,
         paths: &mut ProjectPaths,
-        exclusions: &[&str],
+        exclusions: &[String],
         excluded_paths: &[PathBuf],
     ) {
         if current.strip_prefix(root).is_ok_and(|relative| {
             has_excluded_component(relative, exclusions)
-                || excluded_paths.iter().any(|path| path == relative)
+                || nested_root_containing(relative, excluded_paths).is_some()
         }) {
             return;
         }
 
-        if current.is_file() {
+        // `symlink_metadata` doesn't follow symlinks, so a symlink is seen
+        // as one and skipped. Following them could loop or leave the root.
+        let file_type = match fs::symlink_metadata(current) {
+            Ok(metadata) => metadata.file_type(),
+            Err(error) => {
+                log::warn!("Failed to read metadata of {}: {error}", current.display());
+                return;
+            }
+        };
+
+        if file_type.is_symlink() {
+            return;
+        }
+
+        if file_type.is_file() {
             if let Ok(relative) = current.strip_prefix(root) {
                 paths.files.push(relative.to_path_buf());
             }
             return;
         }
 
-        if !current.is_dir() {
+        if !file_type.is_dir() {
             return;
-        }
-
-        if let Ok(relative) = current.strip_prefix(root) {
-            paths.folders.push(relative.to_path_buf());
         }
 
         let entries = match fs::read_dir(current) {
@@ -104,7 +112,6 @@ mod tests {
         let mut paths = gather_paths(root, &[], &[])?;
 
         paths.files.sort();
-        paths.folders.sort();
 
         Ok(paths)
     }
@@ -131,15 +138,6 @@ mod tests {
                 PathBuf::from("utils/date.ts"),
             ]
         );
-
-        assert_eq!(
-            paths.folders,
-            vec![
-                PathBuf::from("src"),
-                PathBuf::from("src/components"),
-                PathBuf::from("utils"),
-            ]
-        );
     }
 
     #[test]
@@ -149,7 +147,6 @@ mod tests {
         let paths = gather_sorted(temp.path()).unwrap();
 
         assert!(paths.files.is_empty());
-        assert!(paths.folders.is_empty());
     }
 
     #[test]
@@ -162,7 +159,7 @@ mod tests {
         fs::write(root.join("src/target/generated.rs"), "").unwrap();
         fs::write(root.join("src/target.txt"), "").unwrap();
 
-        let exclusions = vec!["target"];
+        let exclusions = ["target"].map(String::from);
         let paths = gather_paths(root, &exclusions, &[]).unwrap();
 
         assert_eq!(
@@ -172,7 +169,6 @@ mod tests {
                 PathBuf::from("src/main.rs"),
             ]
         );
-        assert_eq!(paths.folders, vec![PathBuf::from("src")]);
     }
 
     #[test]
@@ -187,16 +183,43 @@ mod tests {
 
         let mut paths = gather_paths(root, &[], &[PathBuf::from("packages/child")]).unwrap();
         paths.files.sort();
-        paths.folders.sort();
 
         assert_eq!(paths.files, vec![PathBuf::from("other/child/b.ts")]);
-        assert_eq!(
-            paths.folders,
-            vec![
-                PathBuf::from("other"),
-                PathBuf::from("other/child"),
-                PathBuf::from("packages"),
-            ]
-        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinked_files_and_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+
+        fs::create_dir_all(root.join("src/real")).unwrap();
+        fs::write(root.join("src/real/a.ts"), "").unwrap();
+        fs::write(outside.path().join("o.ts"), "").unwrap();
+        std::os::unix::fs::symlink("real/a.ts", root.join("src/link.ts")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("src/linkdir")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("src/outside")).unwrap();
+
+        let paths = gather_sorted(root).unwrap();
+
+        assert_eq!(paths.files, vec![PathBuf::from("src/real/a.ts")]);
+    }
+
+    /// A symlink back to an ancestor would otherwise be walked until the OS
+    /// stops resolving the path.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_is_not_walked() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        fs::create_dir_all(root.join("src/real")).unwrap();
+        fs::write(root.join("src/real/a.ts"), "").unwrap();
+        std::os::unix::fs::symlink("..", root.join("src/loop")).unwrap();
+
+        let paths = gather_sorted(root).unwrap();
+
+        assert_eq!(paths.files, vec![PathBuf::from("src/real/a.ts")]);
     }
 }

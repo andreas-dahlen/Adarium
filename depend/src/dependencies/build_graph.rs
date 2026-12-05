@@ -1,15 +1,18 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use crate::dependencies::{
-    project_source::ProjectSourceData,
+    project_source::ProjectSources,
     resolve_dependencies::{DependencyEdge, OutOfScopeImport},
 };
 
+/// Ordered: `edges` and `out_of_scope` by source path, then by position in
+/// the source file; `nodes` by path, followed by any targets the walk missed.
+/// The CLI's output order depends on this (`docs/design.md`, *Diagnostics
+/// Output*).
 #[derive(Debug)]
 pub struct DependencyGraph {
     pub nodes: Vec<PathBuf>,
     pub edges: Vec<DependencyEdge>,
-    pub folders: Vec<PathBuf>,
     /// Imports that leave the project. They are not edges.
     pub out_of_scope: Vec<OutOfScopeImport>,
 }
@@ -20,7 +23,7 @@ pub struct DependencyGraph {
 /// that could not be listed) is an in-scope file. It becomes a node without
 /// imports, so it is classified by its path like any other file.
 pub(super) fn build_graph(
-    project_data: &ProjectSourceData,
+    project_data: &ProjectSources,
     edges: Vec<DependencyEdge>,
     out_of_scope: Vec<OutOfScopeImport>,
 ) -> DependencyGraph {
@@ -40,20 +43,19 @@ pub(super) fn build_graph(
     DependencyGraph {
         nodes,
         edges,
-        folders: project_data.folders.clone(),
         out_of_scope,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use super::*;
     use crate::dependencies::{
         Dependency, SourceLocation, SourcePosition,
         classify_specifier::SpecifierForm,
-        process_source::{DependencyKind, FileData, SourceExcerpt},
+        parse_dependencies::{DependencyKind, ParsedFile, SourceExcerpt},
         resolve_dependencies::ResolvedTarget,
     };
 
@@ -90,18 +92,15 @@ mod tests {
 
     #[test]
     fn builds_graph_with_all_project_data_files_and_dependencies() {
-        let mut files = HashMap::new();
+        let mut files = BTreeMap::new();
 
-        files.insert(PathBuf::from("src/main.ts"), FileData::default());
+        files.insert(PathBuf::from("src/main.ts"), ParsedFile::default());
 
-        files.insert(PathBuf::from("src/utils.ts"), FileData::default());
+        files.insert(PathBuf::from("src/utils.ts"), ParsedFile::default());
 
-        files.insert(PathBuf::from("src/config.ts"), FileData::default());
+        files.insert(PathBuf::from("src/config.ts"), ParsedFile::default());
 
-        let project_data = ProjectSourceData {
-            files,
-            folders: vec![],
-        };
+        let project_data = ProjectSources { files };
 
         let source = PathBuf::from("src/main.ts");
 
@@ -127,14 +126,11 @@ mod tests {
 
     #[test]
     fn builds_graph_without_dependencies() {
-        let mut files = HashMap::new();
+        let mut files = BTreeMap::new();
 
-        files.insert(PathBuf::from("src/main.ts"), FileData::default());
+        files.insert(PathBuf::from("src/main.ts"), ParsedFile::default());
 
-        let project_data = ProjectSourceData {
-            files,
-            folders: vec![],
-        };
+        let project_data = ProjectSources { files };
 
         let graph = build_graph(&project_data, Vec::new(), Vec::new());
 
@@ -144,14 +140,11 @@ mod tests {
 
     #[test]
     fn adds_resolved_targets_missing_from_the_source_walk_as_nodes() {
-        let mut files = HashMap::new();
-        files.insert(PathBuf::from("src/main.ts"), FileData::default());
-        files.insert(PathBuf::from("src/utils.ts"), FileData::default());
+        let mut files = BTreeMap::new();
+        files.insert(PathBuf::from("src/main.ts"), ParsedFile::default());
+        files.insert(PathBuf::from("src/utils.ts"), ParsedFile::default());
 
-        let project_data = ProjectSourceData {
-            files,
-            folders: vec![],
-        };
+        let project_data = ProjectSources { files };
 
         let mut unresolved = create_edge("src/main.ts", "./missing", "unused");
         unresolved.target = None;

@@ -33,6 +33,8 @@ pub(super) fn build_tree<'a>(
 
 /// The nested project roots that are not inside another nested root.
 /// Discovery lists all of them, `packages/a/inner` as well as `packages/a`.
+/// Only the API tree needs this; if another caller does, it belongs on
+/// `DiscoveredProject`.
 fn outermost_roots(nested_roots: &[PathBuf]) -> Vec<&Path> {
     nested_roots
         .iter()

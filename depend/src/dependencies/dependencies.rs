@@ -1,9 +1,9 @@
 mod build_graph;
 mod classify_specifier;
+mod gather_paths;
 mod is_excluded;
 mod lexical_target;
-mod process_source;
-#[path = "project_source/project_source.rs"]
+mod parse_dependencies;
 mod project_source;
 mod resolve_dependencies;
 
@@ -14,18 +14,19 @@ pub use classify_specifier::SpecifierForm;
 pub use resolve_dependencies::ResolvedTarget;
 pub use resolve_dependencies::{DependencyEdge, OutOfScopeImport, OutOfScopeReason};
 
-pub use process_source::{Dependency, SourceLocation, SourcePosition};
+pub use parse_dependencies::{Dependency, SourceLocation, SourcePosition};
 #[cfg(test)]
-pub use process_source::{DependencyKind, SourceExcerpt};
+pub use parse_dependencies::{DependencyKind, SourceExcerpt};
 
 use std::path::{Path, PathBuf};
 
-use process_source::process_source;
+use parse_dependencies::parse_dependencies;
 use project_source::build_project_source_data;
 use resolve_dependencies::resolve_file_dependencies;
 
 use build_graph::build_graph;
 use is_excluded::has_excluded_component;
+pub use is_excluded::nested_root_containing;
 use resolve_dependencies::resolve_dependencies;
 
 /// `exclusions` are folder or file names skipped anywhere in the tree.
@@ -38,7 +39,7 @@ use resolve_dependencies::resolve_dependencies;
 /// Every resolved edge target is a node.
 pub fn create_dependency_graph(
     root: &Path,
-    exclusions: &[&str],
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
 ) -> Result<DependencyGraph, Box<dyn std::error::Error + Send + Sync>> {
     let project_data = build_project_source_data(root, exclusions, excluded_paths)?;
@@ -52,7 +53,7 @@ pub fn create_dependency_graph(
     ))
 }
 
-pub struct FileDependencies {
+pub struct FileGraph {
     pub source: PathBuf,
     /// The file's relative dependencies; each edge's `source` is `source`.
     pub edges: Vec<DependencyEdge>,
@@ -63,22 +64,22 @@ pub struct FileDependencies {
 /// Analyses one file from its in-memory `source`, with the same `exclusions`
 /// and `excluded_paths` as `create_dependency_graph`. A file that is itself
 /// excluded is outside the analysis and has no dependencies or warnings.
-pub fn create_file_dependency_graph_from_source(
+pub fn create_file_graph(
     root: &Path,
     relative_path: &Path,
     source: &str,
-    exclusions: &[&str],
+    exclusions: &[String],
     excluded_paths: &[PathBuf],
-) -> Result<FileDependencies, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<FileGraph, Box<dyn std::error::Error + Send + Sync>> {
     if has_excluded_component(relative_path, exclusions) {
-        return Ok(FileDependencies {
+        return Ok(FileGraph {
             source: relative_path.to_path_buf(),
             edges: Vec::new(),
             out_of_scope: Vec::new(),
         });
     }
 
-    let file_data = process_source(source, relative_path);
+    let file_data = parse_dependencies(source, relative_path);
 
     let resolution = resolve_file_dependencies(
         root,
@@ -88,7 +89,7 @@ pub fn create_file_dependency_graph_from_source(
         excluded_paths,
     );
 
-    Ok(FileDependencies {
+    Ok(FileGraph {
         source: relative_path.to_path_buf(),
         edges: resolution.edges,
         out_of_scope: resolution.out_of_scope,
@@ -101,6 +102,55 @@ mod tests {
 
     use super::*;
 
+    /// The CLI prints diagnostics in graph order, so it must not depend on
+    /// the order of the walk or of a hash map.
+    #[test]
+    fn the_graph_is_ordered_by_source_path_then_position() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(temp.path().join("outside.ts"), "").unwrap();
+        fs::write(root.join("src/t.ts"), "").unwrap();
+        fs::write(root.join("src/u.ts"), "").unwrap();
+
+        // Written in reverse order, each with two edges and one import that
+        // leaves the project.
+        let sources = ["f", "e", "d", "c", "b", "a"];
+        for name in sources {
+            fs::write(
+                root.join(format!("src/{name}.ts")),
+                "import './u';\nimport '../../outside';\nimport './t';\n",
+            )
+            .unwrap();
+        }
+
+        let graph = create_dependency_graph(&root, &[], &[]).unwrap();
+
+        let path = |name: &str| PathBuf::from(format!("src/{name}.ts"));
+        let edges: Vec<_> = graph
+            .edges
+            .iter()
+            .map(|edge| (edge.source.clone(), edge.dependency.specifier.as_str()))
+            .collect();
+        let expected_edges: Vec<_> = ["a", "b", "c", "d", "e", "f"]
+            .iter()
+            .flat_map(|name| [(path(name), "./u"), (path(name), "./t")])
+            .collect();
+        assert_eq!(edges, expected_edges);
+
+        let out_of_scope: Vec<_> = graph
+            .out_of_scope
+            .iter()
+            .map(|i| i.source.clone())
+            .collect();
+        assert_eq!(out_of_scope, ["a", "b", "c", "d", "e", "f"].map(path));
+
+        assert_eq!(
+            graph.nodes,
+            ["a", "b", "c", "d", "e", "f", "t", "u"].map(path)
+        );
+    }
+
     #[test]
     fn excluded_documents_have_no_dependencies_or_warnings() {
         let temp = tempfile::tempdir().unwrap();
@@ -110,11 +160,11 @@ mod tests {
 
         let source = "import { u } from \"../util\";\nimport { x } from \"../../../outside\";\n";
 
-        let excluded = create_file_dependency_graph_from_source(
+        let excluded = create_file_graph(
             root,
             Path::new("src/generated/api.ts"),
             source,
-            &["generated"],
+            &["generated"].map(String::from),
             &[],
         )
         .unwrap();
@@ -123,14 +173,8 @@ mod tests {
         assert!(excluded.out_of_scope.is_empty());
 
         // The same document is analysed when nothing excludes it.
-        let included = create_file_dependency_graph_from_source(
-            root,
-            Path::new("src/generated/api.ts"),
-            source,
-            &[],
-            &[],
-        )
-        .unwrap();
+        let included =
+            create_file_graph(root, Path::new("src/generated/api.ts"), source, &[], &[]).unwrap();
 
         assert_eq!(included.edges.len(), 1);
         assert_eq!(included.out_of_scope.len(), 1);
@@ -186,18 +230,14 @@ mod tests {
         #[cfg(unix)]
         set_mode(0o311);
 
-        let graph = create_dependency_graph(
-            root,
-            &["generated", "dist"],
-            &[PathBuf::from("packages/child")],
-        );
+        let exclusions = ["generated", "dist"].map(String::from);
+        let graph = create_dependency_graph(root, &exclusions, &[PathBuf::from("packages/child")]);
 
         // Restored before any assertion, so the tempdir can always be removed.
         #[cfg(unix)]
         set_mode(0o755);
 
         let graph = graph.unwrap();
-        let exclusions = ["generated", "dist"];
 
         for edge in &graph.edges {
             if let Some(target) = &edge.target {
@@ -243,6 +283,14 @@ mod tests {
 
         assert_eq!(targets, expected);
         assert!(graph.nodes.contains(&PathBuf::from("src/bad.ts")));
+        // The walk doesn't follow symlinks: only the real file is a node.
+        #[cfg(unix)]
+        for link in ["src/link.ts", "src/linkdir/r.ts"] {
+            assert!(
+                !graph.nodes.contains(&PathBuf::from(link)),
+                "{link} is a node"
+            );
+        }
         assert_eq!(graph.out_of_scope.len(), 1);
         assert_eq!(
             graph.out_of_scope[0].reason,

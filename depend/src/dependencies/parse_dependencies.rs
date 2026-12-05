@@ -5,7 +5,7 @@ use oxc_span::SourceType;
 use std::path::Path;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct FileData {
+pub struct ParsedFile {
     pub dependencies: Vec<Dependency>,
 }
 
@@ -46,15 +46,15 @@ pub enum DependencyKind {
     ExportAll,
 }
 
-/// Whether `path` is a JS/TS source file that `process_source` parses.
+/// Whether `path` is a JS/TS source file that `parse_dependencies` parses.
 pub fn is_source_file(path: &Path) -> bool {
     SourceType::from_path(path).is_ok()
 }
 
-pub fn process_source(source: &str, relative_path: &Path) -> FileData {
+pub fn parse_dependencies(source: &str, relative_path: &Path) -> ParsedFile {
     let allocator = Allocator::default();
     let Ok(source_type) = SourceType::from_path(relative_path) else {
-        return FileData::default();
+        return ParsedFile::default();
     };
 
     let parser_return = Parser::new(&allocator, source, source_type).parse();
@@ -103,7 +103,7 @@ pub fn process_source(source: &str, relative_path: &Path) -> FileData {
         }
     }
 
-    FileData { dependencies }
+    ParsedFile { dependencies }
 }
 
 fn get_source_location(source: &str, span: oxc_span::Span) -> SourceLocation {
@@ -151,7 +151,7 @@ fn get_source_position(source: &str, offset: u32) -> SourcePosition {
 mod tests {
     use super::*;
 
-    fn dependency_summary(file_data: &FileData) -> Vec<(&str, DependencyKind)> {
+    fn dependency_summary(file_data: &ParsedFile) -> Vec<(&str, DependencyKind)> {
         file_data
             .dependencies
             .iter()
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn extracts_static_imports() {
-        let file_data = process_source(
+        let file_data = parse_dependencies(
             r#"
                 import { Button } from "../../components/Button";
                 import { formatDate } from "../../utils/date";
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn extracts_named_re_exports() {
-        let file_data = process_source(
+        let file_data = parse_dependencies(
             r#"export { Button } from "./Button";"#,
             Path::new("example.ts"),
         );
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn extracts_wildcard_re_exports() {
-        let file_data = process_source(r#"export * from "./utils";"#, Path::new("example.ts"));
+        let file_data = parse_dependencies(r#"export * from "./utils";"#, Path::new("example.ts"));
 
         assert_eq!(
             dependency_summary(&file_data),
@@ -203,14 +203,14 @@ mod tests {
 
     #[test]
     fn ignores_unsupported_file_types() {
-        let file_data = process_source("# Hello", Path::new("README.md"));
+        let file_data = parse_dependencies("# Hello", Path::new("README.md"));
 
-        assert_eq!(file_data, FileData::default());
+        assert_eq!(file_data, ParsedFile::default());
     }
 
     #[test]
     fn handles_files_without_dependencies() {
-        let file_data = process_source(
+        let file_data = parse_dependencies(
             r#"
                 const greeting = "Hello";
                 export const answer = 42;
@@ -218,14 +218,14 @@ mod tests {
             Path::new("example.ts"),
         );
 
-        assert_eq!(file_data, FileData::default());
+        assert_eq!(file_data, ParsedFile::default());
     }
 
     #[test]
     fn extracts_dependency_source_location() {
         let source = "const label = \"😀\";\nimport { Button } from \"./Button\";";
 
-        let file_data = process_source(source, Path::new("example.ts"));
+        let file_data = parse_dependencies(source, Path::new("example.ts"));
 
         let dependency = &file_data.dependencies[0];
 

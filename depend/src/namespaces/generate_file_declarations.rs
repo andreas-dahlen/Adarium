@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    config::{DependConfig, NamespacePattern, NamespaceRules, SpecifierPolicy},
+    config::{DependConfig, NamespaceDeclaration, NamespaceRule, SpecifierPolicy},
     dependencies::DependencyGraph,
 };
 
@@ -43,7 +43,7 @@ pub fn generate_file_declarations(graph: &DependencyGraph) -> DependConfig {
 
     let files = included
         .into_iter()
-        .map(|path| NamespacePattern {
+        .map(|path| NamespaceDeclaration {
             patterns: vec![globset::escape(&path)],
             namespace: path,
         })
@@ -51,7 +51,7 @@ pub fn generate_file_declarations(graph: &DependencyGraph) -> DependConfig {
 
     let rules = imports
         .into_iter()
-        .map(|(source, dependencies)| NamespaceRules {
+        .map(|(source, dependencies)| NamespaceRule {
             namespaces: vec![source],
             allow_imports: dependencies.into_iter().collect(),
         })
@@ -66,6 +66,11 @@ pub fn generate_file_declarations(graph: &DependencyGraph) -> DependConfig {
 }
 
 /// Joins the path's components with `/`, whatever the platform separator.
+///
+/// Strict on purpose: `None` for a component that isn't valid UTF-8 (or
+/// isn't a plain name), because a namespace written from it would not match
+/// the file. The API's `path_to_id` is total instead and percent-encodes such
+/// bytes; the two are separate policies, not one rule twice.
 fn normalize_path(path: &Path) -> Option<String> {
     let parts: Option<Vec<&str>> = path
         .components()
@@ -129,7 +134,6 @@ mod tests {
         DependencyGraph {
             nodes: nodes.iter().map(PathBuf::from).collect(),
             edges,
-            folders: vec![],
             out_of_scope: vec![],
         }
     }

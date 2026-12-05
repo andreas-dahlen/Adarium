@@ -8,7 +8,7 @@ use tower_lsp_server::{
     ls_types::{Diagnostic, Uri},
 };
 
-pub async fn publish_violations(
+pub async fn publish_diagnostics(
     client: &Client,
     document_uri: Uri,
     analysis: &ProjectAnalysis,

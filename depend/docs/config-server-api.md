@@ -1,12 +1,12 @@
 # Config server API contract
 
-This document defines the JSON contract between `depend-frontend` and the `/api` routes of `depend config-server`. The server's lifecycle and the routes outside `/api` are described in `CLAUDE.md`.
+This document defines the HTTP contract of `depend config-server`: the JSON API under `/api` between `depend-frontend` and the backend (§1–§5), and the routes outside `/api` that serve the frontend (§6). The server's process behaviour (address, port, readiness line, signals, exit codes, frontend lookup) is specified in `docs/design.md`, *Commands*.
 
 | Endpoint | Status |
 |---|---|
 | `GET /api/projects` | Implemented |
 | `GET /api/analysis` | Implemented |
-| `GET /api/config` | Planned |
+| `GET /api/config` | Implemented |
 | Mutations | Future; conventions only (§5) |
 
 ## 1. Conventions
@@ -18,13 +18,21 @@ This document defines the JSON contract between `depend-frontend` and the `/api`
 - **Requests pass an id in the `project` query parameter**, URL-encoded: `?project=packages%2Fcore`. Ids are never path segments, because a URL parser collapses a `.` segment.
 - **The backend resolves an id only by exact comparison** with the ids of the projects it discovers under `--root` (`project::discover_projects`). An id that matches nothing is a `404`. An id is never joined onto a filesystem path.
 
+### Paths in ids
+
+Project ids and node ids are paths written as text. Each path component is percent-encoded, so distinct paths always have distinct ids:
+
+- Valid UTF-8 is kept as it is, except `%`, which is written `%25`: `50%/a.ts` is `50%25/a.ts`.
+- Each byte that is not valid UTF-8 is written `%XX`, in uppercase hexadecimal: a directory named `bad` followed by the byte `0xFF` is `bad%FF`.
+- The encoding is reversible: `%XX` always stands for one byte, and such a byte is never `%` itself. A client that only compares ids never needs to decode them. To show a node, use its `name`, which is for display and is not encoded.
+
 ### Node ids, edge ids and positions
 
 - A **node id** is the node's path relative to the root of the project named by the response's `projectId`, `/`-separated. The project root itself is `"."`. A node id is never a project id: in the analysis of `packages/a`, the node `"src/index.ts"` is the file `packages/a/src/index.ts`.
 - **Node ids are stable across requests** as long as the node's path stays the same, so the frontend may use them as keys (for selection, expanded state, layout). Renaming or moving a file or directory changes its id.
 - An **edge id** is opaque and unique only within one response. The frontend must not parse it or rely on it staying the same across requests. It only links diagnostics to edges in the same response.
 - `line` and `column` are 1-based. A column counts UTF-16 code units, the same as JavaScript string indices, not the UTF-8 byte offsets the Rust parser works in.
-  - The backend already converts to this unit: `SourcePosition` columns are computed in `dependencies::process_source` (`get_source_position`, `encode_utf16`).
+  - The backend already converts to this unit: `SourcePosition` columns are computed in `dependencies::parse_dependencies` (`get_source_position`, `encode_utf16`).
   - The API passes them through unchanged.
 
 ### JSON
@@ -48,7 +56,7 @@ The frontend branches on the status and only displays `error`.
 |---|---|
 | `400` | The request is malformed: a missing or empty `project` parameter, or an invalid body. |
 | `404` | Unknown project id, or no such `/api` endpoint (`{"error":"not found"}`). |
-| `405` | Known endpoint, wrong method. |
+| `405` | Known endpoint, wrong method (`{"error":"method not allowed"}`). The `Allow` header lists the methods the endpoint accepts, today `GET,HEAD`. |
 | `500` | The server failed, for example project discovery failed. |
 
 ### Project failures
@@ -97,7 +105,7 @@ export interface ProjectList {
 
 // GET /api/analysis
 
-/** Path relative to the analysed project's root, `/`-separated; `"."` is the root. Stable while the path is. */
+/** Path relative to the analysed project's root, `/`-separated and percent-encoded (§1); `"."` is the root. Stable while the path is. */
 export type NodeId = string
 
 /** Opaque; unique within one response only. */
@@ -206,7 +214,7 @@ export interface Analysis {
 
 export type AnalysisResult = Analysis | ProjectFailure
 
-// GET /api/config — the depend.json format (see design.md)
+// GET /api/config — the depend.json format (see docs/design.md)
 export interface NamespacePattern {
   namespace: string
   patterns: string[]
@@ -250,6 +258,7 @@ The response lists every project (a directory with a `depend.json`) under `--roo
 ```
 
 - The list is empty when there are no projects.
+- `name` is the project directory's name; for `"."` it is the name of `--root`. It is for display only and is not unique.
 - Errors: `500`.
 
 ### 4.2 `GET /api/analysis?project=<id>`
@@ -280,7 +289,7 @@ Empty folders, folders with only non-source files, non-source files, `--exclude`
 
 **Folder namespaces.** `FolderNode.namespace` is presentation metadata, so the tree can show how `folders` declarations classify folders:
 
-- **How it is matched.** A folder is matched by its own project-relative path, against the `folders` declarations only, exactly as a file's path is (`design.md`, *Pattern Matching*). Globs are unchanged, and the last matching declaration wins.
+- **How it is matched.** A folder is matched by its own project-relative path, against the `folders` declarations only, exactly as a file's path is (`docs/design.md`, *Pattern Matching*). Globs are unchanged, and the last matching declaration wins.
   - `src/ui/**` matches the folders *below* `src/ui`, not `src/ui` itself.
   - `src/ui` matches only `src/ui`.
   - Labelling a folder and the folders below it takes both patterns: `["src/ui", "src/ui/**"]`.
@@ -301,7 +310,7 @@ Empty folders, folders with only non-source files, non-source files, `--exclude`
 - Resolved imports point to files within the analysed project.
 - Unresolved imports remain edges, with `targetId: null`.
 - Imports classified as out of scope (outside the root, or into a nested project) are not edges. They are reported separately as scope warnings.
-- Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`design.md`, *Exclusions*).
+- Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`docs/design.md`, *Exclusions*).
 - Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a folder is collapsed.
 
 Edges are ordered by source node (in node order), then by position.
@@ -410,7 +419,7 @@ The response is a view of the existing analysis output; it introduces no graph m
 |---|---|
 | `nodes` (files) | `DependencyGraph.nodes` |
 | `nodes` (projects) | the outermost of `DiscoveredProject.nested_roots` |
-| `nodes` (folders) | the ancestors of the above (not `DependencyGraph.folders`, which lists every directory) |
+| `nodes` (folders) | the ancestors of the above |
 | `FileNode.namespaces` | the file memberships from `namespaces::resolve_memberships` |
 | `FolderNode.namespace` | `project::resolve_folder_memberships` over the folder nodes except the root, with `ProjectReport.folder_patterns` (the `folders` declarations the analysis used) |
 | `edges` | `DependencyGraph.edges`; `targetId` is `ResolvedTarget.path` |
@@ -448,7 +457,7 @@ The response contains the project's `depend.json` exactly as the backend parses 
 
 What "as the backend parses it" means **today** (the current behaviour of `config::load_depend_config`; it describes the implementation, not a guarantee, and §5 lists what is still open):
 
-- **Order is kept.** `folders`, `files` and `rules` keep the order of the file. Order is part of the configuration's meaning: when a path matches declarations in one collection, the last matching declaration wins (`design.md`, *Pattern Ownership*).
+- **Order is kept.** `folders`, `files` and `rules` keep the order of the file. Order is part of the configuration's meaning: when a path matches declarations in one collection, the last matching declaration wins (`docs/design.md`, *Pattern Ownership*).
 - **Absent collections are sent as `[]`.** The response always contains `folders`, `files` and `rules`.
 - **It is not the file's text.** Formatting, whitespace and key order are not preserved.
 - **Unknown keys are dropped.** A key `DependConfig` doesn't define (a typo such as `"rule"`, or a future property) is neither returned nor reported.
@@ -463,6 +472,7 @@ Mutations, such as deleting a namespace or rule or rewiring a dependency, aren't
   - Example: "delete namespace `ui` in project `packages/core`".
   - The frontend doesn't compute the result itself. It doesn't send a rewritten `depend.json`, and it doesn't fetch extra data to work the change out.
   - The backend validates the request against the current state on disk, applies the change through its domain functions, and writes the files.
+  - The frontend may show pending edits before they are sent and check the input's shape as the user types (for example, a required field is empty). Anything that depends on depend's semantics, such as whether a glob is valid, which files it matches, or what a change does to violations, comes from the backend. Frontend checks are a convenience; the backend's validation (`422`) is the one that counts.
 - **Ordinary REST semantics:**
   - `DELETE` removes a resource.
   - `PUT` replaces one, and `PATCH` changes part of one.
@@ -494,8 +504,49 @@ A form that saves several changes at once is planned as a batch of the same oper
 
 ### Open questions
 
-Each of these must be decided before the operations that depend on it are implemented. Answers that concern configuration semantics go into `design.md`.
+Each of these must be decided before the operations that depend on it are implemented. Answers that concern configuration semantics go into `docs/design.md`.
 
 - **Identity and order of declarations and rules.** A namespace name can appear in several declarations, in `folders`, `files` or both, and their order decides ownership: the last matching declaration wins. Rules have no id. How an operation names one declaration or one rule (by index, by name and collection, or otherwise), and where a new declaration goes, is not defined. An operation that names only a namespace is ambiguous.
 - **Which file paths a request may name.** "Any path the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file.
 - **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys and reformat the file. The options include rejecting unknown keys when a config is loaded (this changes the CLI and LSP too), refusing to write a file that has them (`422`), editing the JSON as a generic value (keeps the keys, but not their order, without enabling a `serde_json` feature), or accepting the loss.
+
+How these conventions might be implemented (auth, a config writer, a first mutation) is collected as an idea, not a plan, in `docs/future-ideas.md` §2.
+
+## 6. Routes outside `/api`
+
+`/api`, `/api/` and every path under `/api/` belong to the API (§1–§5), for every method. They never fall through to the frontend: an unknown one gets the JSON `404` of §1. Every other path belongs to the frontend, `/apiary` included.
+
+### With a frontend
+
+- **An existing file** is served as it is, with its MIME type. `HEAD` and conditional requests are supported.
+- **A missing path** gets `index.html` (`200`) if it looks like a client-side route, and otherwise a bare `404` with no HTML body. The path is percent-decoded once, the same way the file lookup decodes it, then split on both `/` and `\`. Empty segments are ignored. A path is **not** a client-side route when:
+  1. it doesn't decode to valid UTF-8, or it has a `.` or `..` segment;
+  2. its first segment is `assets`, matched ignoring ASCII case. This covers `/assets`, `/assets/` and everything below them, encoded forms such as `/assets%2Fmissing.js` included;
+  3. its last segment has a file extension: a `.` that isn't the segment's first character (`/favicon.ico`, `/x/app.js`). So `/.well-known` is still a route.
+
+  Everything else is a client-side route: `/`, `/settings`, `/projects/core/rules`.
+- **Methods other than `GET` and `HEAD`** get `405` with `Allow: GET,HEAD`.
+
+### Without a frontend
+
+When no built frontend was found at startup (`docs/design.md`, *Commands › config-server*), `GET` and `HEAD` get `503` with a plain-text explanation. Other methods get `405` with `Allow: GET,HEAD`.
+
+### Summary
+
+| Request | Frontend found | No frontend |
+|---|---|---|
+| `GET /` | `200` `index.html` | `503` |
+| `GET /some/client/route` | `200` `index.html` | `503` |
+| `GET /favicon.svg` (exists) | `200`, `image/svg+xml` | `503` |
+| `GET /favicon.ico` (missing, has an extension) | `404`, not HTML | `503` |
+| `GET /assets/<existing>` | `200`, its MIME type | `503` |
+| `GET /assets/<missing>`, `GET /assets/`, `GET /assets` | `404`, never `index.html` | `503` |
+| `POST /` (any method other than `GET`/`HEAD`) | `405`, `Allow: GET,HEAD` | `405` |
+| `/api`, `/api/`, an unknown `/api/…` path, any method | `404` JSON `{"error":"not found"}` | the same |
+| `/apiary` (not under `/api/`) | the frontend rules above | the frontend rules above |
+
+### Known limitations
+
+- A client-side route can't end in a dotted segment: `/users/john.doe` gets `404`.
+- The frontend is built with `base: './'`, so on a deep link such as `/x` its assets resolve to `/x/assets/…` and get `404`. This is harmless while the frontend has no client-side routes.
+- On Windows, the file lookup also rejects drive prefixes (`c:`) and reserved DOS names (`con`, `nul`), but the client-route check doesn't, so such paths get `index.html`. That never serves a file outside the frontend directory. Only Linux is supported.

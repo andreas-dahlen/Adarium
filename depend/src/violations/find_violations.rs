@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use crate::{
-    config::NamespaceRules,
+    config::NamespaceRule,
     dependencies::Dependency,
-    namespaces::{NamespaceDependencyEdge, NamespaceMembership},
+    namespaces::{NamespaceEdge, NamespaceMembership},
 };
 
 #[derive(Debug)]
@@ -12,30 +12,32 @@ pub struct Violation {
     pub dependency: Dependency,
     pub source_namespaces: Option<NamespaceMembership>,
     pub dependency_namespaces: Option<NamespaceMembership>,
-    pub reason: ViolationReason,
+    pub kind: ViolationKind,
 }
 
 #[derive(Debug)]
-pub enum ViolationReason {
+pub enum ViolationKind {
     UndefinedBothNamespaces,
     UndefinedSourceNamespace,
     UndefinedDependencyNamespace,
     DisallowedImport,
 }
 
-pub(super) fn resolve_violations(
-    rules: &[NamespaceRules],
-    dependency_edges: &[NamespaceDependencyEdge],
+/// Evaluates `rules` against every namespace edge (`docs/design.md`,
+/// *Rule Evaluation*) and returns the violations in edge order.
+pub fn find_violations(
+    rules: &[NamespaceRule],
+    dependency_edges: &[NamespaceEdge],
 ) -> Vec<Violation> {
     let mut violations = Vec::new();
 
     for edge in dependency_edges {
-        let reason = if edge.source_namespaces.is_none() && edge.dependency_namespaces.is_none() {
-            Some(ViolationReason::UndefinedBothNamespaces)
+        let kind = if edge.source_namespaces.is_none() && edge.dependency_namespaces.is_none() {
+            Some(ViolationKind::UndefinedBothNamespaces)
         } else if edge.source_namespaces.is_none() {
-            Some(ViolationReason::UndefinedSourceNamespace)
+            Some(ViolationKind::UndefinedSourceNamespace)
         } else if edge.dependency_namespaces.is_none() {
-            Some(ViolationReason::UndefinedDependencyNamespace)
+            Some(ViolationKind::UndefinedDependencyNamespace)
         } else {
             let is_allowed = edge.source_namespaces.iter().any(|source_namespace| {
                 let found_rules = rules.iter().filter(|rule| {
@@ -58,20 +60,22 @@ pub(super) fn resolve_violations(
             if is_allowed {
                 None
             } else {
-                Some(ViolationReason::DisallowedImport)
+                Some(ViolationKind::DisallowedImport)
             }
         };
 
-        if let Some(reason) = reason {
+        if let Some(kind) = kind {
             violations.push(Violation {
                 source: edge.source.clone(),
                 dependency: edge.dependency.clone(),
-                source_namespaces: edge.source_namespaces.as_option(),
-                dependency_namespaces: edge.dependency_namespaces.as_option(),
-                reason,
+                source_namespaces: edge.source_namespaces.non_empty(),
+                dependency_namespaces: edge.dependency_namespaces.non_empty(),
+                kind,
             });
         }
     }
+
+    log::debug!("Violations: {:?}", violations);
 
     violations
 }

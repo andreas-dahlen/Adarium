@@ -8,7 +8,6 @@ mod api_returns;
 mod api_router;
 #[path = "get_analysis/get_analysis.rs"]
 mod get_analysis;
-#[path = "get_config/get_config.rs"]
 mod get_config;
 mod get_projects;
 mod project_id;

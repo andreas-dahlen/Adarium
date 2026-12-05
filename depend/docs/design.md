@@ -1,13 +1,19 @@
-Principle	              Behaviour
+# depend: design specification
 
-Namespace	              Can contain multiple patterns
-Pattern ownership	      Last matching declaration wins
-Folder patterns	        Independent collection
-File patterns	          Independent collection
-File vs folder          Independent resolution; memberships are combined 
-Specificity	            No automatic specificity ranking
-Undefined namespace	    Disallowed
-Undefined dependency	  Disallowed
+This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/config-server-api.md`. How the code is organised is in `CLAUDE.md`.
+
+## Principles
+
+| Principle | Behaviour |
+|---|---|
+| Namespace | Can contain multiple patterns |
+| Pattern ownership | Last matching declaration wins |
+| Folder patterns | Independent collection |
+| File patterns | Independent collection |
+| File vs folder | Independent resolution; memberships are combined |
+| Specificity | No automatic specificity ranking |
+| Source without a namespace | Disallowed |
+| Dependency without a namespace | Disallowed |
 
 ## Namespace Resolution
 
@@ -24,7 +30,7 @@ Folder and file patterns are maintained as independent collections:
 - `folders` defines folder namespace membership.
 - `files` defines file namespace membership.
 
-A file can belong to both a file namespace and a folder namespace. A directory can belong to a folder namespace.
+A file can belong to both a file namespace and a folder namespace. A directory can belong to a folder namespace, as presentation data only (see *Directory Memberships*).
 
 ### Pattern Ownership
 
@@ -44,6 +50,27 @@ A path belongs to a namespace only when its own path matches one of that namespa
 
 For example, `src/**` can match files and folders beneath `src`. Those paths receive the namespace because they match the glob, not because they inherit it from the `src` directory.
 
+### Glob Syntax
+
+Patterns are compiled with `globset`'s `Glob::new`, so every option is at its default. A path is matched by its project-relative form, with `/` separators. This is how patterns behave today (verified against `globset` 0.4.21 and its tests):
+
+| Pattern | Compiles to | Matches `src` | Matches `src/ui` | Matches `src/ui/App.tsx` |
+|---|---|---|---|---|
+| `src` | literal `src` | yes | no | no |
+| `src/` | literal `src/` | no | no | no |
+| `src/*` | `^src/.*$` | no | yes | yes |
+| `src/**` | `^src/.*$` | no | yes | yes |
+
+- `*` crosses `/`, because `literal_separator` is off. `src/*` and `src/**` therefore match exactly the same paths.
+- `X/**` never matches `X` itself.
+- A trailing `/` in a pattern has no directory meaning: it is a literal character. Paths are never matched with a trailing separator, so such a pattern matches nothing.
+- `src{,/**}` does not match `src`: with `empty_alternates` off, the empty alternative is dropped.
+- Matching is case-sensitive on every platform.
+- `\` is a separator in patterns on Windows and an escape on Unix. Paths are normalised to `/` on Windows only.
+- To label a directory and everything under it, write both patterns: `["src", "src/**"]`.
+
+Making directory patterns behave more intuitively is an idea, not a plan: see `docs/future-ideas.md` §1.
+
 ### Combined Membership
 
 A file's resolved namespace memberships consist of:
@@ -53,19 +80,54 @@ A file's resolved namespace memberships consist of:
 
 The memberships are combined rather than allowing one classification to override the other.
 
-A namespace is included only once in the resulting membership collection.
+A membership has one file slot and one folder slot, and the same namespace can fill both. Rule evaluation asks only whether any of the file's namespaces matches, so this changes no result. The CLI and the API show both, labelled `file` and `folder`.
+
+### Directory Memberships
+
+A directory can have a folder namespace. It is **presentation data only**: it is shown on the folder nodes of `GET /api/analysis` (`docs/config-server-api.md` §4.2), and nothing else uses it. The CLI and the LSP don't present directories.
+
+- A directory is matched by its own project-relative path, against the `folders` declarations only, with the same globs and the same last-match-wins order as a file's folder namespace. There is no separate matching policy for directories.
+  - `src/ui/**` matches the directories below `src/ui`, not `src/ui` itself (see *Glob Syntax*).
+  - `src/ui` matches only `src/ui`. Labelling a directory and the directories below it takes both: `["src/ui", "src/ui/**"]`.
+- `files` declarations never apply to directories.
+- The project root is never matched: it has no namespace, even with catch-all patterns.
+- The root of a nested project has none either: it belongs to another project's configuration.
+- A directory's namespace takes no part in namespace edges, rule evaluation or violations.
+- **A directory's namespace says nothing about its files.** Each file's memberships come only from its own path (see *Pattern Matching*). A file can be unclassified inside a labelled directory, and the other way round.
 
 ### Undefined Membership
 
 Paths that do not match any namespace remain unclassified.
 
-Unclassified files and dependencies are not implicitly allowed. Dependencies involving undefined namespaces are disallowed.
+Unclassified files and dependencies are not implicitly allowed. Dependencies involving unclassified files are disallowed.
+
+## Rule Evaluation
+
+A rule, `{ "namespaces": [...], "allowImports": [...] }`, lets the namespaces in `namespaces` import the namespaces in `allowImports`. Each analysed import is evaluated with the memberships of the importing file and of its target. A file's file membership and folder membership both take part.
+
+- An import is allowed when any namespace of the source has a rule whose `allowImports` contains any namespace of the dependency.
+- Imports within the same namespace are **not** allowed implicitly. A namespace that may import itself needs a rule that says so.
+- Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines matches no file, so it allows nothing: a misspelt name shows up as violations, never as an allowed import.
+- An unclassified source or dependency is always a violation, whatever the rules say. An unresolved import has no target to classify, so it is an undefined dependency (see *Unresolved imports*).
+
+Each import that isn't allowed is one violation, of exactly one kind. The first matching kind applies:
+
+| Kind | When |
+|---|---|
+| `undefined-both-namespaces` | Neither the source nor the dependency has a namespace. |
+| `undefined-source-namespace` | The source has no namespace. |
+| `undefined-dependency-namespace` | The dependency has no namespace. |
+| `disallowed-import` | Both have namespaces, and no rule allows the import. |
 
 ## Analysed Imports
 
 Only imports between supported source files are analysed: JavaScript and TypeScript, including JSX and TSX (`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`). Other files are not part of the dependency graph, and imports that resolve to them, such as stylesheets, JSON or images, are ignored rather than reported as violations.
 
+A project's source files are found by walking its directory. The walk does not follow symlinks: a symlinked file or directory is not part of the project's files, even when its target is inside the project. The target is analysed under its real path, so a file reachable through a symlink is analysed once. Imports through a symlink are still resolved to their real target (see *Scope Diagnostics*).
+
 Only static `import` and `export … from` statements are recognised; CommonJS `require()` calls are not.
+
+Only relative specifiers (those starting with `.`) are analysed. Package (bare) imports are ignored: they are not edges, and they produce no violation or warning.
 
 ### Resolution
 
@@ -125,7 +187,7 @@ A source file that cannot be read, for example because it is not valid UTF-8, is
 
 ## Project Boundaries
 
-A directory containing a `depend.json` file is a project. Discovery finds every `depend.json` under the workspace root, including nested ones.
+A directory containing a `depend.json` file is a project. Discovery finds every `depend.json` under the workspace root, including nested ones. Like the source walk, discovery does not follow symlinks: a `depend.json` reached only through a symlinked file or directory does not make a project.
 
 A nested project owns its entire subtree. An enclosing project does not traverse into a nested project's directory, and none of the files beneath it are classified or evaluated with the enclosing project's configuration.
 
@@ -144,6 +206,8 @@ A relative source import gets a scope warning when:
 Scope warnings name the importing file and point at the specifier. They are not graph edges, are never classified into namespaces, and do not affect the CLI exit code. Imports of non-source files and package imports never get scope warnings. Unresolved imports that stay inside the project are not scope warnings; they are undefined-dependency violations (see *Unresolved imports*).
 
 Each import belongs to exactly one project, so it is reported at most once, even when several projects are analysed together.
+
+A path is inside a nested project when it is the nested project's root or lies beneath it, compared by whole path components: `packages/child-2` is not inside `packages/child`. When nested projects are themselves nested, a warning names the outermost nested project that contains the target: from the root, an import into `packages/child/deep/inner` points into nested project `packages/child`.
 
 Resolved paths are compared after symlinks are followed. The project root is canonicalised as well, so a root reached through a symlink does not produce scope warnings. A symlink inside the project is judged by its real target: if the target is outside the project root or in a nested project, the import gets a scope warning; otherwise the import is analysed normally and its specifier form is left unclassified (see *Specifier forms*).
 
@@ -183,19 +247,34 @@ With `source`, `./foo.js` → `foo.ts` is also reported (`Import uses a substitu
 
 An invalid value, such as `"strict"`, is a configuration error like any other: the project fails to load.
 
+When `depend` writes a configuration (`depend init`), `specifierPolicy` is omitted if it is `any`.
+
 ## Diagnostics Output
 
-The CLI prints rule violations first, then scope warnings, then specifier warnings. When any warnings were found, the summary reads `Found N violations, M warnings.`; otherwise it is `Found N violations.` as before. Only rule violations and analysis failures set a failing exit code.
+The CLI prints rule violations first, then scope warnings, then specifier warnings. Within each group, diagnostics are ordered by project (projects in path order), then by source file path, then by position in the file, so the output is the same on every run. Each one is a `⚠ depends(<code>): …` block naming the file and position, with an excerpt of the source around the import. `<code>` is the violation kind (see *Rule Evaluation*), or `scope` or `specifier` for a warning.
+
+The summary line:
+
+- When any warnings were found, it reads `Found N violations, M warnings.`
+- Otherwise, when there are violations, it reads `Found N violations.`
+- With neither, no summary is printed.
+
+Only rule violations and analysis failures set a failing exit code (see *Commands*).
 
 In the LSP all diagnostics have warning severity. Scope and specifier warnings carry the diagnostic code `scope` or `specifier`. Rule violations carry no code.
 
 ## Initialisation
 
-`depend init` creates a `depend.json` for a directory that does not have one. It never modifies an existing configuration. Nested projects are excluded exactly as described under Project Boundaries.
+`depend init` creates a `depend.json` for a directory that does not have one. It never modifies an existing configuration. Nested projects are excluded exactly as described under Project Boundaries: every `depend.json` under the root marks one, and its subtree is left out of the graph and of the generated configuration.
+
+- If `<root>/depend.json` already exists, `init` logs an error and exits `1` without touching anything. The file is only ever created, never opened for writing if it exists, so an existing configuration is not overwritten even when another process creates one at the same moment.
+- On success it prints the path and the counts to stdout (`Created <path> with N file namespaces and M rules`) and exits `0`.
+- Other errors exit `2`, as for the other commands.
 
 The generated configuration describes the project's current imports and is meant as a starting point for architectural restrictions:
 
 - Only source files (see Analysed Imports) that import, or are imported by, another source file of the same project are included. Disconnected files are left out.
+- A file whose project-relative path is not valid UTF-8 is left out together with its imports, and a warning is logged: a namespace written from such a path would not match the file.
 - Each included file gets its own file namespace. The namespace name is the project-relative path with `/` separators; its single pattern is the same path with glob meta-characters escaped, so it matches only that file.
 - Each file that imports other files gets one rule allowing exactly the namespaces of the files it imports. Files without imports get no rule.
 - No folder namespaces are generated.
@@ -217,3 +296,82 @@ Initialisation adds no namespace or rule semantics; the generated file is an ord
   ]
 }
 ```
+
+## Commands
+
+```text
+depend [<command>] [--root <dir>] [--exclude <name>]... [--verbose] [--port <0-65535>]
+```
+
+The command is the first argument. Without any arguments, or when the first argument is a flag (it starts with `--`), the command is `analyze-rules` and every argument is parsed as a flag: `depend --root x` is `depend analyze-rules --root x`. Flags are parsed for every command, and a command ignores the known flags it doesn't use. An unknown flag, including a misspelled one or the unsupported `--flag=value` form, is an invalid argument: `Invalid arguments: unknown flag '<flag>' …`, exit `2`. A flag's own error, such as a missing value, is reported first. The commands are `analyze-rules`, `init`, `lsp`, `config-server` and `config`; any other is an invalid argument too: `Invalid arguments: unknown command '<command>'`, exit `2`, reported after any flag error.
+
+| Flag | Meaning |
+|---|---|
+| `--root <dir>` | The directory to work on. Default: the current directory. It must exist. |
+| `--exclude <name>` | A name to exclude (see *Exclusions*). Repeatable. It is added to the defaults: `.git`, `.vitest`, `.vite`, `node_modules`, `target`, `dist`, `build`, `coverage`, `.next`, `.nuxt`. |
+| `--verbose` | Log at debug level. Logging goes to stderr. Without it only errors are logged; `RUST_LOG` overrides both. |
+| `--port <n>` | `config-server` and `config` only (see below). |
+
+Errors common to every command:
+
+| Situation | Output on stderr | Exit code |
+|---|---|---|
+| Invalid arguments (an unknown command or flag, a missing or invalid flag value, a `--root` that doesn't exist) | `Invalid arguments: …` | `2` |
+| Any other failure that stops the command | `Application failed: …` | `2` |
+
+### `analyze-rules`
+
+Discovers every project under `--root` (see *Project Boundaries*), analyses each one, and prints the diagnostics (see *Diagnostics Output*).
+
+- Exit `1` when there is at least one rule violation, or when the analysis of any project failed (for example because its `depend.json` is invalid; the failure is logged as an error).
+- Exit `0` otherwise. Warnings never affect the exit code.
+
+### `init`
+
+Writes a starting `depend.json` at `--root`: see *Initialisation*, including its exit codes. The LSP and the editor extension don't use it.
+
+### `lsp`
+
+Runs the language server over stdio, for an editor. stdout carries only the JSON-RPC protocol.
+
+- At startup it discovers the projects under `--root` and loads each `depend.json`. Discovery and configuration errors are shown to the user as messages.
+- It then analyses every project and publishes diagnostics for each file that has any. A project whose analysis fails (for example because a glob pattern in its `depend.json` is invalid; patterns are compiled only during analysis) is shown to the user as an error message, and its files get no diagnostics.
+- When a document is opened or saved, it analyses that document's text as the editor sends it, not the file on disk. A document opened through a symlink is analysed as its real file, the one the CLI analyses (see *Analysed Imports*): its real path decides its project, its namespaces and how its imports resolve, and its diagnostics are published to the document the editor opened. A path that cannot be resolved, for example because the file is no longer on disk, is used as it is. A document belongs to the one project that owns its path (see *Project Boundaries*). An excluded document gets no diagnostics. If a document's analysis fails, it gets no new diagnostics and the failure is only logged: the cause is its project's configuration, which was already reported at startup.
+- Diagnostics are described under *Diagnostics Output*.
+- **Known limitation:** each `depend.json` is loaded once, at startup. A changed configuration takes effect only after the language server restarts.
+
+### `config-server`
+
+```text
+depend config-server [--root <dir>] [--exclude <name>]... [--port <0-65535>] [--verbose]
+```
+
+Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. `--root` and `--exclude` define which projects the API discovers. The HTTP routes are specified in `docs/config-server-api.md`: `/api` in §1–§5, everything else in §6.
+
+- **Address:** it binds `127.0.0.1` only; this is not configurable.
+- **Port:** `--port` defaults to `0`, which lets the operating system pick a free port, so several instances never collide. An explicit port is bound exactly.
+- **Readiness:** stdout carries exactly one line, `depend config-server listening on http://127.0.0.1:<port>`, with the actual port. It is flushed immediately, so a parent process reading a pipe receives it while the server keeps running. Nothing else is written to stdout.
+- **Shutdown:** Ctrl+C/SIGINT, or SIGTERM on Unix, stops the server gracefully. The signal handlers are in place before the readiness line is printed, so a signal sent as soon as the line has been read is never lost.
+- **Exit codes:**
+  - `0` after a graceful shutdown;
+  - `2` if the port is taken or not permitted, with `Application failed: could not bind 127.0.0.1:<port>: …`;
+  - `2` for an invalid `--port` value, with `Invalid arguments: …`.
+- **Frontend lookup:** the frontend directory is chosen once, at startup. It is the first of these that contains `index.html`:
+  1. `<executable directory>/frontend/`, the distribution layout. On Linux a symlinked executable resolves to its real location.
+  2. `staging/` in the crate directory (`CARGO_MANIFEST_DIR`), the Vite output directory, in debug builds only.
+
+  The working directory is never searched. The files themselves are read on each request, so a rebuilt frontend is served without a restart.
+- **No frontend:** the server still starts and serves the API. Frontend requests get `503` with an explanation (§6 of the API contract). A warning lists the directories checked; it is shown with `--verbose` or `RUST_LOG`.
+
+### `config`
+
+```text
+depend config [--root <dir>] [--exclude <name>]... [--port <0-65535>] [--verbose]
+```
+
+The interactive variant of `config-server`: the same server, with the same flags, readiness line, signals, shutdown, routes and exit codes. In addition, once the readiness line has been printed, it opens the announced URL in the default browser (`xdg-open`).
+
+- The launcher's own input and output are discarded, so stdout still carries only the readiness line. It runs in its own process group, so Ctrl+C stops only `depend`. The server never waits for it.
+- If the launcher can't be started or exits with an error, `could not open a browser: …. Open <url> manually.` is logged at error level. The server keeps running, and the exit code is unaffected.
+- Only Linux is supported. On other platforms `config` only logs that it can't open a browser.
+- `config-server` never opens a browser. Background callers, such as an editor extension, must use `config-server` and open or embed the URL themselves.

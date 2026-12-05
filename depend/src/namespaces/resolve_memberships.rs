@@ -5,12 +5,7 @@ use std::{
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
-use crate::config::NamespacePattern;
-
-#[derive(Debug)]
-pub struct NamespaceMemberships {
-    pub files: HashMap<PathBuf, NamespaceMembership>,
-}
+use crate::config::NamespaceDeclaration;
 
 #[derive(Debug, Clone, Default)]
 pub struct NamespaceMembership {
@@ -22,7 +17,7 @@ impl NamespaceMembership {
     pub fn is_none(&self) -> bool {
         self.file.is_none() && self.folder.is_none()
     }
-    pub fn as_option(&self) -> Option<Self> {
+    pub fn non_empty(&self) -> Option<Self> {
         if self.is_none() {
             None
         } else {
@@ -47,17 +42,18 @@ impl NamespaceMembership {
 }
 
 pub(super) fn resolve_memberships(
-    folders: &[NamespacePattern],
-    files: &[NamespacePattern],
+    folders: &[NamespaceDeclaration],
+    files: &[NamespaceDeclaration],
     file_paths: &[PathBuf],
-) -> Result<NamespaceMemberships, globset::Error> {
+) -> Result<HashMap<PathBuf, NamespaceMembership>, globset::Error> {
     let prelim_folders = compile_declarations(folders)?;
     let prelim_files = compile_declarations(files)?;
 
-    let resolved_namespaces = NamespaceMemberships {
-        files: resolve_file_priority(file_paths, &prelim_files, &prelim_folders),
-    };
-    Ok(resolved_namespaces)
+    Ok(resolve_file_priority(
+        file_paths,
+        &prelim_files,
+        &prelim_folders,
+    ))
 }
 
 /// The folder namespace of each directory in `directories`, from the `folders`
@@ -68,7 +64,7 @@ pub(super) fn resolve_memberships(
 /// membership: its own relative path against the same globs, the last
 /// matching declaration winning. Directories without one are absent.
 pub fn resolve_folder_memberships(
-    folders: &[NamespacePattern],
+    folders: &[NamespaceDeclaration],
     directories: &[&Path],
 ) -> Result<HashMap<PathBuf, String>, globset::Error> {
     let prelim_folders = compile_declarations(folders)?;
@@ -105,7 +101,7 @@ fn resolve_file_priority(
 
 /// Each declaration's namespace with its patterns compiled, in declaration order.
 fn compile_declarations(
-    declarations: &[NamespacePattern],
+    declarations: &[NamespaceDeclaration],
 ) -> Result<Vec<(String, GlobSet)>, globset::Error> {
     declarations
         .iter()
@@ -119,7 +115,7 @@ fn compile_declarations(
 }
 
 /// The namespace of the last declaration whose patterns match `path`: the
-/// last matching declaration wins (`design.md`, *Pattern Ownership*).
+/// last matching declaration wins (`docs/design.md`, *Pattern Ownership*).
 fn last_match<'a>(path: &Path, declarations: &'a [(String, GlobSet)]) -> Option<&'a String> {
     declarations
         .iter()
@@ -142,8 +138,8 @@ fn build_glob_set(patterns: &[String]) -> Result<GlobSet, globset::Error> {
 mod tests {
     use super::*;
 
-    fn declaration(namespace: &str, patterns: &[&str]) -> NamespacePattern {
-        NamespacePattern {
+    fn declaration(namespace: &str, patterns: &[&str]) -> NamespaceDeclaration {
+        NamespaceDeclaration {
             namespace: namespace.to_string(),
             patterns: patterns.iter().map(|pattern| pattern.to_string()).collect(),
         }
@@ -151,7 +147,7 @@ mod tests {
 
     /// The folder namespace of each directory, `None` where none matches.
     fn folder_namespaces(
-        folders: &[NamespacePattern],
+        folders: &[NamespaceDeclaration],
         directories: &[&str],
     ) -> Vec<Option<String>> {
         let paths: Vec<&Path> = directories.iter().map(Path::new).collect();
@@ -302,9 +298,7 @@ mod tests {
         ];
 
         let file_paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        let files = resolve_memberships(&folders, &[], &file_paths)
-            .unwrap()
-            .files;
+        let files = resolve_memberships(&folders, &[], &file_paths).unwrap();
 
         let as_files: Vec<Option<String>> = file_paths
             .iter()
@@ -332,9 +326,7 @@ mod tests {
         ]
         .map(PathBuf::from);
 
-        let resolved = resolve_memberships(&folders, &files, &file_paths)
-            .unwrap()
-            .files;
+        let resolved = resolve_memberships(&folders, &files, &file_paths).unwrap();
 
         let membership = |path: &str| {
             resolved
