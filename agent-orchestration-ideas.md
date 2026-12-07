@@ -1,5 +1,7 @@
 # Agent orchestration: ideas to reuse
 
+*Status: exploratory notes. Nothing here is an implementation requirement; revisit only if real use shows a need for agents.*
+
 Reference notes for building our own lightweight multi-agent setup in Claude Code. They come from reviewing [Agent Flow](https://github.com/josix/agent-flow) v1.14.0 (commit `f8034d4`, 2026-11-19). File paths below refer to that repo.
 
 We decided not to adopt or fork Agent Flow. This document records which of its ideas are worth carrying over, how each should change to fit our constraints, and what to leave behind.

@@ -8,7 +8,7 @@ export interface ProjectSummary {
   parentId: string | null
 }
 
-interface ProjectList {
+export type ProjectList = {
   projects: ProjectSummary[]
 }
 
@@ -32,8 +32,9 @@ export async function getProjects(): Promise<ProjectSummary[]> {
   if (!response.ok) {
     throw new Error(await errorMessage(response))
   }
-
+  console.log(response)
   const body = (await response.json()) as ProjectList
+  console.log(body.projects)
   return body.projects
 }
 

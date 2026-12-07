@@ -1,66 +1,31 @@
-<!-- nx configuration start-->
-<!-- Leave the start & end comments to automatically receive updates. -->
+# ~/dev workspace
 
-## General Guidelines for working with Nx
+`~/dev` is a monorepo of independent projects that share tooling: pnpm workspaces, Nx for project discovery and tasks, and a root `Justfile`. Most projects stand alone; some use another project or a shared library (`depend` uses `rust-libs/recurse`, for example). Each project owns its code, conventions and documentation. This file covers only how to work across the workspace.
 
-- For workspace exploration, invoke the `nx-workspace` skill first.
-- Use available Nx MCP tools when relevant to workspace exploration and task execution.
-- Prefer Nx targets (`nx run`, `nx run-many`, `nx affected`) when an appropriate target exists.
-- The `nx` command is available from any directory within the workspace through a shell function that locates the workspace launcher. Invoke `nx` directly; do not prefix it with a package manager command.
-- For Nx plugin best practices, check `node_modules/@nx/<plugin>/PLUGIN.md` when applicable.
-- Never guess unfamiliar Nx CLI flags. Check `nx_docs` or `nx --help` first.
+## Where guidance lives
+- **This file:** workspace conventions and the defaults that apply to every project.
+- **`~/.claude/rules/` (global):** the Git boundary (`git.md`) and how Claude explains things (`communication.md`). They apply in every project, including this one.
+- **`.claude/rules/`:** workspace tooling rules that load with matching files, such as `javascript.md`.
+- **`.claude/skills/`:** guidance loaded only when it's relevant, such as `project-docs` for writing documentation.
+- **`<project>/CLAUDE.md`:** the project's working rules, critical constraints, verification commands and documentation map. It's loaded when you first work with the project's files; read it before changing the project.
+- **Project documentation** (`README.md`, `docs/`): the project's knowledge, written for people as much as for Claude.
 
-## Scaffolding & Generators
+## One home for each piece of information
+Every durable fact, rule and decision has one authoritative home: the narrowest place that covers everywhere it applies. Elsewhere, summarise it briefly if the reader needs it and link to that home. Keep workspace guidance out of projects and project knowledge out of the workspace.
 
-- For Nx scaffolding tasks, invoke the `nx-generate` skill first.
+## When instructions differ
+Project instructions refine the workspace defaults. Where a project's `CLAUDE.md` explicitly makes an exception to a default here, the exception applies in that project. Where instructions conflict without an explicit exception, or it's genuinely unclear which applies, say so and ask rather than guessing.
 
-## When to use nx_docs
+## Working across projects
+- Treat projects as independent unless the task says otherwise, and don't carry one project's conventions into another.
+- Before changing another project that the task depends on, read its code and its `CLAUDE.md`, and change it only when the task requires it.
+- Ask before broad architectural changes, new dependencies, or changes that cross project boundaries.
 
-- Use for advanced configuration, unfamiliar flags, migration guides, plugin configuration and edge cases.
-- Avoid for basic commands and functionality you already understand.
+## Tooling
+- **Nx:** run the workspace launcher as `~/dev/nx` (`./nx` from the root). The `nx` shell function in `~/.bashrc` may not be loaded in Claude's shell. Check `--help` or the `nx_docs` tool rather than guessing flags.
+- **Workspace settings** (`.claude/settings.json`: the Nx plugin, its skills and MCP tools) load only when Claude starts in `~/dev`. If a task needs them in a session started inside a project, say so.
+- **pnpm** for JavaScript packages: see `.claude/rules/javascript.md`.
+- **Justfile:** read a recipe before running it; some refer to paths that no longer exist.
 
-<!-- nx configuration end-->
-
-# Workspace Context
-
-This workspace contains multiple independent projects.
-
-The workspace root provides shared tooling and task orchestration. Individual projects retain ownership of their source code, architecture, dependencies and development conventions.
-
-## General Principles
-
-- Treat projects as independent unless explicitly instructed otherwise.
-- Respect each project's existing architecture and conventions.
-- Prefer small, focused changes over broad refactoring.
-- Inspect existing implementations before proposing or making changes.
-- Explain architectural decisions and trade-offs.
-- Do not introduce dependencies without a good reason.
-- Ask before making broad architectural changes.
-- Do not assume conventions or tooling from one project apply to another.
-
-## Workspace Tooling
-
-- The root `Justfile` contains convenience recipes for common workspace-wide operations. Inspect it when relevant rather than assuming recipe names or behavior.
-- Nx provides workspace-level project discovery, task orchestration and dependency information.
-- Prefer existing project targets and workspace recipes over inventing new commands.
-- Use underlying project tooling directly when no suitable Nx target or workspace recipe exists.
-
-## Working Across Projects
-
-- Prefer working from the directory of the project being modified.
-- Project-specific instructions belong in that project's `CLAUDE.md`.
-- Projects may depend on other projects or shared libraries in this workspace.
-- When a change involves a dependency in another project, inspect its implementation and relevant instructions before modifying it.
-- Do not assume that a project's directory is the boundary of its dependencies.
-- Avoid modifying neighbouring projects unless the task requires it.
-
-## Development Workflow
-
-For non-trivial tasks:
-
-1. Explore the relevant code and existing architecture.
-2. Identify affected projects and dependencies.
-3. Explain the proposed approach before making significant changes.
-4. Implement focused changes.
-5. Run relevant checks and tests.
-6. Summarize changes and any remaining concerns.
+## Verifying changes
+Use the checks the project's `CLAUDE.md` names. If it names none, look at what the project actually defines (Nx targets via `~/dev/nx show project <name>`, Justfile recipes, package scripts or Cargo) rather than assuming any of them exist. Report which checks ran and which couldn't.

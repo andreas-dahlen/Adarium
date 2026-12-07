@@ -12,4 +12,4 @@ Use pnpm. From this directory:
 | `pnpm run test` | Vitest. |
 | `pnpm run lint` | oxlint, ESLint and Stylelint. |
 
-The usual entry points are the Justfile recipes (`just dev-frontend`, `just build-frontend`, `just dist`), described with the packaging rules in [`../CLAUDE.md`](../CLAUDE.md), *Build and packaging*.
+The usual entry points are the Justfile recipes (`just dev-frontend`, `just build-frontend`, `just dist`), described with the packaging rules in [`../docs/architecture.md`](../docs/architecture.md#build-and-packaging), *Build and packaging*.

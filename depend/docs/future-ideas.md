@@ -110,7 +110,7 @@ Decisions to make first:
 
 | Question | Why it matters |
 |---|---|
-| How to generate the token: a new `getrandom` dependency, or reading `/dev/urandom`? | It needs a CSPRNG. `getrandom` is in `Cargo.lock` only through dev-dependencies, so it would become a direct dependency, which needs a reason (CLAUDE.md, rule 4). `/dev/urandom` is Unix-only, which is fine while only `linux-x64` is supported. |
+| How to generate the token: a new `getrandom` dependency, or reading `/dev/urandom`? | It needs a CSPRNG. `getrandom` is in `Cargo.lock` only through dev-dependencies, so it would become a direct dependency, which needs a reason (`CLAUDE.md`, *No framework structure*). `/dev/urandom` is Unix-only, which is fine while only `linux-x64` is supported. |
 | Does the readiness line change to include `#token=…`? | **That line is a contract** (`docs/design.md`, *Commands › config-server*). An extension will parse it, and `depend config` opens it in the browser. |
 | Do `GET`s need the token too, or only writes? | Read-only endpoints leak your project structure to any page that can guess the port. Checking every `/api` request is simpler and safer. |
 | How does the Vite dev server (`just dev-frontend`) get the token? | Its page isn't served by `config-server`, so it never sees the fragment. One option is a `--token` flag or environment variable for development. |
@@ -185,7 +185,7 @@ Each would reuse §2.1–§2.3 and add only a domain function in `config/` (or i
 | Delete a namespace | `DELETE /api/namespace?project=…&name=ui` | Delete it from `folders`, `files` or both? What happens to rules that mention it: remove the name from each rule's `namespaces` and `allowImports`? And is a rule left with no `namespaces`, or no `allowImports`, deleted? |
 | Rename a namespace | `POST /api/namespace/rename` `{ "from": "ui", "to": "view" }` | Rename in every rule too. What if `to` already exists: merge, or `409`/`422`? |
 | Add or remove a pattern | `POST` / `DELETE /api/namespace/pattern` | Validate the glob (`globset`) and reject an invalid one with `422`. What about a duplicate pattern? |
-| Add a rule, or edit `allowImports` | `POST /api/rule`, `PATCH …` | Rules have no id: is a rule identified by its index (fragile when the file changes), or by its `namespaces` list? Should a rule that references an undefined namespace be refused? `docs/design.md` says such rules are disallowed, but nothing validates it (CLAUDE.md, *Flagged*). |
+| Add a rule, or edit `allowImports` | `POST /api/rule`, `PATCH …` | Rules have no id: is a rule identified by its index (fragile when the file changes), or by its `namespaces` list? Should a rule that references an undefined namespace be refused? Today rule names aren't validated: a name no declaration defines matches no file, so it allows nothing (`docs/design.md`, *Rule Evaluation*). |
 
 A planned tree view could map gestures onto these operations. None of this is specified:
 

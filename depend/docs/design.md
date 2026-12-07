@@ -1,6 +1,6 @@
 # depend: design specification
 
-This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/config-server-api.md`. How the code is organised is in `CLAUDE.md`.
+This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/config-server-api.md`. How the code is organised is in `docs/architecture.md`.
 
 ## Principles
 
