@@ -86,7 +86,32 @@ Run after every group is applied, before validation. If one fails, stop.
 
 1. **Peers:** `pnpm peers check --lockfile-only` (available). Any new issue relative to the baseline means stop.
 2. **Build permissions:** `pnpm permissions list` (available). Anything newly awaiting approval means stop and report. Never approve, deny or skip it.
-3. **Skill links:** pnpm-managed links in `.claude/skills/` must still resolve: `find .claude/skills -maxdepth 1 -type l ! -exec test -e {} \; -print` should print nothing (available, read-only). See [known-constraints.md](known-constraints.md) KC-005.
+3. **Skill links:** every pnpm-managed link in `.claude/skills/` must exist and resolve (available, read-only). Silence is never a pass: the check prints each link it inspects and fails when the directory, either marker of the `# pnpm` block in `.claude/skills/.gitignore`, the block's entries or a listed link is missing.
+
+   ```bash
+   ( cd ~/dev || exit 1
+     d=.claude/skills
+     [ -d "$d" ] || { echo "FAIL: $PWD/$d is not a directory"; exit 1; }
+     [ -f "$d/.gitignore" ] || { echo "FAIL: $d/.gitignore is missing"; exit 1; }
+     grep -qx '# pnpm' "$d/.gitignore" || { echo "FAIL: the '# pnpm' marker is missing from $d/.gitignore"; exit 1; }
+     grep -qx '# pnpm end' "$d/.gitignore" || { echo "FAIL: the '# pnpm end' marker is missing from $d/.gitignore"; exit 1; }
+     names=$(sed -n '/^# pnpm$/,/^# pnpm end$/{s|^/||p}' "$d/.gitignore")
+     [ -n "$names" ] || { echo "FAIL: no links listed in the '# pnpm' block of $d/.gitignore"; exit 1; }
+     n=0; bad=0
+     for name in $names; do
+       n=$((n+1)); p="$d/$name"
+       if [ ! -L "$p" ]; then echo "FAIL $name: missing, or not a symlink"; bad=1
+       elif [ ! -e "$p" ]; then echo "FAIL $name: broken -> $(readlink "$p")"; bad=1
+       else echo "ok   $name -> $(readlink "$p")"; fi
+     done
+     for p in "$d"/*; do [ -L "$p" ] || continue
+       case " $(echo $names) " in *" ${p##*/} "*) ;; *) echo "NOTE ${p##*/}: symlink not listed in the '# pnpm' block, not inspected";; esac
+     done
+     echo "inspected $n link(s)"
+     [ "$bad" = 0 ] )
+   ```
+
+   It passes only if it exits 0 **and** the names it inspected are exactly the links [known-constraints.md](known-constraints.md) KC-005 lists. pnpm writes both the links and the block, so a link removed together with its block entry would otherwise go unnoticed; a missing or extra name means stop. Report any `NOTE` line.
 4. **Extension types vs engines:** in every VS Code extension, the minimum of `@types/vscode` must not exceed the minimum of `engines.vscode` ([known-constraints.md](known-constraints.md) KC-004, *inferred*). This is a static comparison of the manifests. Note that KC-004 has a declared version mismatch at baseline, to investigate (`^1.146.0` vs `^1.134.0` everywhere). Report it as a baseline condition. If the packaging incompatibility is confirmed, the options are an `engines` decision (Tier 3) or holding `@types/vscode` back.
 
 ## Side effects of validation

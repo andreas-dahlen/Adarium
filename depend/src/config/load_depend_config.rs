@@ -5,7 +5,10 @@ use std::path::Path;
 use crate::config::CONFIG_FILE_NAME;
 
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DependConfig"))]
 pub struct DependConfig {
+    /// Absent means `"any"`: it is read as `any` when missing, and left out
+    /// when written as `any`.
     #[serde(
         default,
         rename = "specifierPolicy",
@@ -26,6 +29,7 @@ pub struct DependConfig {
 /// Which specifier forms a project accepts for resolved relative imports.
 /// Rejected forms produce warnings, not rule violations.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SpecifierPolicy"))]
 #[serde(rename_all = "lowercase")]
 pub enum SpecifierPolicy {
     /// Every form.
@@ -44,11 +48,13 @@ impl SpecifierPolicy {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "NamespacePattern"))]
 pub struct NamespaceDeclaration {
     pub namespace: String,
     pub patterns: Vec<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "NamespaceRule"))]
 pub struct NamespaceRule {
     pub namespaces: Vec<String>,
     #[serde(rename = "allowImports")]

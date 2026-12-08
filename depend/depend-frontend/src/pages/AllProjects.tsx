@@ -1,13 +1,11 @@
 import { Errored, For, Loading, Show, createMemo } from 'solid-js'
-import { getProjects, type ProjectList, type ProjectSummary } from '@api/getProjects.ts'
-import './App.css'
-import { toProject } from './pageNavigation.ts'
+import { getProjects } from '@api/getProjects.ts'
+import { toProject } from '../pageNavigation.ts'
+import type { ProjectSummary } from '../types/api/generated/ProjectSummary.ts'
 
 export default function AllProjects() {
   return (
     <main>
-      <h1>depend</h1>
-      <h2>Projects</h2>
       <Errored
         fallback={(error, reset) => (
           <p>
@@ -25,14 +23,10 @@ export default function AllProjects() {
 }
 
 function ProjectList() {
-  // An async memo: pending until the fetch lands, so <Loading> shows its
-  // fallback meanwhile; a rejection goes to <Errored>.
   const projects = createMemo(() => getProjects())
-
   const roots = createMemo(() =>
     projects().filter(project => project.parentId === null)
   )
-
   return (
     <ul>
       <For each={roots()} fallback={<li>No depend.json found under --root.</li>}>
@@ -44,27 +38,20 @@ function ProjectList() {
   )
 }
 
-function getChildren(projects: ProjectSummary[], parentId: string) {
-  return projects.filter(project => project.parentId === parentId)
-}
-
 function ProjectTree(props: {
   project: ProjectSummary
   projects: ProjectSummary[]
 }) {
   const children = createMemo(() =>
-    getChildren(props.projects, props.project.id)
+    props.projects.filter(project => project.parentId === props.project.id)
   )
-
   return (
     <li>
       <button
         class="project-button"
-        onClick={() => toProject(props.project.id)}
-      >
+        onClick={() => toProject(props.project.id)}>
         {props.project.name}
       </button>
-
       <Show when={children().length > 0}>
         <ul>
           <For each={children()}>

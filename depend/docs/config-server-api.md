@@ -81,165 +81,16 @@ Queries have no side effects and always read the current state from disk. `HEAD`
 
 ## 3. TypeScript types
 
-```ts
-export interface ApiError {
-  error: string
-}
+The TypeScript types of every response are generated from the Rust types that serialise it, so they can't drift from the JSON. The sources are the `Api`-prefixed response types in `src/api/` and, for `GET /api/config`, `config::DependConfig`, which is `depend.json`'s own format. `cargo test` writes one file per type into [`depend-frontend/src/types/api/generated/`](../depend-frontend/src/types/api/generated/). Never edit those files: change the Rust type and run `cargo test`. How the generation is set up is described in [`architecture.md`, *The frontend's TypeScript types*](architecture.md#the-frontends-typescript-types).
 
-export interface ProjectFailure {
-  projectId: string
-  status: 'failed'
-  error: string
-}
+Each endpoint's response type is the one named in [*Endpoints*](#2-endpoints): `ProjectList`, `AnalysisResult` and `ConfigResult`. Error bodies are `ApiError`. The other generated types are the parts of these. The types use this document's names, with these differences in how they are put together:
 
-// GET /api/projects
-export interface ProjectSummary {
-  id: string               // project id
-  name: string             // directory name, for display only; not unique
-  parentId: string | null  // id of the closest enclosing project
-}
-
-export interface ProjectList {
-  projects: ProjectSummary[] // sorted; a parent always precedes its children
-}
-
-// GET /api/analysis
-
-/** Path relative to the analysed project's root, `/`-separated and percent-encoded (§1); `"."` is the root. Stable while the path is. */
-export type NodeId = string
-
-/** Opaque; unique within one response only. */
-export type EdgeId = string
-
-export interface Position {
-  line: number   // 1-based
-  column: number // 1-based, UTF-16 code units
-}
-
-export interface SourceLocation {
-  start: Position
-  end: Position
-}
-
-/** `null` means there is no such line (start or end of file); `""` is an existing empty line. */
-export interface SourceExcerpt {
-  before: string | null // the line before the import
-  line: string          // the import's line
-  after: string | null  // the line after the import
-}
-
-export interface NamespaceMembership {
-  file: string | null   // namespace from the file declarations
-  folder: string | null // namespace from the folder declarations
-}
-
-// Tree: the hierarchy is expressed only by `parentId`.
-export interface FolderNode {
-  id: NodeId
-  kind: 'folder'
-  name: string
-  parentId: NodeId | null // null only for the root, "."
-  /** Presentation only: the folder namespace of the folder's own path, never used by rules
-   *  and never implying anything about its contents. null: none matches; always null for the root. */
-  namespace: string | null
-}
-
-export interface FileNode {
-  id: NodeId
-  kind: 'file'
-  name: string
-  parentId: NodeId
-  namespaces: NamespaceMembership | null // null: the file has no namespace
-}
-
-/** The root of a nested project. Its contents are not listed. */
-export interface ProjectNode {
-  id: NodeId
-  kind: 'project'
-  name: string
-  parentId: NodeId
-  projectId: string // project id, relative to --root
-}
-
-export type TreeNode = FolderNode | FileNode | ProjectNode
-
-/** Where an import is written. */
-export interface ImportSite {
-  sourceId: NodeId         // the file node the import is written in
-  specifier: string        // the import specifier as written
-  location: SourceLocation // the specifier's string literal, quotes included; end is exclusive
-  excerpt: SourceExcerpt
-}
-
-/** A relative import statement recorded in the project's dependency graph. */
-export interface DependencyEdge extends ImportSite {
-  id: EdgeId
-  targetId: NodeId | null // a file node; null: the import didn't resolve
-}
-
-export type ViolationKind =
-  | 'undefined-both-namespaces'
-  | 'undefined-source-namespace'
-  | 'undefined-dependency-namespace'
-  | 'disallowed-import'
-
-export interface Violation {
-  edgeId: EdgeId
-  kind: ViolationKind
-}
-
-export type SpecifierForm = 'exact' | 'substituted' | 'inferred' | 'directory-index'
-
-export interface SpecifierWarning {
-  edgeId: EdgeId
-  form: SpecifierForm // the form the project's specifierPolicy rejects
-}
-
-/** An import that leaves the project. It is not an edge. */
-export type ScopeWarning = ImportSite &
-  (
-    | { reason: 'outside-root'; targetId: null }     // resolves outside the analysed project's root
-    | { reason: 'nested-project'; targetId: NodeId } // a project node
-  )
-
-export interface Analysis {
-  projectId: string
-  status: 'ok'
-  nodes: TreeNode[]
-  edges: DependencyEdge[]
-  violations: Violation[]
-  scopeWarnings: ScopeWarning[]
-  specifierWarnings: SpecifierWarning[]
-}
-
-export type AnalysisResult = Analysis | ProjectFailure
-
-// GET /api/config — the depend.json format (see docs/design.md)
-export interface NamespacePattern {
-  namespace: string
-  patterns: string[]
-}
-
-export interface NamespaceRule {
-  namespaces: string[]
-  allowImports: string[]
-}
-
-export interface DependConfig {
-  specifierPolicy?: 'any' | 'explicit' | 'source' // absent means 'any'
-  folders: NamespacePattern[]
-  files: NamespacePattern[]
-  rules: NamespaceRule[]
-}
-
-export interface ProjectConfig {
-  projectId: string
-  status: 'ok'
-  config: DependConfig
-}
-
-export type ConfigResult = ProjectConfig | ProjectFailure
-```
+- **The outcome is only in the union.** `AnalysisResult` is `{ "status": "ok" } & Analysis | { "status": "failed" } & ProjectFailure`, and `ConfigResult` is built the same way. Narrow on `status` first. The named `Analysis`, `ProjectConfig` and `ProjectFailure` types don't contain `status`.
+- **Tree nodes are one union.** `TreeNode` is a union on `kind` (`"folder"`, `"file"`, `"project"`); there are no separate named types for its members. Use `Extract<TreeNode, { kind: "file" }>` for one kind. This document still writes `FolderNode.namespace`, `FileNode.namespaces` and `ProjectNode.projectId` for a field of one kind of node.
+- **Import-site fields are written out.** `DependencyEdge` and `ScopeWarning` each contain `sourceId`, `specifier`, `location` and `excerpt` directly; there is no named type for them.
+- **Violation kinds have no named type.** `Violation["kind"]` is the union of the four codes. It is written by hand in `ApiViolation`, because the codes come from the CLI's `describe_violation`, and a test (`violation_kind_type_lists_every_violation_code`) checks that the union and the codes are the same set.
+- **Ids are `string`.** Project, node and edge ids have no type of their own; [*Conventions*](#1-conventions) defines them.
+- **Optional values are `T | null`**, as in [*JSON*](#json). `DependConfig.specifierPolicy` is the one field that can be absent (`specifierPolicy?:`).
 
 ## 4. Endpoint details
 
@@ -258,6 +109,8 @@ The response lists every project (a directory with a `depend.json`) under `--roo
 ```
 
 - The list is empty when there are no projects.
+- The list is sorted by project path, so a parent always comes before its children.
+- `parentId` is the id of the closest project that contains this one, and `null` for a project with none.
 - `name` is the project directory's name; for `"."` it is the name of `--root`. It is for display only and is not unique.
 - Errors: `500`.
 
@@ -301,6 +154,8 @@ Empty folders, folders with only non-source files, non-source files, `--exclude`
 
 `name` is the last path segment; for `"."` it is the name of the project directory. `ProjectNode.projectId` is the nested project's id relative to `--root`: in the analysis of `packages/a`, the nested project `packages/a/inner` is the node `"inner"` with `projectId: "packages/a/inner"`.
 
+A file node's `namespaces` is `null` when the file belongs to no namespace. Otherwise `file` and `folder` are the namespaces its `files` and `folders` declarations give it, each `null` when none matches.
+
 **Order:** depth-first, each node before its children. Within a folder, folders and project nodes come first, then files, each group sorted by name. The tree can be built in one pass.
 
 #### Edges
@@ -314,6 +169,8 @@ Empty folders, folders with only non-source files, non-source files, `--exclude`
 - Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a folder is collapsed.
 
 Edges are ordered by source node (in node order), then by position.
+
+Edges and scope warnings say where their import is written. `sourceId` is the file node it is written in, and `specifier` the specifier as written. `location` covers the specifier's string literal, quotes included, and its `end` is exclusive. `excerpt` holds the import's `line` and the lines `before` and `after` it. `before` or `after` is `null` when there is no such line, at the start or end of the file; `""` is an existing empty line.
 
 #### Invariants
 
@@ -432,6 +289,7 @@ The response is a view of the existing analysis output; it introduces no graph m
 #### Other rules
 
 - `kind` values are the violation codes the CLI prints (`violations::describe_violation`).
+- A specifier warning's `form` is the form the project's `specifierPolicy` rejects.
 - Responses contain no message text. The frontend words violations and warnings itself.
 - Analysis failure: `200` `ProjectFailure`. Errors: `400`, `404`, `500`.
 

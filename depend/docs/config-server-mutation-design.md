@@ -105,7 +105,7 @@ Constraints that apply to any mutation endpoint:
 
 ### What the frontend has today
 
-**Fact (code).** `depend-frontend/src/api/` contains `getProjects.ts` and `getConfig.ts`, and `App.tsx` lists project ids. There is no analysis client, no configuration view and no editing UI yet. The frontend's configuration needs are therefore known only from the planned views described in the contract (a form, and a tree with gestures), not from code. The design below is not constrained by any existing frontend behaviour.
+**Fact (code, checked 2026-12-07).** `depend-frontend/src/api/` contains `getProjects.ts`, `getAnalysis.ts` and `getConfig.ts`. `AllProjects.tsx` lists the projects as a tree, and `Project.tsx` shows one project's file tree from its analysis, read-only. There is no configuration view and no editing UI yet. The frontend's configuration needs are therefore known only from the planned views described in the contract (a form, and a tree with gestures), not from code. The design below is not constrained by any existing frontend behaviour.
 
 ---
 

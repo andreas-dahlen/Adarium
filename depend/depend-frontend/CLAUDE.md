@@ -1,6 +1,6 @@
 # depend-frontend
 
-`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. It shows the projects under the server's `--root`. It is planned to show their file trees, imports and diagnostics, and to edit their `depend.json`. Its only connection to the backend is the JSON API under `/api`. Today it lists project ids (`src/App.tsx`) and has clients for `GET /api/projects` and `GET /api/config`.
+`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. It shows the projects under the server's `--root`. It is planned to show their file trees, imports and diagnostics, and to edit their `depend.json`. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects (`src/AllProjects.tsx`) and shows a project's file tree (`src/Project.tsx`), with clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`.
 
 The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies here too, in particular *Contracts are explicit* and *Inconsistencies go to the user*. This file adds what is specific to the frontend.
 
@@ -8,7 +8,7 @@ The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies 
 
 | Document | Owns | Read it |
 |---|---|---|
-| [`../docs/config-server-api.md`](../docs/config-server-api.md) | The HTTP contract: endpoints, JSON, ids, status codes, the TypeScript types (§3) and the routes outside `/api` (§6). It wins over every other document | Before writing or changing an API client or a type in `src/api/` |
+| [`../docs/config-server-api.md`](../docs/config-server-api.md) | The HTTP contract: endpoints, JSON, ids, status codes, how the generated TypeScript types read (§3) and the routes outside `/api` (§6). It wins over every other document | Before writing or changing an API client in `src/api/`, or when using a type from `src/types/api/generated/` |
 | [`../README.md`](../README.md) | A guide to the API for frontend work: how to call each endpoint, [the two kinds of failure](../README.md#two-kinds-of-failure), [how the analysis lists relate](../README.md#how-the-lists-relate), and what is planned | When starting a feature that uses the API |
 | [`README.md`](README.md) | The package scripts | When a script's behaviour matters |
 | [`../docs/architecture.md`, *Build and packaging*](../docs/architecture.md#build-and-packaging) | How the build reaches `config-server`, the distribution and the extension | Before changing the build settings in `vite.config.ts` |
@@ -26,7 +26,7 @@ The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies 
 
 If the UI needs domain information that the API doesn't expose, extend the API ([*Adding an API endpoint*](../docs/architecture.md#adding-an-api-endpoint), with a contract update). Don't reimplement the domain logic in the frontend. For example, a view that wants to know which declaration placed a file in a namespace has to get that from the API, not by matching `depend.json`'s patterns itself.
 
-**The contract wins.** The types in `src/api/` are written by hand to mirror [the contract's TypeScript types](../docs/config-server-api.md#3-typescript-types); nothing generates or checks them. Update them in the same piece of work as a contract change. If a type and the contract disagree, report it rather than choosing one.
+**API types are generated; never edit them.** The types in `src/types/api/generated/` are generated from the backend's response types by `cargo test` ([the contract's *TypeScript types*](../docs/config-server-api.md#3-typescript-types)). Never edit them by hand: change the Rust type, run `cargo test` from `depend/` to regenerate them, then `pnpm run type` here. Import them from `generated/` directly. The contract still wins on what the fields mean: if a generated type, the contract and the server's behaviour disagree, report it rather than choosing one.
 
 **One client function per endpoint**, in `src/api/<functionName>.ts`, following `getProjects.ts` and `getConfig.ts`. A client:
 
@@ -36,7 +36,7 @@ If the UI needs domain information that the API doesn't expose, extend the API (
 
 Treat ids as opaque: compare them and pass them back, and show `name` to the user.
 
-**Solid 2.0, not Solid 1.x or React.** Read the `solid-2.0` skill before writing a component, and check unfamiliar names against `node_modules/solid-js/CHEATSHEET.md`. Async data is an async `createMemo` under `<Loading>` and `<Errored>`, as `ProjectList` in `src/App.tsx` does it.
+**Solid 2.0, not Solid 1.x or React.** Read the `solid-2.0` skill before writing a component, and check unfamiliar names against `node_modules/solid-js/CHEATSHEET.md`. Async data is an async `createMemo` under `<Loading>` and `<Errored>`, as `ProjectList` in `src/AllProjects.tsx` does it.
 
 ## Critical reminders
 

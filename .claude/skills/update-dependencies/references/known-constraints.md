@@ -75,8 +75,9 @@ Every change to this file needs **its own approval**: adding, updating, re-datin
 - **Applies to:** `solid-js`, `@solidjs/web`. The links in `.claude/skills/` are `reactivity-diagnostics`, `solid-2.0`, `solid-2.0-cheatsheet` (→ `node_modules/.pnpm/solid-js@2.0.4/...`) and `server-components` (→ `node_modules/.pnpm/@solidjs+web@2.0.4_solid-js@2.0.4/...`).
 - **Constraint:** the link targets contain the installed version. An update to either package changes the store path, so the links must be rewritten by pnpm or they break. They're governed by `permissions` and `skills.dirs` in `pnpm-workspace.yaml` and listed in the `# pnpm` block of `.claude/skills/.gitignore`.
 - **Evidence:** verified for the current state (`ls -la .claude/skills`, 2026-12-07). Inferred that pnpm rewrites the links on install.
-- **Verify with:** `find .claude/skills -maxdepth 1 -type l ! -exec test -e {} \; -print`, a quick integrity check that prints broken links. It should print nothing after any install.
-  - It only detects broken links. It doesn't prove the links point to the currently installed versions of `solid-js` and `@solidjs/web`.
+- **Verify with:** the skill-link check in [validation.md](validation.md#post-install-checks) (post-install check 3), run from the workspace root. It confirms that each link listed above exists as a symlink and resolves, and prints its target.
+  - It doesn't prove the links point to the currently installed versions of `solid-js` and `@solidjs/web`.
+  - It replaced a `find … -print` check on 2026-12-08. That check printed nothing, which counted as a pass, when run outside the workspace root or when a link had been deleted rather than broken.
   - Stage 2 must observe whether pnpm rewrites these links during installation, and record that behaviour along with the expected link targets.
 - **Last verified:** 2026-12-07 (pre-skill investigation; current state only).
 - **Lifting condition:** none. Re-check after every install that touches either package (stage 2 observes the rewrite behaviour).

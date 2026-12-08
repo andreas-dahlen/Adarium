@@ -70,6 +70,7 @@ The split of responsibilities between the language server and the extension is s
 depend is verified with Cargo and pnpm directly, not through Nx targets: Nx (`project.json`) only wraps `build` and `install-extension`, and there is no Justfile recipe for tests or lints.
 
 - Rust changes: `cargo build`, `cargo test`, `cargo clippy` and `cargo fmt`, as appropriate.
+- `cargo test` also regenerates the frontend's API types in `depend-frontend/src/types/api/generated/` from the response types. After changing a response type, run it, then `pnpm run type` in `depend-frontend/`. ts-rs doesn't delete files, so remove the generated file of a renamed or removed type by hand ([*The frontend's TypeScript types*](docs/architecture.md#the-frontends-typescript-types)).
 - Extension changes: also `pnpm run type` and `pnpm run build` in `depend-vscode/`.
 - Frontend work runs against the real API with `just dev-frontend` and `just dev-api` side by side. The frontend's own checks are in [`depend-frontend/CLAUDE.md`](depend-frontend/CLAUDE.md#verifying-a-change).
 - After Rust changes that affect LSP behaviour, or after frontend changes, rebuild the extension with `just build-vscode`, or it keeps running the old build.

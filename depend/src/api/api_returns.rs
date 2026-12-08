@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProjectFailure"))]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ApiProjectFailure {
     pub project_id: String,
@@ -20,6 +21,7 @@ impl ApiProjectFailure {
 
 /// The JSON body of every API error response.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "ApiError"))]
 pub(crate) struct ApiError {
     error: String,
 }

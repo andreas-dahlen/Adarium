@@ -1,46 +1,5 @@
-/** A namespace and the glob patterns that place paths in it. */
-export interface NamespacePattern {
-  namespace: string
-  patterns: string[]
-}
-
-/** The namespaces in `namespaces` may import from those in `allowImports`. */
-export interface NamespaceRule {
-  namespaces: string[]
-  allowImports: string[]
-}
-
-/**
-A project's `depend.json` as the backend parses it: collections keep the
-file's order, absent ones are `[]`, unknown keys are dropped.
-*/
-export interface DependConfig {
-  /** Absent means `'any'`. */
-  specifierPolicy?: 'any' | 'explicit' | 'source'
-  folders: NamespacePattern[]
-  files: NamespacePattern[]
-  rules: NamespaceRule[]
-}
-
-export interface ProjectConfig {
-  projectId: string
-  status: 'ok'
-  config: DependConfig
-}
-
-/** The project's `depend.json` is missing or invalid. A state of the project, not a failed request. */
-export interface ProjectFailure {
-  projectId: string
-  status: 'failed'
-  error: string
-}
-
-export type ConfigResult = ProjectConfig | ProjectFailure
-
-/** The JSON body of every API error response. */
-interface ApiError {
-  error: string
-}
+import type { ConfigResult } from '../types/api/generated/ConfigResult.ts'
+import type { ApiError } from '../types/api/generated/ApiError.ts'
 
 /**
 `GET /api/config?project=<id>`: the `depend.json` of the project with this

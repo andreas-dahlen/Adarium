@@ -13,7 +13,7 @@ The workspace's own conventions still apply: the root `CLAUDE.md` (pnpm, Nx thro
 
 ## Availability: read this first
 
-The skill is being built in stages, and parts of it depend on a helper script (`scripts/depstate.mjs`) and on pnpm behaviour that hasn't been verified yet. Markers used throughout this skill:
+The skill is being built in stages, and parts of it depend on a helper script (the skill's own `scripts/depstate.mjs`; see [Where commands run](#where-commands-run)) and on pnpm behaviour that hasn't been verified yet. Markers used throughout this skill:
 
 - **Available:** the command was observed working with pnpm 12.26.0 on this workspace (2026-12-07), and is read-only.
 - **[stage 2]**, **[stage 4]**: unavailable until that implementation stage is complete. Don't run these commands, and don't approximate them with other commands.
@@ -26,6 +26,16 @@ The skill is being built in stages, and parts of it depend on a helper script (`
 | `rollback` | **[stage 4]** | Nothing. |
 
 If the user asks for a mode that isn't available, say which stage it's waiting on and stop. Don't improvise it with raw pnpm commands, Just recipes or git.
+
+## Where commands run
+
+The skill works on the whole `~/dev` workspace, whichever project the session started in. Claude Code loads it from `~/dev/.claude/skills/` in any directory inside the repository, so a session started in `~/dev/depend` can run it too.
+
+- **Find the workspace root first.** At the start of preflight, before any other command, run `git rev-parse --show-toplevel`. Check that it prints `/home/david/dev` and that `pnpm-workspace.yaml` exists there. If either check fails (the session is outside the workspace, or in a git worktree of it), stop and ask.
+- **Run every command from the root.** Start each shell command with `cd ~/dev &&`, and read files by their absolute path. Don't rely on an earlier `cd`: when the session started in a child project, the shell goes back to that directory after a command that ends outside it.
+- **Workspace-relative paths.** Unless listed under skill-relative paths below, every path in this skill and its references is relative to the workspace root: `./nx`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, the pnpm-managed links in `.claude/skills/`, `.github/workflows/`, the `Justfile`, and the `scripts/` entries under *Tooling not to use* (`~/dev/scripts/`).
+- **Skill-relative paths.** `SKILL.md`, `references/…` and the helper `scripts/depstate.mjs` are relative to the skill's own directory, `${CLAUDE_SKILL_DIR}` (`~/dev/.claude/skills/update-dependencies/`). Call the helper by its full path, `${CLAUDE_SKILL_DIR}/scripts/depstate.mjs`.
+- **Absolute paths.** Run state lives in `~/.local/state/claude-update-dependencies/<run-id>/`, outside the repository.
 
 ## Hard rules
 
@@ -73,6 +83,7 @@ These hold in every mode and at every stage. If following the workflow would mea
 ## Workflow
 
 ### 1. Preflight and baseline
+- Confirm the workspace root ([Where commands run](#where-commands-run)).
 - Inspect the working tree with `git --no-optional-locks status --porcelain=v2 --untracked-files=all` and `git diff --stat` (**available**). List the pre-existing dirty and untracked files, and say plainly that the run doesn't own them.
 - The working tree as it stands is the **adopted baseline**. Don't ask the user to commit first. Rollback returns to this baseline, never to HEAD.
 - **[stage 2]** `depstate init` records the baseline: the manifest inventory, the dependency-file copies and hashes, and hashes of every pre-existing dirty file ([rollback.md](references/rollback.md#the-baseline)).

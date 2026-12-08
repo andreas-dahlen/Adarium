@@ -1,0 +1,4 @@
+# `cargo test` writes the TypeScript types of the config-server API (ts-rs,
+# from the `#[ts(export)]` response types in `src/api/`) into the frontend.
+[env]
+TS_RS_EXPORT_DIR = { value = "depend-frontend/src/types/api/generated", relative = true }

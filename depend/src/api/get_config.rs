@@ -13,6 +13,7 @@ use crate::config::{DependConfig, load_depend_config};
 // Response types: `docs/config-server-api.md` §3 (`ConfigResult`).
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "ConfigResult"))]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub(super) enum ApiConfigResult {
     Ok(ApiProjectConfig),
@@ -20,6 +21,7 @@ pub(super) enum ApiConfigResult {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProjectConfig"))]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ApiProjectConfig {
     project_id: String,

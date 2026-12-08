@@ -69,7 +69,7 @@ Each component has one responsibility, and the "must not" column matters as much
 | `cli/` | Presenting violations and warnings on the terminal. | Hold analysis logic. |
 | `lsp/` | The LSP lifecycle, project and configuration state per workspace, and mapping violations and warnings to diagnostics. | Reimplement analysis. It calls into `project/`. |
 | `config_server/` | The `config-server` HTTP lifecycle (bind, readiness line, graceful shutdown), finding and serving the built frontend, opening the browser, and mounting `api/` at `/api`. | Hold analysis, config or API logic. |
-| `api/` | The `/api` router, its shared state (`ApiState`) and error shape (`ApiError`), and one file, or folder, per handler. Response types are prefixed `Api` (`ApiViolation`) so they never shadow domain types. The one exception is `GET /api/config`, which embeds `config::DependConfig` as it is: `depend.json`'s own format is the contract there, so renaming one of its serde fields changes the API too. | Hold analysis or config logic. Handlers are adapters: they call `project/` and `config/` to do the work, and use domain types only to map the results into responses. |
+| `api/` | The `/api` router, its shared state (`ApiState`) and error shape (`ApiError`), and one file, or folder, per handler. Response types are prefixed `Api` (`ApiViolation`) so they never shadow domain types. The one exception is `GET /api/config`, which embeds `config::DependConfig` as it is: `depend.json`'s own format is the contract there, so renaming one of its serde fields changes the API too. In test builds, the response types and `DependConfig` also generate the frontend's TypeScript types ([*The frontend's TypeScript types*](#the-frontends-typescript-types)). | Hold analysis or config logic. Handlers are adapters: they call `project/` and `config/` to do the work, and use domain types only to map the results into responses. |
 | `main.rs` | Command dispatch, exit codes ([`design.md`, *Commands*](design.md#commands)), logger setup. | Grow analysis logic. |
 
 ## How projects are discovered
@@ -116,11 +116,21 @@ Handlers live in `api/`, one file per handler, or a folder when the handler has 
 
 **Linking diagnostics to edges.** `/api/analysis` returns violations and specifier warnings as references to edges. `link_to_edges.rs` matches them by (source file, specifier start offset). That works only because one import statement is exactly one edge, so a change that splits or merges edges has to change this key too.
 
+### The frontend's TypeScript types
+
+The frontend's API types are generated from the response types, so the TypeScript can't drift from the JSON. [`config-server-api.md`, *TypeScript types*](config-server-api.md#3-typescript-types) describes the result for the frontend; this section is how it is produced.
+
+- **ts-rs, in tests only.** `ts-rs` is a dev-dependency. Each response type carries `#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "…"))]`, so the derive exists only in test builds and the shipped binary doesn't contain it. The rename gives the TypeScript type the contract's name: `ApiAnalysis` becomes `Analysis`.
+- **What is exported.** Each endpoint's top-level response type (`ApiProjectList`, `ApiAnalysisResult`, `ApiConfigResult`) and `ApiError` also carry `export`. ts-rs exports the types they use along with them, including `config::DependConfig` and its parts, which are annotated the same way.
+- **Where it goes.** `.cargo/config.toml` sets `TS_RS_EXPORT_DIR` to `depend-frontend/src/types/api/generated/`. Every `cargo test` rewrites the files there, one per type. ts-rs never deletes a file: when a type is renamed or removed, delete its old file by hand.
+- **Serde is the shared source.** ts-rs reads the same `#[serde]` attributes that shape the JSON (renames, tags, `flatten`, `skip_serializing_if`), so a serde change changes the JSON and the TypeScript together. To give a field a precise TypeScript type, give it a precise Rust type: `form` is the enum `ApiSpecifierForm`, and a scope warning's `reason` and `targetId` are the flattened enum `ApiScopeTarget`.
+- **One hand-written type.** `ApiViolation.kind` stays the `&'static str` that `violations::describe_violation` returns, so the codes keep one source. Its TypeScript type is written in a `#[ts(type = …)]` attribute, and the test `violation_kind_type_lists_every_violation_code` (`api/get_analysis/get_analysis.rs`) fails if that union and the codes `describe_violation` returns for every `ViolationKind` aren't the same set.
+
 ### Adding an API endpoint
 
 1. Read the rules in the doc comment of `api/api_router.rs`. `api/get_config.rs` is the smallest complete example.
 2. Put the logic in `project/` or `config/`. The handler only parses the request, calls it and maps the result.
-3. Define the response types in the handler's file, prefixed `Api`. Return `Result<Json<T>, ApiFailure>`, using the helpers in `api_returns.rs`.
+3. Define the response types in the handler's file, prefixed `Api`. Return `Result<Json<T>, ApiFailure>`, using the helpers in `api_returns.rs`. Give each response type the test-only `TS` derive with the contract's name, and `export` on the top-level one ([*The frontend's TypeScript types*](#the-frontends-typescript-types)); `cargo test` then writes its TypeScript types.
 4. Take a query as `Result<Query<…>, QueryRejection>`, so a malformed one becomes a JSON `400` (`project_query.rs`), not axum's plain text.
 5. Run filesystem or CPU-heavy work in `tokio::task::spawn_blocking`, and map both errors: the panicked task and the function's own.
 6. Write nothing to stdout.

@@ -180,7 +180,7 @@ The full example in the contract, with a nested project, a scope warning and spe
 
 Field-by-field definitions: contract, [*`GET /api/analysis`*](docs/config-server-api.md#42-get-apianalysisprojectid).
 
-Frontend client: none yet. A `getAnalysis(projectId)` would follow `getConfig.ts`, with the types from the contract's [*TypeScript types*](docs/config-server-api.md#3-typescript-types).
+Frontend client: `getAnalysis(projectId)` in `src/api/getAnalysis.ts`. Its types are generated from the backend; the contract's [*TypeScript types*](docs/config-server-api.md#3-typescript-types) explains how they read.
 
 ## `GET /api/config?project=<id>`
 
@@ -242,4 +242,4 @@ These points are true of the code but not spelled out in the contract:
 - **Diagnostic order.** `violations` and `specifierWarnings` are in the order of the edges they point at. `scopeWarnings` are ordered like edges: by source node, then position.
 - **Sorting by name** compares names byte by byte, so it is case-sensitive: `Zebra.ts` sorts before `apple.ts`.
 - **A repeated `project` parameter** (`?project=a&project=b`) is a `400`, but its message says the parameter is "missing or empty".
-- **Frontend clients:** `getProjects` and `getConfig` exist in `depend-frontend/src/api/`; there is no client for `/api/analysis` yet.
+- **Frontend clients:** `getProjects`, `getAnalysis` and `getConfig` exist in `depend-frontend/src/api/`.

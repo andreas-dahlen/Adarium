@@ -12,11 +12,13 @@ use crate::api::api_router::ApiState;
 use crate::project::{DiscoveredProject, discover_projects};
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "ProjectList"))]
 pub(super) struct ApiProjectList {
     projects: Vec<ApiProjectSummary>,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProjectSummary"))]
 #[serde(rename_all = "camelCase")]
 struct ApiProjectSummary {
     /// The project root relative to `--root`, `/`-separated; `.` for the

@@ -2,7 +2,7 @@
 
 The skill must be able to undo exactly what it did, and nothing else, even though the working tree usually holds uncommitted work when a run starts and the user may keep working during it. This reference defines what a run records, what it owns, how a step that fails halfway is recovered, and the rules every restore follows. It covers phases 1, 6 and 8 of [SKILL.md](../SKILL.md).
 
-Everything here depends on the helper `scripts/depstate.mjs`, which doesn't exist yet. The helper and its commands are **[stage 2]**; rollback as a skill mode is **[stage 4]**. Until then, **don't restore anything by hand, and never with git**. If something needs undoing before stage 4, describe the situation to the user and let them decide.
+Everything here depends on the helper `scripts/depstate.mjs` in the skill's own directory (`~/dev/.claude/skills/update-dependencies/scripts/`), which doesn't exist yet. The helper and its commands are **[stage 2]**; rollback as a skill mode is **[stage 4]**. Until then, **don't restore anything by hand, and never with git**. If something needs undoing before stage 4, describe the situation to the user and let them decide.
 
 ## Run state
 

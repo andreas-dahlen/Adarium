@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::build_tree::NodeIndex;
-use super::{ApiImportSite, ApiPosition, ApiScopeWarning, ApiSourceExcerpt, ApiSourceLocation};
+use super::{
+    ApiImportSite, ApiPosition, ApiScopeTarget, ApiScopeWarning, ApiSourceExcerpt,
+    ApiSourceLocation, ApiSpecifierForm,
+};
 use crate::api::project_id::path_to_id;
 use crate::dependencies::{
     Dependency, DependencyEdge, OutOfScopeImport, OutOfScopeReason, SourcePosition, SpecifierForm,
@@ -78,13 +81,13 @@ pub(super) fn link_to_edges<'t, T, D>(
     linked.into_iter().map(|(_, dto)| dto).collect()
 }
 
-/// The kebab-case names of `docs/config-server-api.md`'s `SpecifierForm`.
-pub(super) fn form_name(form: SpecifierForm) -> &'static str {
+/// `docs/config-server-api.md`'s `SpecifierForm`.
+pub(super) fn api_specifier_form(form: SpecifierForm) -> ApiSpecifierForm {
     match form {
-        SpecifierForm::Exact => "exact",
-        SpecifierForm::Substituted => "substituted",
-        SpecifierForm::Inferred => "inferred",
-        SpecifierForm::DirectoryIndex => "directory-index",
+        SpecifierForm::Exact => ApiSpecifierForm::Exact,
+        SpecifierForm::Substituted => ApiSpecifierForm::Substituted,
+        SpecifierForm::Inferred => ApiSpecifierForm::Inferred,
+        SpecifierForm::DirectoryIndex => ApiSpecifierForm::DirectoryIndex,
     }
 }
 
@@ -102,14 +105,15 @@ pub(super) fn map_scope_warnings(
         .map(|warning| {
             // Analysis callers pass only nested project roots as excluded
             // paths, and the first (outermost) matching root is reported.
-            let (reason, target_id) = match &warning.reason {
-                OutOfScopeReason::OutsideRoot => ("outside-root", None),
-                OutOfScopeReason::ExcludedPath(path) => ("nested-project", Some(path_to_id(path))),
+            let target = match &warning.reason {
+                OutOfScopeReason::OutsideRoot => ApiScopeTarget::OutsideRoot { target_id: () },
+                OutOfScopeReason::ExcludedPath(path) => ApiScopeTarget::NestedProject {
+                    target_id: path_to_id(path),
+                },
             };
             ApiScopeWarning {
                 site: import_site(&warning.source, &warning.dependency),
-                reason,
-                target_id,
+                target,
             }
         })
         .collect()

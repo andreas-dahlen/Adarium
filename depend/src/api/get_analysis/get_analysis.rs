@@ -19,14 +19,15 @@ use crate::project::{
 use crate::violations::describe_violation;
 use build_tree::{EntryKind, NodeIndex, build_tree, tree_node};
 use link_to_edges::{
-    EdgeKeys, edge_id, form_name, import_site, link_to_edges, map_scope_warnings, site_key,
-    sorted_edges,
+    EdgeKeys, api_specifier_form, edge_id, import_site, link_to_edges, map_scope_warnings,
+    site_key, sorted_edges,
 };
 
 // Response types: `docs/config-server-api.md` §3. Every type serialised to
 // JSON is prefixed `Api`, so it never shadows the domain type it is built from.
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "AnalysisResult"))]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub(super) enum ApiAnalysisResult {
     Ok(ApiAnalysis),
@@ -34,6 +35,7 @@ pub(super) enum ApiAnalysisResult {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Analysis"))]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ApiAnalysis {
     project_id: String,
@@ -45,6 +47,7 @@ pub(super) struct ApiAnalysis {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "TreeNode"))]
 #[serde(
     tag = "kind",
     rename_all = "kebab-case",
@@ -78,24 +81,28 @@ enum ApiTreeNode {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "NamespaceMembership"))]
 struct ApiNamespaceMembership {
     file: Option<String>,
     folder: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Position"))]
 struct ApiPosition {
     line: u32,
     column: u32,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SourceLocation"))]
 struct ApiSourceLocation {
     start: ApiPosition,
     end: ApiPosition,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SourceExcerpt"))]
 struct ApiSourceExcerpt {
     before: Option<String>,
     line: String,
@@ -103,6 +110,7 @@ struct ApiSourceExcerpt {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ImportSite"))]
 #[serde(rename_all = "camelCase")]
 struct ApiImportSite {
     source_id: String,
@@ -112,6 +120,7 @@ struct ApiImportSite {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DependencyEdge"))]
 #[serde(rename_all = "camelCase")]
 struct ApiDependencyEdge {
     id: String,
@@ -121,26 +130,66 @@ struct ApiDependencyEdge {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Violation"))]
 #[serde(rename_all = "camelCase")]
 struct ApiViolation {
     edge_id: String,
+    /// The CLI's violation code (`describe_violation`), the one source of
+    /// these strings. The TypeScript union below is checked against it by
+    /// `violation_kind_type_lists_every_violation_code`.
+    #[cfg_attr(
+        test,
+        ts(
+            type = "\"undefined-both-namespaces\" | \"undefined-source-namespace\" | \"undefined-dependency-namespace\" | \"disallowed-import\""
+        )
+    )]
     kind: &'static str,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SpecifierWarning"))]
 #[serde(rename_all = "camelCase")]
 struct ApiSpecifierWarning {
     edge_id: String,
-    form: &'static str,
+    form: ApiSpecifierForm,
+}
+
+/// `dependencies::SpecifierForm`, as the API names it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SpecifierForm"))]
+#[serde(rename_all = "kebab-case")]
+enum ApiSpecifierForm {
+    Exact,
+    Substituted,
+    Inferred,
+    DirectoryIndex,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScopeWarning"))]
 #[serde(rename_all = "camelCase")]
 struct ApiScopeWarning {
     #[serde(flatten)]
     site: ApiImportSite,
-    reason: &'static str,
-    target_id: Option<String>,
+    #[serde(flatten)]
+    target: ApiScopeTarget,
+}
+
+/// Why an import leaves the project, and its target: `reason` decides
+/// whether there is a `targetId`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ScopeTarget"))]
+#[serde(
+    tag = "reason",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiScopeTarget {
+    /// Resolves outside the analysed project's root. There is no target:
+    /// `()` serialises as `null`.
+    OutsideRoot { target_id: () },
+    /// Resolves into a nested project: its project node.
+    NestedProject { target_id: String },
 }
 
 /// `GET /api/analysis?project=<id>`: one project's tree, dependency edges and
@@ -251,7 +300,7 @@ fn build_analysis(
             |warning| (&warning.source, &warning.dependency),
             |edge_id, warning| ApiSpecifierWarning {
                 edge_id,
-                form: form_name(warning.form),
+                form: api_specifier_form(warning.form),
             },
         ),
         scope_warnings: map_scope_warnings(&report.analysis.scope_warnings, &node_index),
@@ -261,10 +310,17 @@ fn build_analysis(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use serde_json::{Value, json};
+    use ts_rs::TS;
+
+    use crate::dependencies::{
+        Dependency, DependencyKind, SourceExcerpt, SourceLocation, SourcePosition,
+    };
+    use crate::violations::{Violation, ViolationKind};
 
     use crate::api::api_router::api_router;
     use crate::config::CONFIG_FILE_NAME;
@@ -925,5 +981,76 @@ mod tests {
             .collect();
         assert!(sources.contains("src/bad%FE/x.ts"), "{sources:?}");
         assert!(sources.contains("src/bad%FF/x.ts"), "{sources:?}");
+    }
+
+    /// Every violation kind, as a chain in which each kind names the next.
+    /// The `match` is exhaustive, so adding a kind fails to compile until it
+    /// is linked into the chain.
+    fn every_violation_kind() -> Vec<ViolationKind> {
+        fn next(kind: &ViolationKind) -> Option<ViolationKind> {
+            match kind {
+                ViolationKind::UndefinedBothNamespaces => {
+                    Some(ViolationKind::UndefinedSourceNamespace)
+                }
+                ViolationKind::UndefinedSourceNamespace => {
+                    Some(ViolationKind::UndefinedDependencyNamespace)
+                }
+                ViolationKind::UndefinedDependencyNamespace => {
+                    Some(ViolationKind::DisallowedImport)
+                }
+                ViolationKind::DisallowedImport => None,
+            }
+        }
+        std::iter::successors(Some(ViolationKind::UndefinedBothNamespaces), next).collect()
+    }
+
+    fn violation_of(kind: ViolationKind) -> Violation {
+        let position = SourcePosition {
+            offset: 0,
+            line: 1,
+            column: 1,
+        };
+        Violation {
+            source: PathBuf::from("a.ts"),
+            dependency: Dependency {
+                specifier: "./b".to_string(),
+                kind: DependencyKind::Import,
+                location: SourceLocation {
+                    start: position,
+                    end: position,
+                },
+                excerpt: SourceExcerpt {
+                    before: None,
+                    line: String::new(),
+                    after: None,
+                },
+            },
+            source_namespaces: None,
+            dependency_namespaces: None,
+            kind,
+        }
+    }
+
+    /// The TypeScript type of `Violation.kind` is written by hand
+    /// (`#[ts(type = …)]`); the codes come from `describe_violation`. The two
+    /// sets must be equal, so a code missing from the type and a stale extra
+    /// value both fail.
+    #[test]
+    fn violation_kind_type_lists_every_violation_code() {
+        let codes: BTreeSet<&str> = every_violation_kind()
+            .into_iter()
+            .map(|kind| describe_violation(&violation_of(kind)).kind)
+            .collect();
+
+        let declaration = ApiViolation::decl(&ts_rs::Config::default());
+        let union = declaration
+            .split("kind: ")
+            .nth(1)
+            .and_then(|rest| rest.split([',', '}']).next())
+            .unwrap_or_else(|| panic!("no `kind` field in {declaration}"));
+        // The literals are the quoted parts of `"a" | "b" | …`.
+        let in_type: BTreeSet<&str> = union.split('"').skip(1).step_by(2).collect();
+
+        assert_eq!(in_type, codes, "{declaration}");
     }
 }

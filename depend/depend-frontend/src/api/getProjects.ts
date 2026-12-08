@@ -1,21 +1,6 @@
-/** One project (a directory with a `depend.json`) under the server's `--root`. */
-export interface ProjectSummary {
-  /** Path relative to `--root`, `/`-separated; `"."` for the root itself. */
-  id: string
-  /** For display: the project directory's name. Not unique; use `id` to identify. */
-  name: string
-  /** The `id` of the closest project containing this one; `null` at the top level. */
-  parentId: string | null
-}
-
-export type ProjectList = {
-  projects: ProjectSummary[]
-}
-
-/** The JSON body of every API error response. */
-interface ApiError {
-  error: string
-}
+import type { ApiError } from '../types/api/generated/ApiError.ts'
+import type { ProjectList } from '../types/api/generated/ProjectList.ts'
+import type { ProjectSummary } from '../types/api/generated/ProjectSummary.ts'
 
 /**
 `GET /api/projects`: the projects the backend discovered under `--root`, as a
@@ -32,9 +17,7 @@ export async function getProjects(): Promise<ProjectSummary[]> {
   if (!response.ok) {
     throw new Error(await errorMessage(response))
   }
-  console.log(response)
   const body = (await response.json()) as ProjectList
-  console.log(body.projects)
   return body.projects
 }
 

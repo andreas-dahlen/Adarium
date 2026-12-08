@@ -1,0 +1,364 @@
+{
+  "folders": [],
+  "files": [
+    {
+      "namespace": "src/App.tsx",
+      "patterns": [
+        "src/App.tsx"
+      ]
+    },
+    {
+      "namespace": "src/api/getAnalysis.ts",
+      "patterns": [
+        "src/api/getAnalysis.ts"
+      ]
+    },
+    {
+      "namespace": "src/api/getConfig.ts",
+      "patterns": [
+        "src/api/getConfig.ts"
+      ]
+    },
+    {
+      "namespace": "src/api/getProjects.ts",
+      "patterns": [
+        "src/api/getProjects.ts"
+      ]
+    },
+    {
+      "namespace": "src/index.tsx",
+      "patterns": [
+        "src/index.tsx"
+      ]
+    },
+    {
+      "namespace": "src/nodeDisplay/TreeNode.tsx",
+      "patterns": [
+        "src/nodeDisplay/TreeNode.tsx"
+      ]
+    },
+    {
+      "namespace": "src/pageNavigation.ts",
+      "patterns": [
+        "src/pageNavigation.ts"
+      ]
+    },
+    {
+      "namespace": "src/pages/AllProjects.tsx",
+      "patterns": [
+        "src/pages/AllProjects.tsx"
+      ]
+    },
+    {
+      "namespace": "src/pages/Project.tsx",
+      "patterns": [
+        "src/pages/Project.tsx"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/Analysis.ts",
+      "patterns": [
+        "src/types/api/generated/Analysis.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/AnalysisResult.ts",
+      "patterns": [
+        "src/types/api/generated/AnalysisResult.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ApiError.ts",
+      "patterns": [
+        "src/types/api/generated/ApiError.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ConfigResult.ts",
+      "patterns": [
+        "src/types/api/generated/ConfigResult.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/DependConfig.ts",
+      "patterns": [
+        "src/types/api/generated/DependConfig.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/DependencyEdge.ts",
+      "patterns": [
+        "src/types/api/generated/DependencyEdge.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/NamespaceMembership.ts",
+      "patterns": [
+        "src/types/api/generated/NamespaceMembership.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/NamespacePattern.ts",
+      "patterns": [
+        "src/types/api/generated/NamespacePattern.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/NamespaceRule.ts",
+      "patterns": [
+        "src/types/api/generated/NamespaceRule.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/Position.ts",
+      "patterns": [
+        "src/types/api/generated/Position.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ProjectConfig.ts",
+      "patterns": [
+        "src/types/api/generated/ProjectConfig.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ProjectFailure.ts",
+      "patterns": [
+        "src/types/api/generated/ProjectFailure.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ProjectList.ts",
+      "patterns": [
+        "src/types/api/generated/ProjectList.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ProjectSummary.ts",
+      "patterns": [
+        "src/types/api/generated/ProjectSummary.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/ScopeWarning.ts",
+      "patterns": [
+        "src/types/api/generated/ScopeWarning.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/SourceExcerpt.ts",
+      "patterns": [
+        "src/types/api/generated/SourceExcerpt.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/SourceLocation.ts",
+      "patterns": [
+        "src/types/api/generated/SourceLocation.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/SpecifierForm.ts",
+      "patterns": [
+        "src/types/api/generated/SpecifierForm.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/SpecifierPolicy.ts",
+      "patterns": [
+        "src/types/api/generated/SpecifierPolicy.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/SpecifierWarning.ts",
+      "patterns": [
+        "src/types/api/generated/SpecifierWarning.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/TreeNode.ts",
+      "patterns": [
+        "src/types/api/generated/TreeNode.ts"
+      ]
+    },
+    {
+      "namespace": "src/types/api/generated/Violation.ts",
+      "patterns": [
+        "src/types/api/generated/Violation.ts"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "namespaces": [
+        "src/App.tsx"
+      ],
+      "allowImports": [
+        "src/pageNavigation.ts",
+        "src/pages/AllProjects.tsx",
+        "src/pages/Project.tsx"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/api/getAnalysis.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/AnalysisResult.ts",
+        "src/types/api/generated/ApiError.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/api/getConfig.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/ApiError.ts",
+        "src/types/api/generated/ConfigResult.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/api/getProjects.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/ApiError.ts",
+        "src/types/api/generated/ProjectList.ts",
+        "src/types/api/generated/ProjectSummary.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/index.tsx"
+      ],
+      "allowImports": [
+        "src/App.tsx"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/nodeDisplay/TreeNode.tsx"
+      ],
+      "allowImports": [
+        "src/types/api/generated/TreeNode.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/pages/AllProjects.tsx"
+      ],
+      "allowImports": [
+        "src/pageNavigation.ts",
+        "src/types/api/generated/ProjectSummary.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/pages/Project.tsx"
+      ],
+      "allowImports": [
+        "src/api/getAnalysis.ts",
+        "src/nodeDisplay/TreeNode.tsx",
+        "src/pageNavigation.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/Analysis.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/DependencyEdge.ts",
+        "src/types/api/generated/ScopeWarning.ts",
+        "src/types/api/generated/SpecifierWarning.ts",
+        "src/types/api/generated/TreeNode.ts",
+        "src/types/api/generated/Violation.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/AnalysisResult.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/Analysis.ts",
+        "src/types/api/generated/ProjectFailure.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/ConfigResult.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/ProjectConfig.ts",
+        "src/types/api/generated/ProjectFailure.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/DependConfig.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/NamespacePattern.ts",
+        "src/types/api/generated/NamespaceRule.ts",
+        "src/types/api/generated/SpecifierPolicy.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/DependencyEdge.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/SourceExcerpt.ts",
+        "src/types/api/generated/SourceLocation.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/ProjectConfig.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/DependConfig.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/ProjectList.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/ProjectSummary.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/ScopeWarning.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/SourceExcerpt.ts",
+        "src/types/api/generated/SourceLocation.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/SourceLocation.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/Position.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/SpecifierWarning.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/SpecifierForm.ts"
+      ]
+    },
+    {
+      "namespaces": [
+        "src/types/api/generated/TreeNode.ts"
+      ],
+      "allowImports": [
+        "src/types/api/generated/NamespaceMembership.ts"
+      ]
+    }
+  ]
+}
