@@ -2,12 +2,13 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run project-lint",
+      "name": "Run depend-vscode",
       "type": "extensionHost",
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
-        "${workspaceFolder}/../../.."
+        "--disable-extensions",
+        "${workspaceFolder}/.."
       ],
       "outFiles": [
         "${workspaceFolder}/dist/**/*.js"

@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@oxlint/plugins": "^1.96.0",
+    "@oxlint/plugins": "^1.97.0",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint-plugin-json-schema-validator": "^6.3.2",
@@ -24,9 +24,9 @@
     "globals": "^17.15.0",
     "jsonc-eslint-parser": "^3.3.2",
     "jsonc-parser": "^3.3.1",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.97.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
   },
   "allowScripts": {
@@ -36,6 +36,6 @@
     "eslint-plugin-unicorn@78.0.0": true
   },
   "dependencies": {
-    "eslint-plugin-oxlint": "^1.96.0"
+    "eslint-plugin-oxlint": "^1.97.0"
   }
 }

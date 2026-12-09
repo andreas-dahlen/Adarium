@@ -3,5 +3,6 @@ node_modules
 .vitest
 coverage
 *.vsix
-# Frontend staged by scripts/package-vscode.sh (build output).
-bin/*/frontend/
+# Distribution (executable and frontend) staged by scripts/package-vscode.sh
+# (build output; recreate it with `just build-vscode`).
+/bin/

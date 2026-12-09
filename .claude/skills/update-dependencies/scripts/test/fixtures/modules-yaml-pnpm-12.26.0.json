@@ -1,0 +1,50 @@
+{
+  "hoistedDependencies": {
+    "debug@4.3.4": {
+      "debug": "private"
+    },
+    "local-pkg@file:vendor/local-pkg": {
+      "local-pkg": "private"
+    },
+    "is-number@7.0.0": {
+      "is-number": "private"
+    },
+    "app": {
+      "app": "private"
+    },
+    "lib": {
+      "lib": "private"
+    },
+    "ms@2.1.2": {
+      "ms": "private"
+    }
+  },
+  "hoistPattern": [
+    "*"
+  ],
+  "included": {
+    "dependencies": true,
+    "devDependencies": true,
+    "optionalDependencies": true
+  },
+  "layoutVersion": 5,
+  "nodeLinker": "isolated",
+  "packageManager": "pnpm@12.26.0",
+  "pendingBuilds": [],
+  "prunedAt": "Tue, 08 Dec 2026 00:00:00 GMT",
+  "publicHoistPattern": [],
+  "skipped": [
+    "@emnapi/core@2.0.0-beta.3",
+    "@esbuild/aix-ppc64@0.28.2",
+    "@esbuild/darwin-arm64@0.28.2"
+  ],
+  "storeDir": "<store>/v11",
+  "virtualStoreDir": ".pnpm",
+  "virtualStoreDirMaxLength": 120,
+  "injectedDeps": {
+    "vendor/local-pkg": [
+      "node_modules/.pnpm/local-pkg@file+vendor+local-pkg/node_modules/local-pkg"
+    ]
+  },
+  "allowBuilds": {}
+}

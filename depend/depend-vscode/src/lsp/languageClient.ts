@@ -1,6 +1,5 @@
 import {
   LanguageClient,
-  TransportKind,
   Trace,
 } from 'vscode-languageclient/node'
 
@@ -11,7 +10,6 @@ export function createLanguageClient(
   const serverOptions = {
     command: serverPath,
     args: ['lsp', '--root', projectRoot, '--verbose'],
-    transport: TransportKind.stdio,
   }
 
   const clientOptions = {
