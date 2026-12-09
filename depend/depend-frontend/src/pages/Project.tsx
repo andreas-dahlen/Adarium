@@ -1,4 +1,4 @@
-import { createMemo, Errored, Loading, Show } from 'solid-js'
+import { createMemo, createSignal, Errored, Loading, Show } from 'solid-js'
 import { getPage, toAllProjects } from '../pageNavigation.ts'
 import { getAnalysis } from '../api/getAnalysis.ts'
 import { FileTree } from '../nodeDisplay/TreeNode.tsx'
@@ -40,6 +40,7 @@ function Project(props: { projectId: string }) {
     const current = result()
     return current.status === 'failed' ? current : undefined
   })
+  const [showDependencies, setShowDependencies] = createSignal(true)
 
   return (
     <>
@@ -48,7 +49,19 @@ function Project(props: { projectId: string }) {
       </Show>
 
       <Show when={analysis()}>
-        {(ok) => <FileTree analysis={ok()} />}
+        {(ok) => (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={showDependencies()}
+                onChange={event => setShowDependencies(event.currentTarget.checked)}
+              />{' '}
+              Show dependencies
+            </label>
+            <FileTree analysis={ok()} showDependencies={showDependencies()} />
+          </>
+        )}
       </Show>
     </>
   )

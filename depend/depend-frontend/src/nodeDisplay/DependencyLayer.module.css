@@ -1,0 +1,80 @@
+/*
+Dependency connectors (DependencyLayer.tsx). They differ from the filesystem
+connectors in shape (curves, not right angles), colour and arrowheads, and
+lie above the boxes, so a connector between distant branches stays one line.
+
+Status:
+- allowed: muted blue, thin, translucent;
+- unclassified: amber, an open arrowhead. Classification is incomplete, and
+  the line stays solid: the import exists;
+- disallowed: red, heaviest. Solid too: the import exists, the rules say it
+  shouldn't.
+*/
+
+.layer {
+  --allowed: light-dark(#3b6fb6, #7fa7e0);
+  --unclassified: light-dark(#b7791f, #e0b450);
+  --disallowed: light-dark(#d92d20, #ff6b5e);
+
+  position: absolute;
+  inset: 0;
+  z-index: 1; /* above the boxes; the filesystem connectors are below them */
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  /* The layer as a whole never takes the pointer, or it would cover the
+     boxes. pointer-events is inherited and can be set again, so a future
+     interaction surface can opt its own elements back in. */
+  pointer-events: none;
+}
+
+.connector[data-status='allowed'] {
+  --colour: var(--allowed);
+  --width: 1.5px;
+  opacity: 0.7; /* on the group: line, arrowhead and count fade together */
+}
+
+.connector[data-status='unclassified'] {
+  --colour: var(--unclassified);
+  --width: 2px;
+}
+
+.connector[data-status='disallowed'] {
+  --colour: var(--disallowed);
+  --width: 2.5px;
+}
+
+.line {
+  fill: none;
+  stroke: var(--colour);
+  stroke-width: var(--width);
+}
+
+/* A marker takes its styles from where it is defined, not from the path
+   that uses it, so each status has its own. */
+.arrow[data-status='allowed'] path {
+  fill: var(--allowed);
+}
+
+.arrow[data-status='disallowed'] path {
+  fill: var(--disallowed);
+}
+
+.arrow[data-status='unclassified'] path {
+  fill: none;
+  stroke: var(--unclassified);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.count {
+  fill: var(--colour);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+}

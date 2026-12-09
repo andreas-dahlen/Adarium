@@ -1,8 +1,11 @@
-import { createEffect, createMemo, For, onSettled, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import type { TreeNode } from '../types/api/generated/TreeNode.ts'
 import css from './TreeNode.module.css'
 import type { Analysis } from '../types/api/generated/Analysis.ts'
+import { DependencyLayer } from './DependencyLayer.tsx'
+import { dependencyConnectors } from './dependencyConnectors.ts'
+import { observeLayout } from './observeLayout.ts'
 
 /*
 Prototype of a responsive top-down tree ("model C").
@@ -13,13 +16,17 @@ Prototype of a responsive top-down tree ("model C").
   landed, `routeConnectors` turns that into one SVG path, and `connectTree`
   decides when to do it.
 - The nested <ul>/<li> stays the semantic tree; the SVG is decoration.
+- The dependency connectors are a separate layer (DependencyLayer.tsx) over
+  the same coordinates. They find each box by its `data-node-id`.
 */
 
 type ChildrenOf = Map<string | null, TreeNode[]>
 
-/** A project's nodes drawn as a tree, starting from its root. */
-export function FileTree(props: { analysis: Analysis }) {
+/** A project's nodes drawn as a tree, starting from its root, with its
+dependency connectors over it while `showDependencies` is set. */
+export function FileTree(props: { analysis: Analysis; showDependencies: boolean }) {
   const childrenOf = createMemo(() => groupByParent(props.analysis.nodes))
+  const connectors = createMemo(() => dependencyConnectors(props.analysis))
 
   return (
     <div class={css.tree} ref={connectTree(() => props.analysis.nodes)}>
@@ -31,6 +38,9 @@ export function FileTree(props: { analysis: Analysis }) {
           {(node) => <NodeTree node={node} childrenOf={childrenOf()} />}
         </For>
       </ul>
+      <Show when={props.showDependencies}>
+        <DependencyLayer connectors={connectors()} />
+      </Show>
     </div>
   )
 }
@@ -46,6 +56,7 @@ function NodeTree(props: { node: TreeNode; childrenOf: ChildrenOf }) {
       <span
         class={[css.box, { [css.root]: props.node.parentId === null }]}
         data-kind={props.node.kind}
+        data-node-id={props.node.id}
       >
         {breakable(props.node.name)}
       </span>
@@ -88,26 +99,14 @@ function groupByParent(nodes: TreeNode[]): ChildrenOf {
 }
 
 /*
-When to draw. The tree's own size changes whenever the layout can have
-changed: the page resizes, a group wraps differently, nodes are added or
-removed. A ResizeObserver on the tree catches those, and its callback runs
-after layout and before paint, so measuring there costs no extra layout and
-the connectors never lag a frame. A change to the nodes that leaves the
-tree's size alone (a renamed file, say) is caught by an effect, which waits
-a frame so Solid has updated the DOM.
-
-The SVG is absolutely positioned and never changes the tree's size, so
-drawing can't trigger the observer again.
+Draws the filesystem connectors whenever the tree's layout or its nodes
+change (`observeLayout` says when). The SVG is absolutely positioned and
+never changes the tree's size, so drawing can't trigger the observer again.
 */
 function connectTree(nodes: () => TreeNode[]): (tree: HTMLElement) => void {
-  let tree: HTMLElement | undefined
-  let frame = 0
   let drawn = ''
 
-  const draw = () => {
-    cancelAnimationFrame(frame)
-    frame = 0
-    if (!tree) return
+  return observeLayout<HTMLElement>(nodes, tree => {
     const path = tree.querySelector(`.${css.wire}`)
     if (!path) return
 
@@ -115,25 +114,7 @@ function connectTree(nodes: () => TreeNode[]): (tree: HTMLElement) => void {
     if (d === drawn) return
     path.setAttribute('d', d)
     drawn = d
-  }
-
-  createEffect(nodes, () => {
-    if (!frame) frame = requestAnimationFrame(draw)
-  }, { defer: true })
-
-  onSettled(() => {
-    if (!tree) return
-    const observer = new ResizeObserver(draw)
-    observer.observe(tree)
-    return () => {
-      observer.disconnect()
-      cancelAnimationFrame(frame)
-    }
   })
-
-  return element => {
-    tree = element
-  }
 }
 
 interface Box {

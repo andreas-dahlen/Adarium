@@ -1,0 +1,143 @@
+import { createSignal, createUniqueId, For, Show } from 'solid-js'
+import type { DependencyConnector, DependencyStatus } from './dependencyConnectors.ts'
+import { type Box, type ConnectorGeometry, routeDependencies } from './routeDependencies.ts'
+import { observeLayout } from './observeLayout.ts'
+import css from './DependencyLayer.module.css'
+
+/*
+The dependency connectors, drawn over a FileTree.
+
+The layer is an absolutely positioned SVG inside the tree's container, so it
+shares the tree's coordinates. It finds the boxes to connect by their
+`data-node-id` attribute (a node id), measures them, and routes the
+connectors with `routeDependencies`. It shares nothing with the filesystem
+connectors but the redraw lifecycle (`observeLayout`).
+
+Each connector is its own <g>: its path, with the arrowhead of its status,
+and a count when it stands for several imports. Drawing order is the
+connectors' order, so the more severe ones lie on top.
+
+What is rendered here is the picture only. An interaction surface (hit
+areas, selection) would be another group in the same SVG, drawn from the
+same geometry.
+*/
+
+const STATUSES: readonly DependencyStatus[] = ['allowed', 'unclassified', 'disallowed']
+
+export function DependencyLayer(props: { connectors: readonly DependencyConnector[] }) {
+  const markerPrefix = createUniqueId()
+  const marker = (status: DependencyStatus) => `${markerPrefix}-${status}`
+
+  const [geometry, setGeometry] = createSignal<ReadonlyMap<string, ConnectorGeometry>>(
+    new Map(),
+    { equals: isSameGeometry },
+  )
+
+  const draw = (svg: SVGSVGElement) => {
+    const connectors = props.connectors
+    const boxes = measureBoxes(svg, endpointIds(connectors))
+    setGeometry(routeDependencies(connectors, boxes))
+  }
+
+  return (
+    <svg
+      class={css.layer}
+      aria-hidden="true"
+      ref={observeLayout<SVGSVGElement>(() => props.connectors, draw)}
+    >
+      <defs>
+        <For each={STATUSES}>
+          {status => (
+            <marker
+              id={marker(status)}
+              class={css.arrow}
+              data-status={status}
+              viewBox="0 0 10 10"
+              refX={status === 'unclassified' ? 9 : 10}
+              refY="5"
+              markerUnits="userSpaceOnUse"
+              markerWidth="10"
+              markerHeight="10"
+              orient="auto"
+            >
+              {/* One size for every status, so a thin line still gets a
+                  readable head. Unclassified gets an open head: a second cue
+                  besides colour. */}
+              <path d={status === 'unclassified' ? 'M1 1L9 5L1 9' : 'M0 0L10 5L0 10z'} />
+            </marker>
+          )}
+        </For>
+      </defs>
+      <g>
+        <For each={props.connectors}>
+          {connector => (
+            <Show when={geometry().get(connector.key)}>
+              {placed => (
+                <g class={css.connector} data-status={connector.status}>
+                  <path
+                    class={css.line}
+                    d={placed().d}
+                    marker-end={`url(#${marker(connector.status)})`}
+                  />
+                  <Show when={connector.edges.length > 1}>
+                    <text class={css.count} x={placed().label.x} y={placed().label.y}>
+                      ×{connector.edges.length}
+                    </text>
+                  </Show>
+                </g>
+              )}
+            </Show>
+          )}
+        </For>
+      </g>
+    </svg>
+  )
+}
+
+/** Every node a connector starts or ends at. */
+function endpointIds(connectors: readonly DependencyConnector[]): Set<string> {
+  const ids = new Set<string>()
+  for (const { sourceId, targetId } of connectors) {
+    ids.add(sourceId)
+    ids.add(targetId)
+  }
+  return ids
+}
+
+/**
+The boxes of the wanted nodes, relative to the layer (which covers the
+tree). A node without a box, or with one that isn't laid out
+(`display: none`), is left out, and so are its connectors. The selector is
+fixed: ids are read from the attribute, never written into a selector.
+*/
+function measureBoxes(svg: SVGSVGElement, wanted: ReadonlySet<string>): Map<string, Box> {
+  const boxes = new Map<string, Box>()
+  const container = svg.parentElement
+  if (!container || wanted.size === 0) return boxes
+
+  const origin = svg.getBoundingClientRect()
+  for (const element of container.querySelectorAll<HTMLElement>('[data-node-id]')) {
+    const id = element.dataset.nodeId
+    if (id === undefined || !wanted.has(id)) continue
+    const rect = element.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) continue
+    boxes.set(id, {
+      left: rect.left - origin.left,
+      right: rect.right - origin.left,
+      top: rect.top - origin.top,
+      bottom: rect.bottom - origin.top,
+    })
+  }
+  return boxes
+}
+
+/** Same paths for the same connectors: a redraw that moved nothing writes
+nothing. A label is placed from the same points as its path. */
+function isSameGeometry(
+  a: ReadonlyMap<string, ConnectorGeometry>,
+  b: ReadonlyMap<string, ConnectorGeometry>,
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [key, placed] of a) if (b.get(key)?.d !== placed.d) return false
+  return true
+}
