@@ -1,7 +1,7 @@
-import { createMemo, Errored, For, Loading, Show } from 'solid-js'
+import { createMemo, Errored, Loading, Show } from 'solid-js'
 import { getPage, toAllProjects } from '../pageNavigation.ts'
 import { getAnalysis } from '../api/getAnalysis.ts'
-import { NodeTree } from '../nodeDisplay/TreeNode.tsx'
+import { FileTree } from '../nodeDisplay/TreeNode.tsx'
 
 export default function ProjectAnalysis() {
   const page = () => {
@@ -48,13 +48,7 @@ function Project(props: { projectId: string }) {
       </Show>
 
       <Show when={analysis()}>
-        {(ok) => (
-          <ul>
-            <For each={ok().nodes.filter(node => node.parentId === null)}>
-              {(node) => <NodeTree node={node} nodes={ok().nodes} />}
-            </For>
-          </ul>
-        )}
+        {(ok) => <FileTree analysis={ok()} />}
       </Show>
     </>
   )

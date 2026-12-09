@@ -1,25 +1,89 @@
+/*
+Prototype responsive tree. Every sibling group is a wrapping, centred flex
+row; the connectors are an SVG path drawn by TreeNode.tsx from where the
+boxes landed. The spacing below leaves the room the connectors need: the
+group's top padding holds the first bar, the row gap the bars of later
+rows, and the column gap and side padding the trunk's channels.
+*/
 
+.tree {
+  --col-gap: 1.5rem;
+  --row-gap: 2rem;
+  --bar-space: 1.75rem;
 
-.projectNode {
-  border: 2px solid rgb(41, 135, 224);
+  position: relative;
+  isolation: isolate; /* the SVG sits under the boxes but above the page */
+  font-size: 0.875rem;
+}
+
+.wires {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   width: 100%;
   height: 100%;
-}
-.fileNode {
-  background-color: rgb(78, 33, 55);
-  width: 100px;
-  height: 100px;
+  overflow: visible;
+  pointer-events: none;
 }
 
-.folderNode {
-  border: 2px solid hotpink;
-  width: 100%;
-  height: 100%;
+.wire {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: square;
 }
 
-.projectOwner {
-  display: border-box;
-  background-color: rgb(78, 36, 36);
-  border: 2px solid rgb(255, 255, 255);
-  height: 100%;
+.level,
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start; /* a row's boxes share a top edge */
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group {
+  column-gap: var(--col-gap);
+  row-gap: var(--row-gap);
+  padding: var(--bar-space) calc(var(--col-gap) / 2) 0;
+}
+
+/* A box over its subtree, centred. Alone on a row, a subtree that is too
+   wide shrinks to the row, and its own groups wrap. */
+.node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.box {
+  box-sizing: border-box;
+  max-width: 14rem;
+  padding: 0.35rem 0.8rem;
+  border: 4px solid var(--kind);
+  border-radius: 8px;
+  background: #13233a;
+  color: #fff;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.box[data-kind='folder'] {
+  --kind: #0e9f9a;
+}
+/* Files share one width, so full rows of files hold the same number and
+   their gaps line up: the trunk passes them in a straight line. A long name
+   wraps instead. */
+.box[data-kind='file'] {
+  --kind: #9bb8dc;
+  width: 11rem;
+}
+.box[data-kind='project'] {
+  --kind: var(--accent);
+}
+.box.root {
+  --kind: #f5821f;
 }
