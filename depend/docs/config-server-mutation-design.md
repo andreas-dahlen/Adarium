@@ -26,13 +26,13 @@ Throughout, statements are marked by kind where it matters:
 | D3 | [Classification operations](#d3-classification-operations) | Agreed, one detail open | Classify, Unclassify, Replace pattern text, Move level; succeed without change when the end state holds, refuse when it can't be determined |
 | D4 | [Allowed-pair operations](#d4-allowed-pair-operations) | Agreed | Allow and Disallow (A, B) on the set of allowed pairs |
 | D4b | [Namespace operations](#d4b-namespace-operations) | Agreed | Rename (refused if the new name is in use) and Delete; no Merge |
-| D5 | [Read model](#5-open-decisions) | Open | |
+| D5 | [Read model](#5-open-decisions) | Open | The read-only part (the allowed pairs) is planned with the workspace's relationship layer; the editing part waits for D11 |
+| D11 | [First-version scope](#5-open-decisions) | Open | |
 | D6 | [Staleness and concurrency](#5-open-decisions) | Open | |
 | D7 | [Encoding into the file](#5-open-decisions) | Open | |
 | D8 | [Validation](#5-open-decisions) | Open | |
-| D10 | [Suggestions and previews](#5-open-decisions) | Open | |
 | D9 | [API shape](#5-open-decisions) | Open | |
-| D11 | [First-version scope](#5-open-decisions) | Open | |
+| D10 | [Suggestions and previews](#5-open-decisions) | Open | |
 
 ## Contents
 
@@ -83,7 +83,7 @@ None of these changes the configuration's meaning except the last, and only if a
 
 **Fact (code).** `cargo tree -e features -i serde_json` shows that `serde_json`'s `preserve_order` feature is enabled in this build, transitively, by `oxc_resolver`. `depend` itself doesn't request it. With that feature, `serde_json::Value` keeps object keys in their original order.
 
-**Inconsistency to resolve.** The contract's open question on unknown keys says editing the JSON as a generic value "keeps the keys, but not their order, without enabling a `serde_json` feature". In the current build, `Value` would keep the order too, but only because of a dependency's feature, which could disappear with an `oxc_resolver` update without any compiler error. Whether that sentence should be reworded, or the feature declared explicitly, is the user's call. It matters only if editing through `Value` is chosen (see [Unknown keys and formatting](#unknown-keys-and-formatting)).
+**Open point.** The contract's open question on unknown keys used to say that editing the JSON as a generic value "keeps the keys, but not their order, without enabling a `serde_json` feature". On 2026-12-10 that sentence was replaced by a reference to this document. In the current build `Value` keeps the order, but only because of a dependency's feature, which could disappear with an `oxc_resolver` update without any compiler error. Whether to declare the feature explicitly is the user's call. It matters only if editing through `Value` is chosen (see [Unknown keys and formatting](#unknown-keys-and-formatting)).
 
 ### How the API is structured
 
@@ -99,13 +99,13 @@ Constraints that apply to any mutation endpoint:
 
 ### Who else reads `depend.json`
 
-**Fact (code/docs).** `GET /api/analysis` loads the config itself, inside `project::analyze_project_report`, independently of `GET /api/config`. Two responses the frontend combines can therefore come from two different versions of the file. The LSP loads each `depend.json` once at startup (`lsp/initialize.rs`; `design.md`, *Commands › lsp*), so an edit made through the API doesn't reach the editor's diagnostics until the language server restarts. That is an existing limitation, not something the API can fix.
+**Fact (code/docs).** `GET /api/analysis` loads the config itself, inside `project::analyze_project_report`, independently of `GET /api/config`. Two responses the frontend combines can therefore come from two different versions of the file. The LSP reads each `depend.json` only at startup, twice: at initialisation (`lsp/initialize.rs`) and again in the startup analysis (`design.md`, *Commands › lsp*, which records this as a known inconsistency). Either way, an edit made through the API doesn't reach the editor's diagnostics until the language server restarts. That is an existing limitation, not something the API can fix.
 
 **Fact (code).** Discovery never follows symlinks: `recurse` skips a symlinked `depend.json`, so it never makes a project (`rust-libs/recurse/src/lib.rs`, `load_node`). Every project's `depend.json` was a regular file when it was discovered.
 
 ### What the frontend has today
 
-**Fact (code, checked 2026-12-07).** `depend-frontend/src/api/` contains `getProjects.ts`, `getAnalysis.ts` and `getConfig.ts`. `AllProjects.tsx` lists the projects as a tree, and `Project.tsx` shows one project's file tree from its analysis, read-only. There is no configuration view and no editing UI yet. The frontend's configuration needs are therefore known only from the planned views described in the contract (a form, and a tree with gestures), not from code. The design below is not constrained by any existing frontend behaviour.
+**Fact (code, checked 2026-12-10).** `depend-frontend/src/api/` contains `getProjects.ts`, `getAnalysis.ts` and `getConfig.ts`; nothing calls `getConfig` yet. `pages/AllProjects.tsx` lists the projects as a tree, and `pages/Project.tsx` shows one project's file tree from its analysis, read-only, with the imports drawn over it and marked by their violations. There is no configuration view and no editing UI yet. How the frontend is planned to grow is in [`depend-frontend/docs/architecture-editor-plan.md`](../depend-frontend/docs/architecture-editor-plan.md). The frontend's configuration needs are therefore known only from the planned views described in the contract (a form, and a tree with gestures), not from code. The design below is not constrained by any existing frontend behaviour.
 
 ---
 
@@ -143,7 +143,7 @@ This has two consequences. Inserting a rule never needs a position. And operatio
 
 ### Namespaces are names, not objects
 
-A namespace exists only as a string that appears in declarations and rules. There is no namespace list. Renaming a declaration's `namespace` field doesn't rename it in rules, and deleting a declaration doesn't touch the rules that mention its name. Operations that act on a namespace across the whole configuration (rename, delete) are therefore different in kind from operations on one declaration, and carry their own domain questions ([`future-ideas.md` §2.4](future-ideas.md#24-the-operations-people-actually-want)). They are decided in [D4b](#d4b-namespace-operations).
+A namespace exists only as a string that appears in declarations and rules. There is no namespace list. Renaming a declaration's `namespace` field doesn't rename it in rules, and deleting a declaration doesn't touch the rules that mention its name. Operations that act on a namespace across the whole configuration (rename, delete) are therefore different in kind from operations on one declaration, and carry their own domain questions. They are decided in [D4b](#d4b-namespace-operations).
 
 ### The specifier policy: a singleton with a default
 
@@ -429,18 +429,18 @@ Not planned. If it were added, its meaning would be: substitute the name, keep t
 
 ## 5. Open decisions
 
-**Nothing in this section is decided.** It lists the remaining decisions in the order they are planned to be taken, with what each covers and the inputs already in this document.
+**Nothing in this section is decided.** It lists the remaining decisions in the order they are planned to be taken, with what each covers and the inputs already in this document. The first-version scope (D11) comes before the write-path decisions (D6–D9), so that those need deciding only for what is in scope. That order matches the frontend's [working roadmap](../depend-frontend/docs/architecture-editor-roadmap.md), which owns the order of work: its step 6 decides the scope, and its step 7 builds the write path.
 
 | # | Decision | Covers | Depends on | Inputs |
 |---|---|---|---|---|
-| D3 (detail) | Directory patterns that already disagree | What Classify does with a directory subject when `D` and `D/**` already exist with different namespaces or at different levels | D3 | [D3: Classify](#classify-slot-subject-namespace-placement) |
-| D5 | Read model | What the frontend reads in order to issue the operations: each slot's level view, the allowed pairs, the names in use, which classification gives each file its namespace (provenance), effective memberships. How this relates to `GET /api/config` and `/api/analysis` | D2–D4b | Provenance isn't computed today: `last_match` discards the winning declaration ([How configuration is read today](#how-configuration-is-read-today)). `/api/analysis` loads the configuration separately from `/api/config` ([Who else reads `depend.json`](#who-else-reads-dependjson)) |
-| D6 | Staleness and concurrency | Whether a version guard is still needed now that operations reference content; serialising writes in the server; atomic writes | D3–D5 | [Version tokens](#version-tokens), [The version token](#the-version-token), [Safe writing](#safe-writing) |
-| D7 | Encoding into the file | Where Classify's edits land among declarations; how Disallow splits grouped rules; whether meaningless mentions (empty or dead declarations, rules with no pairs) are tidied away; unknown keys; formatting | D3–D4b | [Unknown keys and formatting](#unknown-keys-and-formatting), [the `preserve_order` finding](#a-finding-about-serde_jsons-preserve_order-feature), [How configuration is written today](#how-configuration-is-written-today) |
-| D8 | Validation | Invalid globs; empty or whitespace names; pairs naming namespaces without classifications (the only way a namespace can exist before it has files); which paths may be subjects; a `depend.json` that is already invalid | D3–D4b | [Validation](#validation-what-makes-an-operation-refused); the contract's open question on which file paths a request may name |
-| D10 | Suggestions and previews | Read-only previews of an operation's effect (which files would change namespace); suggestions as proposed operations | D5 | [Suggestions](#suggestions) |
+| D5 | Read model | What the frontend reads in order to show the configuration and issue the operations, and how this relates to `GET /api/config` and `/api/analysis`. In three parts: **already delivered:** effective memberships (`FileNode.namespaces` in `/api/analysis`); **read-only relationship data:** the allowed pairs, planned in `/api/analysis` from the same load when the workspace's relationship layer is built (roadmap [step 4](../depend-frontend/docs/architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)); **editing:** each slot's level view, the names in use (D4b) and which classification gives each file its namespace (provenance), decided as far as D11's scope needs them | D2–D4b; the editing part also D11 | Provenance isn't computed today: `last_match` discards the winning declaration ([How configuration is read today](#how-configuration-is-read-today)). `/api/analysis` loads the configuration separately from `/api/config` ([Who else reads `depend.json`](#who-else-reads-dependjson)). The read-only namespace selector lists the names observed in memberships and allowed pairs, not D4b's "in use" (roadmap, [*The namespace "in use" list*](../depend-frontend/docs/architecture-editor-roadmap.md#the-namespace-in-use-list)) |
+| D11 | First-version scope | Which operations and which editor experiences (visual, form) belong to the first version, so that D3's open detail and D6–D9 are decided only as far as that scope needs them | D1–D4b; informed by D5's first slice and by experience with the read-only workspace | The questions listed in the roadmap's [step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope); [`future-ideas.md` §2](future-ideas.md#2-editing-dependjson-from-the-frontend) for proposals |
+| D3 (detail) | Directory patterns that already disagree | What Classify does with a directory subject when `D` and `D/**` already exist with different namespaces or at different levels | D3; only if D11 puts classification operations in scope | [D3: Classify](#classify-slot-subject-namespace-placement) |
+| D6 | Staleness and concurrency | Whether a version guard is still needed now that operations reference content; serialising writes in the server; atomic writes | D3–D5, D11 | [Version tokens](#version-tokens), [The version token](#the-version-token), [Safe writing](#safe-writing) |
+| D7 | Encoding into the file | Where Classify's edits land among declarations; how Disallow splits grouped rules; whether meaningless mentions (empty or dead declarations, rules with no pairs) are tidied away; unknown keys; formatting | D3–D4b, D11 (only the operations in scope) | [Unknown keys and formatting](#unknown-keys-and-formatting), [the `preserve_order` finding](#a-finding-about-serde_jsons-preserve_order-feature), [How configuration is written today](#how-configuration-is-written-today) |
+| D8 | Validation | Invalid globs; empty or whitespace names; pairs naming namespaces without classifications (the only way a namespace can exist before it has files); which paths may be subjects; a `depend.json` that is already invalid | D3–D4b, D11 | [Validation](#validation-what-makes-an-operation-refused); the contract's open question on which file paths a request may name |
 | D9 | API shape | Routes, methods, request and response formats, status codes, how "succeeded without change" is reported, batching | all of the above | The contract's mutation conventions (§5); [Superseded recommendations](#7-superseded-recommendations) for the earlier route design |
-| D11 | First-version scope | Which operations ship first, and the order of work with auth and the writer | all of the above | [`future-ideas.md` §2](future-ideas.md#2-editing-dependjson-from-the-frontend) |
+| D10 | Suggestions and previews | Read-only previews of an operation's effect (which files would change namespace); suggestions as proposed operations | D5. If D11 puts previews in the first version, D10 is decided together with D9 | [Suggestions](#suggestions) |
 
 ---
 

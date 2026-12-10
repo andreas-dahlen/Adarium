@@ -39,7 +39,7 @@ dependencies ──DependencyGraph──▶ namespaces ──NamespaceEdge──
 There are two entry points through this pipeline, and they differ only in where the graph comes from:
 
 - **A whole project** (`project::analyze_project_report`) walks the directory, reads every file from disk and builds a `DependencyGraph`. The CLI and the LSP's startup analysis use it through `analyze_project` and `analyze_projects`. The config server uses `analyze_project_report` directly, because to draw a tree it also needs what the CLI throws away: the graph, the file memberships and the `folders` declarations the analysis used. They come back together as a `ProjectReport`.
-- **A single document** (`project::analyze_document`) is what the LSP runs when a file is opened or saved. It parses the text the editor sent, resolves its imports against the files on disk, and builds a `FileGraph`, which holds that one file's edges and out-of-scope imports. The namespace, rule and specifier stages then run on it exactly as on a whole graph, with the configuration the LSP loaded at startup.
+- **A single document** (`project::analyze_document`) is what the LSP runs when a file is opened or saved. It parses the text the editor sent, resolves its imports against the files on disk, and builds a `FileGraph`, which holds that one file's edges and out-of-scope imports. The namespace, rule and specifier stages then run on it exactly as on a whole graph, with the configuration the LSP loaded at initialisation (`lsp/initialize.rs`). The startup analysis (`lsp/initialized.rs`, through `analyze_projects`) loads each `depend.json` again, so the two can be different snapshots of the file. That is a known inconsistency, not a design choice ([`design.md`, *Commands › lsp*](design.md#lsp)).
 
 ### Why the stages are kept apart
 
@@ -202,7 +202,7 @@ Keep build logic out of the scripts and the Justfile. Use the recipes rather tha
 | Recipe | Purpose |
 |---|---|
 | `just build` | Debug `cargo build` of the Rust executable. Nx `depend:build` runs this. |
-| `just dev-frontend` | Vite dev server with HMR for `depend-frontend` (`pnpm run dev`), proxying `/api` to `dev-api` on the Justfile's `api_port`. For development only. |
+| `just dev-frontend` | Vite dev server with HMR for `depend-frontend` (`pnpm run dev`), proxying `/api` to `dev-api` on the Justfile's `api_port`. It passes the port as `DEPEND_API_PORT`; without that variable, `pnpm run dev` has no proxy and `/api` is unreachable. For development only. |
 | `just dev-api` | Debug `cargo run -- config-server --port <api_port>`, the API behind `dev-frontend`'s proxy. Extra flags pass through (`just dev-api --root example`). For development only. |
 | `just build-frontend` | Production frontend build (`pnpm run build` in `depend-frontend/`). Vite empties `staging/` and writes the build there. |
 | `just build-release` | Release `cargo build --release` of the native Rust executable only. |
@@ -228,7 +228,7 @@ The pipeline is `install-extension → package-vscode → build-vscode → dist 
 
 **Development workflows:**
 
-- Frontend changes: `just dev-frontend` (Vite with HMR), which needs no production build. Run `just dev-api` alongside it to reach the API: Vite proxies `/api` to `config-server` on the Justfile's `api_port` (`DEPEND_API_PORT`; without it there is no proxy).
+- Frontend changes: `just dev-frontend` and `just dev-api` side by side, from `depend/`. No production build is needed. Extra flags pass through to the server, for example `just dev-api --root example`.
 - The production bundle against the server: `just build-frontend`, then `cargo run -- config-server`. A debug build finds the bundle in `staging/`, so `dist` isn't needed.
 - The real release layout: `just dist`, then `target/dist/linux-x64/depend config-server`.
 

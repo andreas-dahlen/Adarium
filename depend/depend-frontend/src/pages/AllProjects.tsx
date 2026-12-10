@@ -1,6 +1,6 @@
 import { Errored, For, Loading, Show, createMemo } from 'solid-js'
 import { getProjects } from '@api/getProjects.ts'
-import { toProject } from '../pageNavigation.ts'
+import { toProject } from '../stores/pageNavigation.ts'
 import type { ProjectSummary } from '../types/api/generated/ProjectSummary.ts'
 
 export default function AllProjects() {

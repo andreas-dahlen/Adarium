@@ -1,6 +1,6 @@
 # depend-frontend
 
-`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. It shows the projects under the server's `--root`. It is planned to show their file trees, imports and diagnostics, and to edit their `depend.json`. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects (`src/AllProjects.tsx`) and shows a project's file tree (`src/Project.tsx`), with clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`.
+`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects under the server's `--root` (`src/pages/AllProjects.tsx`) and shows a project's file tree with its imports drawn over it, each marked by its violation status (`src/pages/Project.tsx`). It has clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`. It is planned to become a workspace for understanding and editing a project's architecture: see the [plan](docs/architecture-editor-plan.md).
 
 The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies here too, in particular *Contracts are explicit* and *Inconsistencies go to the user*. This file adds what is specific to the frontend.
 
@@ -14,6 +14,8 @@ The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies 
 | [`../docs/architecture.md`, *Build and packaging*](../docs/architecture.md#build-and-packaging) | How the build reaches `config-server`, the distribution and the extension | Before changing the build settings in `vite.config.ts` |
 | [`../docs/config-server-mutation-design.md`](../docs/config-server-mutation-design.md) | The design for editing `depend.json`. A working document under discussion, not approved | When working toward editing |
 | [`../docs/future-ideas.md`](../docs/future-ideas.md#2-editing-dependjson-from-the-frontend) | Ideas only: the auth token the frontend will have to send, editing, `base: '/'` | When a task touches one of them |
+| [`docs/architecture-editor-plan.md`](docs/architecture-editor-plan.md) | Working document: what the architecture editor should become, its concepts and the design options for each part | Before designing a feature of the workspace |
+| [`docs/architecture-editor-roadmap.md`](docs/architecture-editor-roadmap.md) | Working document: the order of work for the plan, what each step depends on, and when each open question is decided | When choosing what to work on next, or before starting a step |
 | [`react-to-solid.md`](react-to-solid.md) | An orientation for people coming from React: Solid's model, React → Solid translations, and state outside components. The cheatsheet wins where they differ | When new to Solid |
 | Skills `solid-2.0`, `solid-2.0-cheatsheet`, `reactivity-diagnostics` | The Solid 2.0 API, which differs from Solid 1.x and React | Before writing or reviewing components; when a diagnostic reports a `[CODE]` |
 
@@ -36,7 +38,16 @@ If the UI needs domain information that the API doesn't expose, extend the API (
 
 Treat ids as opaque: compare them and pass them back, and show `name` to the user.
 
-**Solid 2.0, not Solid 1.x or React.** Read the `solid-2.0` skill before writing a component, and check unfamiliar names against `node_modules/solid-js/CHEATSHEET.md`. Async data is an async `createMemo` under `<Loading>` and `<Errored>`, as `ProjectList` in `src/AllProjects.tsx` does it.
+**Solid 2.0, not Solid 1.x or React.** Read the `solid-2.0` skill before writing a component, and check unfamiliar names against `node_modules/solid-js/CHEATSHEET.md`. Async data is an async `createMemo` under `<Loading>` and `<Errored>`, as `ProjectList` in `src/pages/AllProjects.tsx` does it.
+
+**Workspace state lives in `src/stores/`, not in components.** Presentation state the user controls, such as the current page, layer toggles and later the selection and expanded folders, is a module-level store with one module per scope. Components read it and call its write functions; they don't create it.
+
+- **Global:** `pageNavigation.ts`, the current page. Add a separate global store only when there is global state for it to own.
+- **Per project:** `projectWorkspace.ts`, keyed by project id. Node ids are relative to their project, so anything keyed by node id belongs here. It holds the import layer's toggle, `showDependencies`, until there is a reason to share it across projects.
+- **A record, not a `Map`.** A Solid store tracks each key of a plain object, but holds a `Map` as an opaque value, so changes to its entries never reach the page.
+- **Reading never writes.** A read falls back to the defaults (`workspaces[id] ?? DEFAULTS`), because a write inside a memo or JSX throws; the first write creates the project's entry. Each field gets its own write function, not a generic setter.
+- **In memory only.** A project's state survives navigating away and back, and is lost on reload. Nothing is persisted.
+- **Never backend data.** Stores hold presentation choices and stable identities, never analysis or configuration data. The analysis is refetched per project and stays the source of truth.
 
 ## Critical reminders
 
@@ -45,7 +56,7 @@ None of these is caught by the type check or a test.
 1. **The build goes to `../staging/`** (`outDir`, with `emptyOutDir` so stale assets don't accumulate). Debug builds of `config-server` serve it from there, and `just dist` copies it into the distribution. A change to `outDir` or the asset layout needs matching changes in `config_server/resolve_frontend_dir.rs` and `scripts/assemble-dist.sh`. ([why](../docs/architecture.md#build-and-packaging))
 2. **Client-side routes have limits.** With `base: './'`, asset URLs break on a deep link. A route's last segment can't contain a dot, and nothing under `/assets` is ever a route. Read them before adding routing. ([why](../docs/config-server-api.md#known-limitations))
 3. **The import aliases are defined twice**, in `vite.config.ts` (`resolve.alias`) and in `tsconfig.paths.json`. Change both together, or the type check and the bundle resolve imports differently.
-4. **Never hard-code a host or port for the API.** In production the same server serves the page and `/api`. In development `/api` reaches the backend only through Vite's proxy, which `DEPEND_API_PORT` turns on ([`README.md`](README.md)).
+4. **Never hard-code a host or port for the API.** In production the same server serves the page and `/api`. In development `/api` reaches the backend only through Vite's proxy, which `DEPEND_API_PORT` turns on ([why](../docs/architecture.md#build-and-packaging)).
 
 ## Verifying a change
 

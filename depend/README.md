@@ -19,14 +19,9 @@ A typical frontend flow uses them in order: list the projects, let the user pick
 
 ## Running the API while developing
 
-Run two terminals from the `depend` directory:
+Run `just dev-api` and `just dev-frontend` side by side from the `depend` directory; how they fit together is described in [`docs/architecture.md`, *Build and packaging*](docs/architecture.md#build-and-packaging).
 
-```sh
-just dev-api                  # the API on port 3737; add flags, e.g. `just dev-api --root example`
-just dev-frontend             # Vite with hot reload, proxying /api to that port
-```
-
-The frontend always calls relative paths such as `/api/projects`. Under `just dev-frontend` Vite forwards them to `just dev-api`; in production the same server serves both the frontend and the API, so the paths work unchanged. Without `just dev-api` running, every `/api` request fails. See [`depend-frontend/README.md`](depend-frontend/README.md) for the frontend's own scripts.
+The frontend always calls relative paths such as `/api/projects`. In development Vite forwards them to the API; in production the same server serves both the frontend and the API, so the paths work unchanged.
 
 ## Things every call has in common
 
@@ -221,17 +216,7 @@ Nothing in the API can write yet. What exists is a set of agreed conventions for
 - Extra errors: `401`/`403` (missing token or untrusted `Host`), `409` (the file changed in the meantime: re-fetch), `422` (refused, for example because the result would be invalid).
 - No write endpoint will exist until each request carries a per-launch token and the server checks the `Host` header. Whether read requests will need the token as well is still open; if they do, every client function will have to send it.
 
-**Proposed, not approved** ([`docs/future-ideas.md`](docs/future-ideas.md), *Editing `depend.json` from the frontend*). These shapes are ideas and may change:
-
-| Proposed endpoint | Purpose |
-|---|---|
-| `PUT /api/config/specifier-policy?project=<id>` with `{ "policy": "explicit" }` | Set the specifier policy. Proposed as the first write, to build the whole write path. |
-| `DELETE /api/namespace?project=<id>&name=ui` | Delete a namespace |
-| `POST /api/namespace/rename` with `{ "from": "ui", "to": "view" }` | Rename a namespace |
-| `POST` / `DELETE /api/namespace/pattern` | Add or remove a pattern |
-| `POST /api/rule`, `PATCH …` | Add a rule, or change its `allowImports` |
-
-Several questions block these, for example how one declaration or rule is identified when names repeat. They are listed in the contract's [*Open questions*](docs/config-server-api.md#open-questions).
+**Under discussion, not approved.** How the operations themselves will work is being designed in [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md), a working document that is not part of the contract. Its direction is that writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace) rather than on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. Proposals for building the write path (auth, a config writer, a first mutation) are in [`docs/future-ideas.md`](docs/future-ideas.md#2-editing-dependjson-from-the-frontend).
 
 ## How this guide was checked against the code
 

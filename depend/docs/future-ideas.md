@@ -90,7 +90,7 @@ Today the frontend can only read a project's configuration (`GET /api/config`). 
 
 **Also decided:** no endpoint may write until a per-launch token and a `Host` check exist (`src/api/api_router.rs`, contract §5). How they are built is proposed in §2.1.
 
-A proposed order: auth (§2.1), an overwrite writer (§2.2), one small mutation that builds the whole write path (§2.3), then the operations people actually want (§2.4).
+**Owned elsewhere:** the design of the operations, and the open questions about unknown keys, formatting, concurrency and validity, are in [`config-server-mutation-design.md`](config-server-mutation-design.md), a design under discussion. Which operations the first version includes is its decision D11. The order of work is in the frontend's [working roadmap](../depend-frontend/docs/architecture-editor-roadmap.md). This section keeps only the proposals.
 
 **Cost to keep in mind:** in this flow the frontend re-fetches `GET /api/analysis` after each change, and the backend analyses the whole project on every request. That is probably acceptable; measure it once a tree view exists.
 
@@ -126,12 +126,7 @@ This is the part with the most ways to go subtly wrong, so it is worth doing wit
   - `tempfile` is only a dev-dependency, but nothing beyond `std` is needed.
 - `write_depend_config` stays as it is.
 
-Decisions to make first:
-
-- **Formatting.** The file would be rewritten from `DependConfig` through serde, so the user's formatting, key order and blank lines would be replaced by `serde_json::to_string_pretty`'s. Is that acceptable?
-- **Unknown keys.** `DependConfig` doesn't deny unknown fields, so a `depend.json` with an extra key (a typo like `"rule"`, or a future property) loads fine, and the first edit would delete that key. The options are listed in the contract (§5, *Open questions*). The question applies to every write, not only the first mutation.
-- **Concurrent edits.** If you edit `depend.json` in your editor while the UI writes it, the last write wins. The contract reserves `409` for this. A cheap first version: the frontend sends back something it got from `GET /api/config` (for example a hash of the file), and the backend compares it before writing. Decide whether the first mutation needs it.
-- **What "valid" means, and who checks it.** Loading (`config/`) checks only the JSON shape. Glob patterns are compiled only during analysis (`namespaces/`), so a config with an invalid pattern loads fine and fails only when analysed. A `422` needs both checks without running a whole analysis. `config/` must not analyse and `namespaces/` must not read files, so the combined check would be a `project/` function.
+The decisions this writer depends on are design questions of the [mutation design](config-server-mutation-design.md#5-open-decisions): formatting and unknown keys (D7, with the options compared under [*Unknown keys and formatting*](config-server-mutation-design.md#unknown-keys-and-formatting)), concurrent edits (D6), and what makes a configuration valid and which component checks it (D8).
 
 ### 2.3 A first mutation: set the specifier policy
 
@@ -178,24 +173,7 @@ Frontend: `putSpecifierPolicy(projectId, policy)` in `src/api/`, sending the tok
 
 ### 2.4 The operations people actually want
 
-Each would reuse §2.1–§2.3 and add only a domain function in `config/` (or in `namespaces/`, if it needs glob logic) plus a thin handler. Each has a **domain question to settle before any code is written**. The answer becomes part of the configuration semantics, so it goes into `docs/design.md`.
-
-| Operation | Possible shape | Decide first |
-|---|---|---|
-| Delete a namespace | `DELETE /api/namespace?project=…&name=ui` | Delete it from `folders`, `files` or both? What happens to rules that mention it: remove the name from each rule's `namespaces` and `allowImports`? And is a rule left with no `namespaces`, or no `allowImports`, deleted? |
-| Rename a namespace | `POST /api/namespace/rename` `{ "from": "ui", "to": "view" }` | Rename in every rule too. What if `to` already exists: merge, or `409`/`422`? |
-| Add or remove a pattern | `POST` / `DELETE /api/namespace/pattern` | Validate the glob (`globset`) and reject an invalid one with `422`. What about a duplicate pattern? |
-| Add a rule, or edit `allowImports` | `POST /api/rule`, `PATCH …` | Rules have no id: is a rule identified by its index (fragile when the file changes), or by its `namespaces` list? Should a rule that references an undefined namespace be refused? Today rule names aren't validated: a name no declaration defines matches no file, so it allows nothing (`docs/design.md`, *Rule Evaluation*). |
-
-A planned tree view could map gestures onto these operations. None of this is specified:
-
-| Gesture | Possible operation | Open points |
-|---|---|---|
-| Put one file in a namespace | Add a pattern that matches only that file to a `files` declaration. `init` already builds such patterns, with `globset::escape`. | Which declaration, when the namespace has several (identity, contract §5). Which file paths a request may name (contract §5). |
-| Allow an import by drawing a line | Add a namespace to a rule's `allowImports`. | How the rule is identified (contract §5). What happens when the source or the target file has no namespace. |
-| Put a folder's contents in a namespace | Add a recursive pattern for the directory to a `folders` declaration. | With today's globs, `X/**` covers everything below `X`, and the folder node `X` itself needs `X` as well (`docs/design.md`, *Glob Syntax*). The form would change if §1 were adopted. |
-
-**Identity and order** of declarations is an open question of the contract (§5). One consequence for any form view: it should show declarations in their order, not merged by name, or it hides that order decides ownership.
+Superseded by [`config-server-mutation-design.md`](config-server-mutation-design.md), which designs editing as operations on the configuration's meaning instead of the namespace and rule routes once proposed here. The questions this section listed (what deleting or renaming a namespace does to rules, how a rule or declaration is identified, how a file or folder is put in a namespace) are taken up there, in D1–D4b and its open decisions. That design is under discussion and not approved.
 
 ---
 

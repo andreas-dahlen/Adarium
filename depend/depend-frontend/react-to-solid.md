@@ -105,7 +105,7 @@ There's no `isLoading` flag to check and no `data | undefined` to narrow: inside
 Yes: **signals and stores work in any `.ts` file**, not only in components. Reactivity in Solid isn't attached to components at all; a signal is just an object that knows who read it. That's the whole reason Zustand exists in React and not here: React only updates when a component re-renders, so state outside React needs a library to tell components to re-render (Zustand uses `useSyncExternalStore` and selectors for that). In Solid, any JSX expression that reads a signal subscribes to it directly, wherever the signal lives. A store exported from a module *is* a global store, already with per-property updates, which is what Zustand's selectors approximate.
 
 ```ts
-// src/state/selection.ts: a plain module, no JSX
+// src/stores/selection.ts: a plain module, no JSX
 import { createSignal, createStore } from 'solid-js'
 
 const [selectedProjectId, setSelectedProjectId] = createSignal<string | null>(null)
@@ -131,7 +131,7 @@ export const isFiltering = () => filters.search !== '' || filters.onlyProblems
 
 ```tsx
 // any component
-import { selectedProjectId, selectProject, filters } from './state/selection.ts'
+import { selectedProjectId, selectProject, filters } from './stores/selection.ts'
 
 function ProjectRow(props: { id: string; name: string }) {
   return (

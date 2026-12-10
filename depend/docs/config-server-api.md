@@ -140,12 +140,8 @@ The tree contains what `depend` analyses, not the whole disk:
 
 Empty folders, folders with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes.
 
-**Folder namespaces.** `FolderNode.namespace` is presentation metadata, so the tree can show how `folders` declarations classify folders:
+**Folder namespaces.** `FolderNode.namespace` is presentation metadata, so the tree can show how `folders` declarations classify folders. It is the namespace the `folders` declarations give the folder's own path, or `null` when none matches. How a folder is matched is specified in [`design.md`, *Directory Memberships*](design.md#directory-memberships): the same globs and the same last-match-wins order as for a file's folder namespace, so `src/ui/**` labels the folders below `src/ui` but not `src/ui` itself.
 
-- **How it is matched.** A folder is matched by its own project-relative path, against the `folders` declarations only, exactly as a file's path is (`docs/design.md`, *Pattern Matching*). Globs are unchanged, and the last matching declaration wins.
-  - `src/ui/**` matches the folders *below* `src/ui`, not `src/ui` itself.
-  - `src/ui` matches only `src/ui`.
-  - Labelling a folder and the folders below it takes both patterns: `["src/ui", "src/ui/**"]`.
 - **The root `"."`** always has `namespace: null`.
 - **Project nodes** have no `namespace`: they belong to another project's configuration.
 - **It is not a membership in the analysis sense.**
@@ -364,9 +360,11 @@ A form that saves several changes at once is planned as a batch of the same oper
 
 Each of these must be decided before the operations that depend on it are implemented. Answers that concern configuration semantics go into `docs/design.md`.
 
-- **Identity and order of declarations and rules.** A namespace name can appear in several declarations, in `folders`, `files` or both, and their order decides ownership: the last matching declaration wins. Rules have no id. How an operation names one declaration or one rule (by index, by name and collection, or otherwise), and where a new declaration goes, is not defined. An operation that names only a namespace is ambiguous.
+The operations are being designed in [`config-server-mutation-design.md`](config-server-mutation-design.md), a working document. It proposes answers to some of these questions, but it isn't approved and isn't part of this contract, so they stay open here until its decisions are moved into this document.
+
+- **Identity and order of declarations and rules.** A namespace name can appear in several declarations, in `folders`, `files` or both, and their order decides ownership: the last matching declaration wins. Rules have no id. How an operation names one declaration or one rule (by index, by name and collection, or otherwise), and where a new declaration goes, is not defined. An operation that names only a namespace is ambiguous. The mutation design takes this up in D1 and D2.
 - **Which file paths a request may name.** "Any path the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file.
-- **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys and reformat the file. The options include rejecting unknown keys when a config is loaded (this changes the CLI and LSP too), refusing to write a file that has them (`422`), editing the JSON as a generic value (keeps the keys, but not their order, without enabling a `serde_json` feature), or accepting the loss.
+- **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys (see §4.3) and reformat the file. The options are compared in the mutation design, [*Unknown keys and formatting*](config-server-mutation-design.md#unknown-keys-and-formatting) (D7).
 
 How these conventions might be implemented (auth, a config writer, a first mutation) is collected as an idea, not a plan, in `docs/future-ideas.md` §2.
 

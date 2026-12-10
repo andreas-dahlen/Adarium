@@ -2,7 +2,7 @@ import './index.css'
 import AllProjects from './pages/AllProjects.tsx'
 import { Show } from 'solid-js'
 import Project from './pages/Project.tsx'
-import { getPage } from './pageNavigation.ts'
+import { getPage } from './stores/pageNavigation.ts'
 
 export default function App() {
   return (

@@ -28,6 +28,8 @@ export function FileTree(props: { analysis: Analysis; showDependencies: boolean 
   const childrenOf = createMemo(() => groupByParent(props.analysis.nodes))
   const connectors = createMemo(() => dependencyConnectors(props.analysis))
 
+  // console.log(props.analysis)
+
   return (
     <div class={css.tree} ref={connectTree(() => props.analysis.nodes)}>
       <svg class={css.wires} aria-hidden="true">
@@ -48,7 +50,7 @@ export function FileTree(props: { analysis: Analysis; showDependencies: boolean 
 /** One node's box, with its children in a wrapping group below it. */
 function NodeTree(props: { node: TreeNode; childrenOf: ChildrenOf }) {
 
-  console.log(props.node)
+  // console.log(props.node)
   const children = () => props.childrenOf.get(props.node.id) ?? []
 
   return (
