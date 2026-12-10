@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, For, Show } from 'solid-js'
+import { createProjection, createSignal, createUniqueId, For, Show } from 'solid-js'
 import type { DependencyConnector, DependencyStatus } from './dependencyConnectors.ts'
 import { type Box, type ConnectorGeometry, routeDependencies } from './routeDependencies.ts'
 import { observeLayout } from './observeLayout.ts'
@@ -17,9 +17,15 @@ Each connector is its own <g>: its path, with the arrowhead of its status,
 and a count when it stands for several imports. Drawing order is the
 connectors' order, so the more severe ones lie on top.
 
-What is rendered here is the picture only. An interaction surface (hit
-areas, selection) would be another group in the same SVG, drawn from the
-same geometry.
+The pointer goes to a second group, the hit surface, drawn after the
+picture from the same geometry: one wide, invisible stroke per connector, in
+the same order, so where hit strokes overlap the more severe connector takes
+the pointer too. The visible paths never take the pointer; the hit strokes
+opt back in. Away from them, the pointer reaches the boxes underneath.
+
+Spike (roadmap, 2d): the only behaviour is hover feedback, held in local
+state for as long as the pointer is over a connector. What a hit selects,
+and keyboard or screen-reader access, belong to the interaction design.
 */
 
 const STATUSES: readonly DependencyStatus[] = ['allowed', 'unclassified', 'disallowed']
@@ -32,6 +38,16 @@ export function DependencyLayer(props: { connectors: readonly DependencyConnecto
     new Map(),
     { equals: isSameGeometry },
   )
+
+  // The hovered connector's key. Transient pointer feedback, not workspace state.
+  const [hovered, setHovered] = createSignal<string | undefined>(undefined)
+  // The same, keyed by connector: each connector reads only its own key, so
+  // a hover change updates the two connectors it flips, not all of them.
+  const isHovered = createProjection<Record<string, true>>(draft => {
+    const key = hovered()
+    for (const other of Object.keys(draft)) if (other !== key) delete draft[other]
+    if (key !== undefined) draft[key] = true
+  }, {})
 
   const draw = (svg: SVGSVGElement) => {
     const connectors = props.connectors
@@ -73,7 +89,10 @@ export function DependencyLayer(props: { connectors: readonly DependencyConnecto
           {connector => (
             <Show when={geometry().get(connector.key)}>
               {placed => (
-                <g class={css.connector} data-status={connector.status}>
+                <g
+                  class={[css.connector, { [css.hovered]: isHovered[connector.key] === true }]}
+                  data-status={connector.status}
+                >
                   <path
                     class={css.line}
                     d={placed().d}
@@ -85,6 +104,22 @@ export function DependencyLayer(props: { connectors: readonly DependencyConnecto
                     </text>
                   </Show>
                 </g>
+              )}
+            </Show>
+          )}
+        </For>
+      </g>
+      <g class={css.hits}>
+        <For each={props.connectors}>
+          {connector => (
+            <Show when={geometry().get(connector.key)}>
+              {placed => (
+                <path
+                  class={css.hit}
+                  d={placed().d}
+                  onPointerEnter={() => setHovered(connector.key)}
+                  onPointerLeave={() => setHovered(key => (key === connector.key ? undefined : key))}
+                />
               )}
             </Show>
           )}

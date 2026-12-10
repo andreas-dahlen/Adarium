@@ -23,8 +23,8 @@ Status:
   height: 100%;
   overflow: visible;
   /* The layer as a whole never takes the pointer, or it would cover the
-     boxes. pointer-events is inherited and can be set again, so a future
-     interaction surface can opt its own elements back in. */
+     boxes. pointer-events is inherited and can be set again: the hit
+     strokes below opt back in, the visible paths don't. */
   pointer-events: none;
 }
 
@@ -77,4 +77,28 @@ Status:
   paint-order: stroke;
   stroke: var(--bg);
   stroke-width: 3px;
+}
+
+/* The hit surface (spike, roadmap 2d): an invisible stroke wider than any
+   line, so a pointer within --hit-width / 2 of a curve picks it out. It
+   takes the pointer whatever its paint, and paints nothing. */
+.hits {
+  --hit-width: 12px;
+}
+
+.hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: var(--hit-width);
+  pointer-events: stroke;
+}
+
+/* Hover feedback only: the connector under the pointer, at full strength
+   and double width. */
+.connector.hovered {
+  opacity: 1;
+}
+
+.hovered .line {
+  stroke-width: calc(var(--width) * 2);
 }

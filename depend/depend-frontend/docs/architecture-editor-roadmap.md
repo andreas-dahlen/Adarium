@@ -1,6 +1,6 @@
 # Architecture editor: working roadmap
 
-**Working document: the order of work, not a specification.** Written on 2026-12-10 from the [intermediary plan](architecture-editor-plan.md) and a review of its order held the same day. Reorganised later on 2026-12-10 into an ordered sequence of steps, after two investigations of the backend, carried out in conversation and summarised in [What the backend investigation established](#what-the-backend-investigation-established). Revised again later on 2026-12-10, after a reassessment of what the existing `/api/analysis` contract already provides: step 1 was folded into step 4. Revised once more later on 2026-12-10, after a discussion of step 2: it was split into four independent parts, and the inspector and the wider interactions moved to a design step of their own ([*How this roadmap has changed*](#how-this-roadmap-has-changed)). Decisions taken in the review are marked *Agreed (review)*, decisions taken after the reassessment *Agreed (2026-12-10)*, and decisions taken in the step 2 discussion *Agreed (step 2 discussion)*. Everything else about order and packaging is a proposal. Step 2a was decided and implemented later on 2026-12-10, and steps 2b and 2c were decided the same day with nothing to implement (marked *Decided (step 2b)* and *Decided (step 2c)* where they are recorded). Nothing else here is implemented, and no contract or term has changed.
+**Working document: the order of work, not a specification.** Written on 2026-12-10 from the [intermediary plan](architecture-editor-plan.md) and a review of its order held the same day. Reorganised later on 2026-12-10 into an ordered sequence of steps, after two investigations of the backend, carried out in conversation and summarised in [What the backend investigation established](#what-the-backend-investigation-established). Revised again later on 2026-12-10, after a reassessment of what the existing `/api/analysis` contract already provides: step 1 was folded into step 4. Revised once more later on 2026-12-10, after a discussion of step 2: it was split into four independent parts, and the inspector and the wider interactions moved to a design step of their own ([*How this roadmap has changed*](#how-this-roadmap-has-changed)). Decisions taken in the review are marked *Agreed (review)*, decisions taken after the reassessment *Agreed (2026-12-10)*, and decisions taken in the step 2 discussion *Agreed (step 2 discussion)*. Everything else about order and packaging is a proposal. Step 2a was decided and implemented later on 2026-12-10, and steps 2b and 2c were decided the same day with nothing to implement (marked *Decided (step 2b)* and *Decided (step 2c)* where they are recorded). Step 2d's spike was implemented and tried later on 2026-12-10, and the review adopted its hit-surface approach (marked *Decided (step 2d)* in the plan). Step 3's design was decided later on 2026-12-10 (marked *Decided (step 3)*), and isn't implemented yet. Nothing else here is implemented, and no contract or term has changed.
 
 ## What this roadmap is for
 
@@ -107,8 +107,8 @@ The numbers give the recommended order. Where two steps can run at the same time
    2a  Workspace state and stores                        done
    2b  Selection identity (decision)                     done
    2c  Vocabulary across surfaces                        done
-   2d  Connector hit-surface spike (frontend)
-3. Collapsible folders (frontend)                        needs 2a
+   2d  Connector hit-surface spike (frontend)            done
+3. Collapsible folders (frontend)                        design decided
    Workspace interactions (design)                       needs nothing; informed by 2b, 2d, 3
 4. Namespaces and allowed relationships
    ├─ membership display (frontend)                      needs 2a
@@ -141,7 +141,7 @@ The foundation gives the workspace a home for its state, a rule for how that sta
 | [2a: Workspace state and stores](#2a-workspace-state-and-stores) | Done: decided, and today's toggle moved into a store | Everything; the rules are in the frontend's `CLAUDE.md` | Nothing |
 | [2b: Selection identity](#2b-selection-identity) | Done: decided, nothing to implement on its own | Everything; the model is in the plan and the rule in the frontend's `CLAUDE.md` | Nothing; its deferred questions belong to step 3 and the interaction design |
 | [2c: Vocabulary across surfaces](#2c-vocabulary-across-surfaces) | Done: decided, with no term changed | Everything; the decision is in the plan and the principle in depend's `CLAUDE.md` | Nothing; a future change of a term is a cross-surface decision of its own |
-| [2d: Connector hit-surface spike](#2d-connector-hit-surface-spike) | A small, isolated spike | The approach | Whether to adopt it |
+| [2d: Connector hit-surface spike](#2d-connector-hit-surface-spike) | Done: spike built and tried, approach adopted | Everything; the decision and the finding are in the plan | Nothing; its open questions belong to the interaction design |
 
 The parts share context, not dependencies. 2b says what a selection holds and 2a where it is kept; 2d shows whether a connector can be pointed at, and 2b names what it points at. Each can be finished without the others' decisions.
 
@@ -161,38 +161,30 @@ Housekeeping, whenever convenient: remove the debugging `console.log` calls in `
 
 #### 2d: Connector hit-surface spike
 
-- **Purpose.** Find out whether curved import connectors can take pointer interaction through a separate hit surface, before any interaction is designed on top of them.
-- **Agreed (review; confirmed in the step 2 discussion):**
-  - The visible connector stays responsible for rendering and takes no pointer events.
-  - A separate interaction surface, drawn from the same geometry, handles the pointer.
-  - The spike is small and isolated. It doesn't wait for the workspace state, the selection model or the inspector.
-- **Work (proposal).** In `DependencyLayer`, add a second group drawn from the same `ConnectorGeometry` as the visible paths: one wide, invisible stroke per connector that opts back into pointer events. Give it only the behaviour needed to test it, such as highlighting the hovered connector through local state.
-- **Success criteria (proposal):**
-  1. Pointing within a few pixels of a curve, a self-loop included, picks out exactly that connector.
-  2. Away from connectors, the boxes underneath respond to the pointer as they do today.
-  3. Where connectors cross or overlap, which one takes the pointer is predictable and follows the drawing order (the more severe on top), or the spike says what would be needed instead.
-  4. The hit surface follows every redraw: after a resize or a re-wrap, the hit areas and the visible curves coincide, from one routing.
-  5. With nothing hovered, the picture is unchanged, and redrawing costs no noticeable time on the largest project at hand.
-- **Not in the spike:** what a click selects, the store, the inspector, aggregated connectors, and keyboard or screen-reader access to connectors. Fact (code): the layer is `aria-hidden` today. Access is a question for the [interaction design](#design-the-workspace-interactions).
-- **Can proceed because.** Fact (code): `routeDependencies` already returns one geometry per connector key, and the layer's styles and comments anticipate a separate interaction group that opts back into pointer events.
-- **Blocked by.** Nothing.
-- **Outcome.** A short finding recorded here: adopt the approach, adjust it (tolerance, ordering) or drop it. Whether the spike's code becomes the base of the interaction surface or is rewritten is decided with the finding.
+**Done and adopted (later on 2026-12-10).** The spike added a separate, invisible hit surface to `DependencyLayer.tsx`: one wide stroke per connector, drawn from the same geometry and in the same order as the visible paths, which still take no pointer events. Its only behaviour is temporary hover feedback. In headless Chromium, every success criterion held on `depend-frontend`, the largest project available. Pointing within 5.5px picks out one connector, away from curves the boxes get the pointer, crossings go to the more severe connector, the hit paths follow every redraw, the idle picture is pixel-identical, and there is no noticeable cost. A self-loop could be tested only synthetically, because the backend never reports a self-import. A synthetic project with 1,600 connectors showed what matters at scale: one hover signal compared by every connector fans out to all of them, so hover and selection state has to be keyed by connector. The review adopted the approach: a separate hit group, pointer-inert visible paths, one shared geometry and routing result, and the existing drawing order. The 12px hit width is provisional, and the spike's local hover state is experimental. The decision, the finding, its numbers and its limitations are in the plan, [*Pointing at a connector*](architecture-editor-plan.md#pointing-at-a-connector). It handed the [interaction design](#design-the-workspace-interactions) four questions: who takes the pointer near a box, whether selection or hover is drawn over severity, the final hit tolerance, and keyboard and screen-reader access.
 
 ### Step 3: Make folders collapsible
 
-**Track:** frontend. **Design:** ready. **Implementation:** after its decisions.
+**Track:** frontend. **Design:** decided (later on 2026-12-10). **Implementation:** next.
 
 - **Purpose.** Keep the tree readable as layers are added. Agreed to be worth doing early ([plan, *Collapsible folders and scale*](architecture-editor-plan.md#collapsible-folders-and-scale)).
-- **Work.**
-  - Lifting belongs in the pure connector derivation (`dependencyConnectors`), not in geometry or rendering. Collapsing and lifting ship together, because collapsing alone would make the imports of a collapsed folder silently disappear (*Agreed (review)*). Fact (code): a connector whose end has no rendered box is dropped today.
-  - Decide first whether to add a frontend test runner. Lifting and aggregation are pure functions worth testing, but `pnpm run test` has nothing to run, and a runner is a new dependency that needs your approval.
-  - Then decide the step's own design questions (listed under [Decisions to make later](#decisions-to-make-later)) and implement.
+- **Agreed (review).** Lifting belongs in the pure connector derivation (`dependencyConnectors`), not in geometry or rendering. Collapsing and lifting ship together, because collapsing alone would make the imports of a collapsed folder silently disappear. Fact (code): a connector whose end has no rendered box is dropped today.
+- **Decided (step 3).** The design is recorded in the plan, [*Collapsible folders and scale*](architecture-editor-plan.md#collapsible-folders-and-scale). In brief:
+  - Collapsed folder ids live in the project workspace store. All folders are expanded by default, the root can't be collapsed, and the folders inside a collapsed one keep their own state.
+  - A pure derivation maps each node to its nearest visible ancestor, using only the tree. It doesn't assume that the graph draws only files.
+  - `dependencyConnectors` lifts imports through that map: one connector per visible source and target, coloured by its worst status, with counts of imports by status, keeping its file-to-file pairs.
+  - Imports within a collapsed folder aren't drawn.
+  - A separate pure derivation gives each collapsed folder two distinct counts: the violations of its descendants' imports, unresolved ones included, and its descendant files with no namespace.
+  - The visual treatment is provisional: a worst-status outline and the two counts.
+  - Geometry and routing don't change. No selection is added; coverage of a connector's pairs is calculated separately once selection exists, which answers the question 2b handed this step.
+- **Tests (*Decided (step 3)*).** Fact (code): Vitest is already a dev dependency of the frontend (`vitest`, `@vitest/ui` and `@vitest/coverage-v8`, with the `test`, `test:ui` and `coverage` scripts), but has no configuration and no tests. The pure derivations get colocated `*.test.ts` files that run in Vitest's Node environment. No dependency is added. An earlier version of this step said a runner would be a new dependency; that was wrong. The frontend's `CLAUDE.md` and `README.md`, which say there are no tests, are updated when the first test lands.
 - **Can proceed because.**
   - Fact (docs): the contract allows the frontend to merge connectors and lift their ends to the nearest visible ancestor ([*Edges*](../../docs/config-server-api.md#edges)).
-  - Expanded folders, keyed by node id, have a home: the project workspace store from [2a](#2a-workspace-state-and-stores).
-  - Aggregated connectors keep their underlying node-id pairs, as [2b](#2b-selection-identity) decided. 2b handed this step one question: how the derivation reports a connector whose pairs are only partly selected. It doesn't need 2c, 2d or the interaction design.
-- **Blocked by.** Nothing, now that 2a is done.
-- **Outcome.** Folders that collapse and expand, and imports lifted and counted. Aggregated connectors keep their node-id pairs, so a selection stays meaningful across expanding once selection exists.
+  - Collapsed folders, keyed by node id, have a home: the project workspace store from [2a](#2a-workspace-state-and-stores).
+  - Aggregated connectors keep their underlying node-id pairs, as [2b](#2b-selection-identity) decided. It doesn't need 2c, 2d or the interaction design.
+- **Blocked by.** Nothing.
+- **Left for the [interaction design](#design-the-workspace-interactions):** the final visual treatment of collapsed folders and their counts, how a partly covered connector looks and behaves, expanding along the path to a selection, and how showing and hiding groups of files relates to collapsing.
+- **Outcome.** Folders that collapse and expand, imports lifted and counted, and collapsed folders that show their violations and their files with no namespace. Aggregated connectors keep their node-id pairs, so a selection stays meaningful across expanding once selection exists.
 
 It comes before step 4 so that the namespace layers are designed against a tree that can already collapse. Neither step needs the other's results, so the two can swap if there is a reason to.
 
@@ -206,14 +198,16 @@ It comes before step 4 so that the namespace layers are designed against a tree 
   - hovering over violations;
   - displaying dependency information;
   - showing and hiding groups of files. How this relates to step 3's collapsing is open;
+  - step 3's provisional folder indicators: the final visual treatment of a collapsed folder, its violations and its files with no namespace, and whether folders expand along the path to a selection;
   - selection and the inspector: what can be selected, single or multiple selection, and what the inspector shows for a file, a group of imports, a namespace and a relationship;
   - 2b's deferred questions: what the user sees for selected identities that no longer resolve after a refetch, and whether they are removed; whether state is migrated when the user renames or moves something through the application; how a partly covered connector looks and behaves; and storing an individual or unresolved import, if a feature needs it ([plan](architecture-editor-plan.md#deferred-questions));
   - how the visual layers interact: the import layer's modes and its default presentation (the plan notes that showing every import is busy at about 50 edges), focus and presets;
-  - keyboard and screen-reader access to connectors.
+  - keyboard and screen-reader access to connectors;
+  - 2d's questions: who takes the pointer where a connector's hit area covers a box, whether a selected or hovered connector should take the pointer and be drawn before a more severe one, the final hit tolerance (12px is provisional), and what replaces the spike's experimental hover state ([plan](architecture-editor-plan.md#pointing-at-a-connector)).
 - **Not settled before this step (*Agreed (step 2 discussion)*):** the import layer's modes, its default presentation, and the inspector's contents.
 - **Inputs, not decisions:**
   - the plan's proposals for [layers, focus and presets](architecture-editor-plan.md#the-workspace-one-page-several-layers) and for a [selection-only first form](architecture-editor-plan.md#why-relationships-need-namespace-level-anchors) of the relationship layer;
-  - [2b](#2b-selection-identity)'s identities and [2d](#2d-connector-hit-surface-spike)'s finding;
+  - [2b](#2b-selection-identity)'s identities and [2d](#2d-connector-hit-surface-spike)'s finding ([plan](architecture-editor-plan.md#pointing-at-a-connector));
   - experience with step 3 and step 4's membership display;
   - reference projects for readability and defaults: a freshly initialised one and a grouped one at least.
 - **Can proceed because.** Nothing built so far depends on these decisions.
@@ -334,12 +328,12 @@ It sits after the read-only workspace because nothing there needs it, and before
 
 ## Current next step
 
-**Step 2: lay the workspace foundation, one part at a time.**
+**Step 3's design is decided. Next: implement step 3, or step 4's membership display.**
 
-- **2a, 2b and 2c are done**, so step 3 and step 4's membership display can start too.
-- **Next: 2d, the connector hit-surface spike.** It is the remaining part of step 2. It is isolated, needs neither the backend, the inspector nor the interaction design, and produces evidence the interaction design will use.
-- **What follows needs nothing from the backend either.** Step 3 and step 4's membership display, including the namespace selector's names from memberships, work on today's analysis.
-- **The interaction design comes later, deliberately.** It is needed only by step 4's relationship layer and by editing, and is better informed by 2b, 2d and step 3.
+- **All four parts of step 2 are done.** 2a, 2b and 2c were decided; 2d's spike was tried and its hit surface adopted.
+- **Step 3 is ready to implement.** Its decisions are recorded ([step 3](#step-3-make-folders-collapsible)), and its tests use the Vitest already installed.
+- **Step 3 and step 4's membership display need nothing from the backend.** Both work on today's analysis, including the namespace selector's names from memberships, and both need only 2a.
+- **The interaction design comes later, deliberately.** It is needed only by step 4's relationship layer and by editing, and is better informed by 2b, 2d and step 3. 2d handed it questions about who takes the pointer.
 - **The backend comes in with the relationship layer.** The allowed pairs are the one addition the read-only workspace needs, and they are decided and built when the relationship part of step 4 starts. Their remaining decisions are small: the field's name and how it enters the contract.
 
 Failure semantics (step 5), editing scope (step 6), the level view, provenance and `permittedBy` can all wait.
@@ -408,15 +402,9 @@ Each question is asked when its step or capability is next. None of them is an i
 
 - **2b:** decided. Its deferred questions are listed under step 3 and the interaction design below.
 - **2c:** decided, with no term changed. A future change of a term would be a cross-surface decision of its own, and none is planned.
-- **2d:** whether to adopt the hit surface, once the spike has been tried.
+- **2d:** decided: the hit surface is adopted. Its remaining questions belong to the interaction design below.
 
-**Step 3 (collapsible folders):**
-
-- whether to add a frontend test runner (a new dependency);
-- one aggregated connector with a breakdown by status, or one connector per status;
-- how the derivation reports a connector whose pairs are only partly selected (handed on by 2b);
-- the default expansion;
-- whether imports within a collapsed folder become a count on it, and folders show totals of their descendants' diagnostics (a proposal).
+**Step 3 (collapsible folders):** decided; see [step 3](#step-3-make-folders-collapsible). Its remaining visual and interaction questions belong to the interaction design. The test-runner question rested on a mistake: Vitest was already a dev dependency, so no dependency is added.
 
 **The interaction design:** the topics listed in [the step](#design-the-workspace-interactions), including how a namespace is selected without anchors, what the inspector shows for each kind of thing, how members are highlighted, the import layer's modes and default, and which projects serve as references. The step 4 questions about selecting, inspecting and highlighting moved here, and so did 2b's deferred questions about selection.
 
@@ -533,11 +521,33 @@ Each question is asked when its step or capability is next. None of them is an i
 - **Step 4's field name is a dependency, not a blocker.** It follows 2c's boundary and is decided with the field.
 - **The next part of step 2 is 2d**, the only one left.
 
+**From step 2d** (later on 2026-12-10):
+
+- **2d is done** and reduced to a summary. The spike's code is in `DependencyLayer.tsx`; its finding is in the plan's [*Pointing at a connector*](architecture-editor-plan.md#pointing-at-a-connector).
+- **The review adopted the hit surface** (*Decided (step 2d)*), with adjustments reserved for the interaction design: the spike's structure is the basis, the 12px width is provisional, and its local hover state is experimental.
+- **Severity ordering already existed** in `dependencyConnectors`, so the spike added no ordering policy.
+- **New questions went to the interaction design:** who takes the pointer near a box, whether a selected or hovered connector should be on top, and the final hit tolerance.
+- **Step 2 is complete**, and the next step is step 3 or step 4's membership display.
+
+**From the step 3 design review** (later on 2026-12-10):
+
+- **Step 3's design is decided** (*Decided (step 3)*), not yet implemented. The design is in the plan's [*Collapsible folders and scale*](architecture-editor-plan.md#collapsible-folders-and-scale); [step 3](#step-3-make-folders-collapsible) summarises it.
+  - One connector per visible source and target, coloured by its worst status, with counts of imports by status.
+  - Imports within a collapsed folder aren't drawn.
+  - Collapsed folders count their descendants' violations and their files with no namespace, as two distinct counts.
+  - All folders are expanded by default, the collapsed ids are kept in the project workspace store, nested state is kept, and the root can't be collapsed.
+  - The visual treatment is provisional.
+  - Connectors keep their file-to-file pairs.
+- **The question 2b handed on is answered:** the derivation reports pairs, and a connector's coverage by a selection is a separate calculation, added with selection.
+- **The test runner was corrected.** The roadmap said a runner would be a new dependency, but Vitest was already one. Step 3's pure derivations will have colocated tests in Vitest's Node environment.
+- **Handed to the interaction design:** the final visual treatment of collapsed folders and their counts, and expanding along the path to a selection, besides 2b's question of how a partly covered connector looks.
+
 ## Documentation mismatches found
 
 Found while writing this roadmap, and in a documentation audit on 2026-12-10, which corrected the rest. These remain, each for you to decide:
 
 - Contract §5 says a file in a request is a path, which may conflict with node ids (see step 7's decisions). The doc comment of `src/api/api_router.rs` says clients never send filesystem paths. Left for step 7.
+- **Self-imports.** Found in step 2d. The backend drops an import that resolves to its own file (`src/dependencies/resolve_dependencies.rs`, tested by `ignores_self_imports`), but `design.md` doesn't say so. Meanwhile the frontend draws a self-loop (`selfLoop` in `routeDependencies.ts`) and the plan's selection model defines a self-import's pair `(a, a)`, though neither can occur with today's backend. Which is intended is for you to decide.
 - The doc comment of `handle_initialize` (`src/lsp/initialize.rs`) says each `depend.json` is loaded once. The documents now record the second load in the startup analysis as a known inconsistency (`design.md`, [*lsp*](../../docs/design.md#lsp)); the comment is code and wasn't changed. Step 5 covers one snapshot per project.
 
 ## Keeping this roadmap current

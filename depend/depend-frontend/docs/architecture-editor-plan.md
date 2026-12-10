@@ -1,6 +1,6 @@
 # Architecture editor: intermediary plan
 
-**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Nothing in this plan beyond [Where things stand today](#where-things-stand-today) is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
+**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Revised once more when step 2d's spike tried a separate hit surface for connectors and recorded its finding, and again when the review adopted that approach (marked *Decided (step 2d)*, in [*Pointing at a connector*](#pointing-at-a-connector)). Revised later on 2026-12-10, when step 3's design review decided how folders collapse and how imports are lifted (marked *Decided (step 3)*, in [*Collapsible folders and scale*](#collapsible-folders-and-scale)). That design isn't implemented yet. Nothing in this plan beyond [Where things stand today](#where-things-stand-today) and the step 2d spike is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
 
 This plan keeps the vision, the concepts and the design rationale. The order of work is in the [working roadmap](architecture-editor-roadmap.md): which step comes next, what each step depends on, when it can start, and when each open question has to be decided (see [Order of work and open decisions](#order-of-work-and-open-decisions)).
 
@@ -122,7 +122,7 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 - The import layer is a separate SVG above the boxes:
   - `dependencyConnectors.ts` groups resolved edges by source and target, keeps the original edges, and reads each edge's status from its violation;
   - `routeDependencies.ts` computes the curves from measured boxes;
-  - `DependencyLayer.tsx` renders them, non-interactive.
+  - `DependencyLayer.tsx` renders them. Since step 2d, a separate, invisible hit surface takes the pointer. Its only behaviour is experimental hover feedback ([*Pointing at a connector*](#pointing-at-a-connector)).
 - `observeLayout.ts` is the shared redraw trigger.
 - Namespace data is in the analysis (each file's `namespaces: { file, folder }`, each folder's `namespace`) but **is not displayed**.
 - `api/getConfig.ts` exists but **nothing calls it**, so the frontend never sees the rules.
@@ -149,7 +149,7 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 **To reconsider:**
 
 - "show all imports" as the default, which is already busy at about 50 edges;
-- the always-expanded tree;
+- the always-expanded tree. Since decided: step 3 makes folders collapsible ([*Collapsible folders and scale*](#collapsible-folders-and-scale)), not yet implemented;
 - the `allowed` vocabulary. Since reconsidered: step 2c kept it, because it follows `design.md` ([*Vocabulary*](#vocabulary));
 - the name `DependencyLayer`, before a second, configuration-level layer exists;
 - a leftover `console.log` per node in `NodeTree`.
@@ -187,6 +187,57 @@ The layer modes, focus and presets above are inputs to the roadmap's [interactio
 - **Decided and implemented (step 2a):** stores in `src/stores/`, one module per scope. `pageNavigation` is global, and `projectWorkspace` holds each project's state keyed by project id, including the import layer's toggle for now. State survives navigating away and back, and nothing persists across a reload. The rules are in the frontend's [`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules). (An earlier proposal kept all of it in one place per project page; the scopes above replaced that.)
 
 **Open:** the set of presets.
+
+### Pointing at a connector
+
+**Decided (step 2d, review, later on 2026-12-10): the separate hit surface is adopted, with adjustments reserved for the interaction design.**
+
+- `DependencyLayer` keeps a separate group of invisible hit paths, one per connector, as the architecture for pointing at connectors.
+- The visible paths stay pointer-inert: they render and take no pointer events.
+- The hit paths share their visible counterparts' `ConnectorGeometry`, from the same routing result. Nothing computes connector geometry twice.
+- The existing drawing order is kept: the hit paths follow the connectors' order, so the more severe connector is on top for the pointer as well as on screen (see *Ordering* below).
+- The 12px hit width is provisional. The interaction design can change it.
+- The spike's local hover state and its styles are experimental. They are not the implementation of interaction state, which the interaction design decides.
+
+**Left for later**, each recorded where it is decided:
+
+- pointer priority where a hit area covers a box, the visual priority of selection and hover over severity, the final hit tolerance, and keyboard and screen-reader access, all in the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions);
+- the backend's undocumented dropping of self-imports, in the roadmap's [*Documentation mismatches found*](architecture-editor-roadmap.md#documentation-mismatches-found).
+
+The finding that led to the decision follows. Its results and limitations stand as recorded.
+
+**Finding (step 2d spike, later on 2026-12-10).** The spike tested whether curved import connectors can take the pointer without the visible picture taking it, before any interaction is designed on top of them. It recommended adopting the separate hit surface, with the adjustments below.
+
+**What was built.** `DependencyLayer.tsx` draws a second group after the picture: one invisible path per connector, 12px wide, that opts back into pointer events (`pointer-events: stroke`). The visible paths still take none. Both groups read the same `geometry` signal, so there is one routing per redraw and the hit path's `d` is the visible path's `d`. Both groups follow the connectors' order, so the hit paths are stacked in drawing order too. The only behaviour is hover feedback: the connector under the pointer is drawn at full strength and double width. That state lives in the layer and is lost when the pointer leaves; no store, selection or inspector is involved.
+
+**How it was verified.** In headless Chromium, with `document.elementFromPoint` for hit-testing and real mouse moves for the hover wiring. The baseline was the layer as committed (`HEAD`), run side by side on the same API. The projects were `depend-frontend` (48 nodes, 50 connectors, the largest project under `~/dev` with a `depend.json`), a small fixture, and a synthetic project with 1,600 connectors for scale.
+
+| Criterion | Result |
+|---|---|
+| Hit tolerance | Within 5.5px of a curve the pointer picks out that connector, and from 6.5px it picks out nothing: on `depend-frontend`, all 749 points in range and none of the 642 beyond. A self-loop behaves the same, but could be tested only synthetically (below). |
+| Boxes underneath | More than 8px from any curve, every sampled point reaches its box (582 of 582 on `depend-frontend`). Within the hit width of a curve, the curve takes the pointer, also over a box: 95 of 720 sampled box points on `depend-frontend`. |
+| Crossings | Where hit strokes overlap, the one drawn last wins, and that is the more severe connector: on `depend-frontend`, all 160 crossings, 72 of them between different statuses. On 1,600 connectors, all 26,410 crossings away from path ends. |
+| Geometry | After resizes that re-wrapped the tree and moved every curve, hit and visible paths still have identical path data, and the hit-test lands on the moved curve. |
+| No-hover appearance | Never-hovered pages are pixel-identical to the baseline. After a hover, Chrome's partial repaint leaves faint anti-aliasing differences along the curves. The baseline shows the same differences when the same region is repainted, and a full repaint removes them. |
+| Performance | No noticeable cost on `depend-frontend` (production builds, two runs each): layer mount 31ms with and without the hit surface, 10 resizes 73–76ms of main-thread time without it and 75–78ms with it, and about 0.2ms more per mouse move. |
+
+**Ordering.** Severity ordering already existed: `dependencyConnectors` sorts connectors by status, allowed first, so the hit surface inherits it and the spike adds no ordering policy. Within one status, the order is the order of the connectors' first edges in the analysis: deterministic, but not meaningful. Whether, say, a selected connector should take the pointer before a more severe one is for the interaction design.
+
+**Limitations.**
+
+- **The hit area covers boxes.** Within 6px of a curve, a box no longer gets the pointer. Today boxes have no handlers, so the only change is the cursor and where text selection can start. Once boxes are interactive, the interaction design has to decide who wins near a box, for example by trimming the hit path where it crosses its own ends' boxes.
+- **Ends are flat.** A hit stroke stops at the box border, so its area ends square there; the arrowhead lies on the path and is covered. Count labels sit on the curve and are covered too.
+- **Self-loops can't be tested on real data.** The backend never reports a self-import (a known mismatch with `design.md`, in the roadmap's [*Documentation mismatches found*](architecture-editor-roadmap.md#documentation-mismatches-found)), so a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
+- **Keyboard and screen-reader access** were not attempted. The layer is still `aria-hidden`, and access is a question for the [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
+
+**Scale.** On the synthetic project with 1,600 connectors, the hit surface costs about 8–18ms more per layer mount (63ms without it) and roughly 5–25ms more main-thread time per resize; hit-testing itself is no slower. Two things showed up only at that size:
+
+- **Hover state must be keyed.** A first version compared every connector against one hovered key, so each hover change re-ran a binding per connector: 8.8s of script for 300 mouse moves in a development build. Keying it by connector (`createProjection`) cut that to 0.15s in the same build. The same applies to any later hover or selection state, wherever it is kept, as the `HUGE_FAN_OUT` diagnostic advises.
+- **The geometry signal's subscribers double.** Each connector's visible path and hit path both read `geometry`, so 1,600 connectors give 3,200 subscribers, and Solid's development build warns `HUGE_FAN_OUT` from 2,000. The work is real but small, since a redraw moves every path anyway.
+
+The hover highlight itself costs about 5.5ms per mouse move at that size, because Chrome repaints the large layer; without the highlight rules, a mouse move costs only about 0.3ms more than without the hit surface. That cost belongs to the spike's feedback, not to the hit surface.
+
+**What to keep.** The structure is the basis for the eventual interaction surface: a separate hit group, drawn from the same geometry, in the connectors' order, with pointer events only on the hit paths. The hover signal and its styles are scaffolding, to be replaced when the interaction design decides what hover and selection do. The review adopted both points (above). If many more connectors become likely, one adjustment is worth weighing in the interaction design: drawing each connector's hit path in its own `<g>`, after its visible path, keeps the same stacking and reads the geometry once per connector. A separate group remains easier to reorder or switch off independently.
 
 ## Allowed relationships in the workspace
 
@@ -279,22 +330,34 @@ So a folder's label is a poor guide to its contents in both directions.
 
 **Fact (docs).** The contract already allows the frontend to merge imports between the same files into one connector, and to lift a connector's ends to the nearest visible ancestor when a folder is collapsed ([`config-server-api.md`, *Edges*](../../docs/config-server-api.md#edges)). A folder's diagnostics are its descendants', added up by the frontend.
 
-**Proposal.**
+**Decided (step 3, design review, later on 2026-12-10). Not yet implemented.** Any folder except the root can be collapsed. Collapsing hides the folder's descendants and leaves the folder visible, and imports whose ends are hidden are drawn to the folder instead. Expanding restores the tree and the file-level connectors. The pieces, and who owns each:
 
-- **Lifting.** Each end of an import is mapped to its nearest visible ancestor, and imports are grouped by that visible pair. A group keeps its underlying edges, as `dependencyConnectors` already does for repeated imports.
+- **Collapsed state.** All folders are expanded by default. The project workspace store (`projectWorkspace`) keeps the ids of the collapsed folders, per project, so the state survives a refetch. Collapsing an outer folder doesn't change the folders inside it: expanding the outer folder again shows each inner one collapsed or expanded as it was. The root `"."` can't be collapsed. A stored id that no longer names a folder is ignored, and reading never removes it (the store rule "Reading never writes").
+- **Which visible node stands for each node.** A pure derivation maps every node in the tree to the node that represents it on screen: the node itself if it is visible, otherwise its nearest visible ancestor. That ancestor is the outermost collapsed folder above it, because a hidden node routes to its parent, and a hidden parent to its own parent, until a visible node is reached. The derivation uses only `parentId` and the collapsed ids. Because the contract lists nodes parent first, one pass over them is enough. Nothing in it assumes that the graph draws only files, or that a node has a box, so another way of drawing the graph could reuse it.
+- **Lifting and aggregation** happen in the pure connector derivation (`dependencyConnectors`), which uses that map. Each import's ends are replaced by their representatives, and imports are grouped into one connector per visible source and target. A connector:
+  - is coloured by the worst status among its imports;
+  - keeps counts by status;
+  - counts imports (edges), not distinct pairs of files;
+  - keeps its underlying edges and its file-to-file pairs `(sourceId, targetId)`. The visible folder ends are presentation only and never replace the pairs as the connector's identity ([*Imports: pairs and groups*](#imports-pairs-and-groups)).
 
-  Example: with `src/ui` collapsed, three files below it import `src/domain/User.ts`, and one of those imports is forbidden. That shows as one connector from `src/ui` to `User.ts`, with a count of 3, one forbidden.
-- **Imports within a collapsed folder** draw no line. They become a count on the folder.
-- **Selection.** Selecting an aggregated connector selects the set of underlying file pairs, by node ids. Expanding the folder keeps the selection meaningful. Edge ids are never stored.
-- **Expanded state** is keyed by node id, so it survives a refresh. Reasonable defaults: expand to a depth, and expand along the path to the selection.
-- **Allowed relationships** anchored to namespaces aren't affected by collapsing. Highlights of members inside a collapsed folder become counts on it.
+  Example: `src/ui/Button.tsx` imports `src/domain/User.ts` twice, `src/ui/Form.tsx` and `src/ui/List.tsx` once each, and Form's import is disallowed. With `src/ui` collapsed, that is one connector from `src/ui` to `User.ts`, coloured disallowed, counting 4 imports: 3 allowed and 1 disallowed. Its pairs are `(Button, User)`, `(Form, User)` and `(List, User)`. Expanding `src/ui` gives three connectors again.
+- **Imports within a collapsed folder,** whose two ends are represented by the same folder, aren't drawn: no direction and no self-loop. Their data is kept, so expanding the folder restores their connectors, and what they contribute shows in the folder's indicators (next item). A genuine self-import of one file isn't affected. Whether the backend should ever report one is an open mismatch (roadmap, [*Documentation mismatches found*](architecture-editor-roadmap.md#documentation-mismatches-found)).
+- **Folder indicators** come from a separate pure derivation, independent of the connectors. A collapsed folder shows two counts, kept as distinct concepts and never added together:
+  - **Violations:** the violations of imports written in its descendant files, including unresolved imports, which have no connector. A violation belongs to the source file of its import (contract, [*Three separate relationships*](../../docs/config-server-api.md#three-separate-relationships)), so a violation of an import *into* the folder from outside is counted at the importing file, and shows on the lifted connector instead.
+  - **Files with no namespace:** its descendant files whose `namespaces` is `null`, which `design.md` calls *unclassified*. This is membership, not a diagnostic. It is counted separately because such a file can have no violation at all, for example when it imports nothing.
+
+  Statuses are read from violations as everywhere else, never evaluated.
+- **Visual treatment, provisional.** A collapsed folder gets an outline in the worst status among its violations, and shows the two counts separately. The final treatment belongs to the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
+- **Geometry and routing don't know about collapsing.** They receive connectors between nodes that have boxes, as they do today.
+- **No selection in step 3.** Step 3 adds no selection state or behaviour. When selection exists, how much of a connector is selected (`none`, `some` or `all` of its pairs) is a separate pure calculation over the connector's pairs, not part of the connector derivation. Selecting an aggregated connector selects its pairs, so the selection stays meaningful when the folder is expanded ([*Deferred questions*](#deferred-questions)).
+
+**Proposal, still open:**
+
+- **Expanding along the path to the selection.** Proposed earlier as a default, it is left to the interaction design, together with selection.
+- **Allowed relationships** anchored to namespaces aren't affected by collapsing. Highlights of members inside a collapsed folder become counts on it. This is decided with step 4.
 - **Virtualisation** would mean replacing the CSS layout with computed positions, which is a large change. Collapsing is expected to carry the tree a long way. The geometry code already works from a map of measured boxes, which keeps that option available.
 
-**Open:**
-
-- one aggregated connector with a breakdown by status, or one connector per status;
-- the default expansion;
-- whether virtualisation is ever needed.
+**Open:** whether virtualisation is ever needed.
 
 ## Editing the configuration
 
@@ -503,7 +566,7 @@ The model supports each answer. These are the questions it deliberately leaves o
 
 - **Identities that don't resolve.** An identity stays valid whether or not it resolves. Reading never prunes state, as the store rule "Reading never writes" already requires. What the user sees for a pair with no imports or a missing node, and whether such identities are ever removed, is for the interaction design.
 - **State migration** on a move or rename performed through the application is decided per feature, in the interaction design or with the feature.
-- **Partly covered connectors.** An aggregated connector relates to a selection as sets: none, some or all of its pairs are selected. Collapsing and expanding never change the selection. How the derivation reports partial coverage is for step 3; how it looks and behaves is for the interaction design.
+- **Partly covered connectors.** An aggregated connector relates to a selection as sets: none, some or all of its pairs are selected. Collapsing and expanding never change the selection. *Decided (step 3):* the connector derivation reports each connector's pairs and nothing about the selection, and the coverage is a separate pure calculation over those pairs, added with selection ([*Collapsible folders and scale*](#collapsible-folders-and-scale)). How partial coverage looks and behaves is for the interaction design.
 - **Single or multiple selection**, and mixing kinds, is for the interaction design. The model requires only that each identity be self-contained, and that kinds (a node, a group of imports, later a namespace or a relationship) stay distinguishable.
 - **Identity of one import**, or of an unresolved one, is decided by the first feature that needs to store it.
 
