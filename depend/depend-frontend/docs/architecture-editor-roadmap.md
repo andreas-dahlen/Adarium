@@ -1,6 +1,6 @@
 # Architecture editor: working roadmap
 
-**Working document: the order of work, not a specification.** Written on 2026-12-10 from the [intermediary plan](architecture-editor-plan.md) and a review of its order held the same day. Reorganised later on 2026-12-10 into an ordered sequence of steps, after two investigations of the backend, carried out in conversation and summarised in [What the backend investigation established](#what-the-backend-investigation-established). Revised again later on 2026-12-10, after a reassessment of what the existing `/api/analysis` contract already provides: step 1 was folded into step 4. Revised once more later on 2026-12-10, after a discussion of step 2: it was split into four independent parts, and the inspector and the wider interactions moved to a design step of their own ([*How this roadmap has changed*](#how-this-roadmap-has-changed)). Decisions taken in the review are marked *Agreed (review)*, decisions taken after the reassessment *Agreed (2026-12-10)*, and decisions taken in the step 2 discussion *Agreed (step 2 discussion)*. Everything else about order and packaging is a proposal. Step 2a was decided and implemented later on 2026-12-10; nothing else here is implemented, and no contract has changed.
+**Working document: the order of work, not a specification.** Written on 2026-12-10 from the [intermediary plan](architecture-editor-plan.md) and a review of its order held the same day. Reorganised later on 2026-12-10 into an ordered sequence of steps, after two investigations of the backend, carried out in conversation and summarised in [What the backend investigation established](#what-the-backend-investigation-established). Revised again later on 2026-12-10, after a reassessment of what the existing `/api/analysis` contract already provides: step 1 was folded into step 4. Revised once more later on 2026-12-10, after a discussion of step 2: it was split into four independent parts, and the inspector and the wider interactions moved to a design step of their own ([*How this roadmap has changed*](#how-this-roadmap-has-changed)). Decisions taken in the review are marked *Agreed (review)*, decisions taken after the reassessment *Agreed (2026-12-10)*, and decisions taken in the step 2 discussion *Agreed (step 2 discussion)*. Everything else about order and packaging is a proposal. Step 2a was decided and implemented later on 2026-12-10, and steps 2b and 2c were decided the same day with nothing to implement (marked *Decided (step 2b)* and *Decided (step 2c)* where they are recorded). Nothing else here is implemented, and no contract or term has changed.
 
 ## What this roadmap is for
 
@@ -105,8 +105,8 @@ The numbers give the recommended order. Where two steps can run at the same time
 1. (folded into 4)
 2. Workspace foundation: four independent parts, in any order
    2a  Workspace state and stores                        done
-   2b  Selection identity (decision)
-   2c  Vocabulary across surfaces (discussion, no change here)
+   2b  Selection identity (decision)                     done
+   2c  Vocabulary across surfaces                        done
    2d  Connector hit-surface spike (frontend)
 3. Collapsible folders (frontend)                        needs 2a
    Workspace interactions (design)                       needs nothing; informed by 2b, 2d, 3
@@ -139,8 +139,8 @@ The foundation gives the workspace a home for its state, a rule for how that sta
 | Part | Kind of work | Agreed so far | Still open |
 |---|---|---|---|
 | [2a: Workspace state and stores](#2a-workspace-state-and-stores) | Done: decided, and today's toggle moved into a store | Everything; the rules are in the frontend's `CLAUDE.md` | Nothing |
-| [2b: Selection identity](#2b-selection-identity) | Reviewing a proposed model | Nodes by node id; groups of imports by sets of node-id pairs | The model's details |
-| [2c: Vocabulary across surfaces](#2c-vocabulary-across-surfaces) | A discussion; no change in this step | One vocabulary on every surface; changes are decided across all of them | Whether to change any term |
+| [2b: Selection identity](#2b-selection-identity) | Done: decided, nothing to implement on its own | Everything; the model is in the plan and the rule in the frontend's `CLAUDE.md` | Nothing; its deferred questions belong to step 3 and the interaction design |
+| [2c: Vocabulary across surfaces](#2c-vocabulary-across-surfaces) | Done: decided, with no term changed | Everything; the decision is in the plan and the principle in depend's `CLAUDE.md` | Nothing; a future change of a term is a cross-surface decision of its own |
 | [2d: Connector hit-surface spike](#2d-connector-hit-surface-spike) | A small, isolated spike | The approach | Whether to adopt it |
 
 The parts share context, not dependencies. 2b says what a selection holds and 2a where it is kept; 2d shows whether a connector can be pointed at, and 2b names what it points at. Each can be finished without the others' decisions.
@@ -153,34 +153,11 @@ Housekeeping, whenever convenient: remove the debugging `console.log` calls in `
 
 #### 2b: Selection identity
 
-- **Purpose.** Fix how the workspace refers to what the user selects, so that today's connectors, step 3's aggregated connectors and later views refer to the same selection, and a selection survives a refetch.
-- **Agreed (step 2 discussion), as direction:** a node is identified by its node id, and a group of imports by a set of source–target node-id pairs, never by response-local edge ids. A connector, today's or an aggregated one, is only a way of showing some of those pairs.
-- **Proposal:** the identity model in the plan, [*How a selection refers to nodes and imports*](architecture-editor-plan.md#how-a-selection-refers-to-nodes-and-imports), with an example. It is kept separate from the store: it says what a selection holds, not where it is kept (2a) or how it is shown (the interaction design).
-- **Open:** the model's details, explained with it in the plan:
-  - singling out one import among several between the same two files;
-  - unresolved imports, which have no target node;
-  - pairs that no longer exist after a refetch;
-  - how a set maps onto an aggregated connector that covers only part of it (with step 3);
-  - single or multiple selection (with the interaction design).
-- **Can proceed because.**
-  - Fact (docs): node ids are stable while a path doesn't change, and edge ids are valid only within one response ([contract](../../docs/config-server-api.md#node-ids-edge-ids-and-positions)).
-  - Fact (code): `dependencyConnectors` already keys connectors by their pair of node ids, never by edge ids.
-  - The identities of namespaces, relationships and classifications are agreed in the mutation design (D2, D4, D4b).
-- **Blocked by.** Nothing.
-- **Outcome.** The model agreed, and each open detail decided or handed to the step named above. The rule "workspace state stores only stable identities, never edge ids" goes into [`depend-frontend/CLAUDE.md`](../CLAUDE.md#working-rules). There is nothing to implement on its own: the first code that stores a selection implements the model.
+**Done (later on 2026-12-10).** Workspace state refers to things by the identities the backend's domain already defines, and the backend issues no ids of its own. A node is identified by its node id, and a group of imports by a set of source–target node-id pairs. A pair stands for the relationship between two files, so it follows the imports between them across refetches. Edge ids are never stored. Moving a file or renaming a namespace changes its identity; whether state is migrated when that happens is a separate decision. Backend-issued ids were investigated and rejected. The model, the reasons and the deferred questions are in the plan, [*How a selection refers to nodes and imports*](architecture-editor-plan.md#how-a-selection-refers-to-nodes-and-imports). The rule is in the frontend's [`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules). There is nothing to implement on its own: the first code that stores a selection implements the model. Its deferred questions went to [step 3](#step-3-make-folders-collapsible) (reporting partly covered connectors) and the [interaction design](#design-the-workspace-interactions).
 
 #### 2c: Vocabulary across surfaces
 
-- **Purpose.** Keep one vocabulary for imports, verdicts and the configuration across the frontend, the backend, the CLI and the LSP.
-- **Agreed (step 2 discussion):**
-  - The frontend introduces no terms of its own that differ from the rest of the application.
-  - Changing a term is a broader decision that covers every surface it appears on, including the violation codes, which are a contract (today `disallowed-import` and the `undefined-*` kinds).
-  - This step changes no terminology.
-- **Fact (code and docs):** the terms in use on each surface are compared in the plan's [*Vocabulary*](architecture-editor-plan.md#vocabulary). The frontend's statuses (`allowed`, `disallowed`, `unclassified`) already follow `design.md`. The plan's earlier *permitted* and *forbidden* appear on no other surface. The backend's surfaces also differ among themselves in places, for example *unclassified*, `undefined-*` and *unassigned* for a missing namespace.
-- **Proposal (Claude's):** change nothing now. If a change is wanted later, start from the inconsistencies the comparison found rather than from new words.
-- **Open:** whether to change any term, and if so, as which piece of work across the surfaces.
-- **Blocked by.** Nothing. Step 4's name for the allowed pairs' field follows from it.
-- **Outcome.** Either the existing terms confirmed, with the principle recorded in its durable home (proposal: depend's [`CLAUDE.md`](../../CLAUDE.md), because it spans every surface), or a terminology change scheduled as work of its own, with the contract changes it brings.
+**Done (later on 2026-12-10), with no term changed.** The frontend's vocabulary is confirmed: its statuses `allowed`, `disallowed` and `unclassified` follow `design.md`, and the frontend introduces no terms of its own. The differences between the backend's surfaces, such as *unclassified*, `undefined-*` and *unassigned* for a missing namespace, are acknowledged and left as they are. A future change of a term is a deliberate decision across every surface and contract it touches, the violation kinds `disallowed-import` and `undefined-*` included, and is work of its own. What was confirmed is the frontend's vocabulary and that principle, not every term the backend uses today. The comparison and the decision are in the plan's [*Vocabulary*](architecture-editor-plan.md#vocabulary), and the principle is a working rule in depend's [`CLAUDE.md`](../../CLAUDE.md#working-rules). It handed step 4 one naming dependency: the allowed pairs' field is named under this principle ([step 4](#step-4-show-namespaces-and-allowed-relationships), *Relationship data*).
 
 #### 2d: Connector hit-surface spike
 
@@ -213,7 +190,7 @@ Housekeeping, whenever convenient: remove the debugging `console.log` calls in `
 - **Can proceed because.**
   - Fact (docs): the contract allows the frontend to merge connectors and lift their ends to the nearest visible ancestor ([*Edges*](../../docs/config-server-api.md#edges)).
   - Expanded folders, keyed by node id, have a home: the project workspace store from [2a](#2a-workspace-state-and-stores).
-  - Aggregated connectors keep their underlying node-id pairs, as [2b](#2b-selection-identity)'s agreed direction already says. The step needs none of 2b's open details except partly covered connectors, which it decides itself. It doesn't need 2c, 2d or the interaction design.
+  - Aggregated connectors keep their underlying node-id pairs, as [2b](#2b-selection-identity) decided. 2b handed this step one question: how the derivation reports a connector whose pairs are only partly selected. It doesn't need 2c, 2d or the interaction design.
 - **Blocked by.** Nothing, now that 2a is done.
 - **Outcome.** Folders that collapse and expand, and imports lifted and counted. Aggregated connectors keep their node-id pairs, so a selection stays meaningful across expanding once selection exists.
 
@@ -230,6 +207,7 @@ It comes before step 4 so that the namespace layers are designed against a tree 
   - displaying dependency information;
   - showing and hiding groups of files. How this relates to step 3's collapsing is open;
   - selection and the inspector: what can be selected, single or multiple selection, and what the inspector shows for a file, a group of imports, a namespace and a relationship;
+  - 2b's deferred questions: what the user sees for selected identities that no longer resolve after a refetch, and whether they are removed; whether state is migrated when the user renames or moves something through the application; how a partly covered connector looks and behaves; and storing an individual or unresolved import, if a feature needs it ([plan](architecture-editor-plan.md#deferred-questions));
   - how the visual layers interact: the import layer's modes and its default presentation (the plan notes that showing every import is busy at about 50 edges), focus and presets;
   - keyboard and screen-reader access to connectors.
 - **Not settled before this step (*Agreed (step 2 discussion)*):** the import layer's modes, its default presentation, and the inspector's contents.
@@ -262,7 +240,7 @@ It comes before step 4 so that the namespace layers are designed against a tree 
     - **Contents:** the allowed pairs only, with no namespace list (*Agreed (2026-12-10)*).
     - **One definition:** the exposed pairs and `find_violations` share one definition of what the rules allow, so the two can't drift apart (*Agreed (2026-12-10)*).
     - **Proposal:** the pairs go in `/api/analysis`, from the same load as the memberships. They are computed in `violations/`, which owns rule evaluation, through `project/`, and carried as a field on `ProjectReport` ([*Who owns what*](../../docs/architecture.md#who-owns-what)).
-    - **Open:** the field's name, following [2c](#2c-vocabulary-across-surfaces)'s vocabulary (the mutation design calls them allowed pairs), and how the field enters the contract before the mutation design's D5 is approved. The options are an ordinary addition described in `design.md`'s terms (*Rule Evaluation* already specifies what rules allow), a provisional marker, waiting for D5, or approving this part of D5 on its own.
+    - **Open:** the field's name, and how the field enters the contract. The name follows [2c](#2c-vocabulary-across-surfaces)'s boundary: it adds a term to the contract, so it is chosen as a term of the whole application, not of the frontend (today `design.md` speaks of rules, and the mutation design of allowed pairs). That is a dependency of the field alone, decided with it; it blocks nothing else in this step. How the field enters the contract before the mutation design's D5 is approved. The options are an ordinary addition described in `design.md`'s terms (*Rule Evaluation* already specifies what rules allow), a provisional marker, waiting for D5, or approving this part of D5 on its own.
     - **Then:** record the outcome in its homes (the contract and README, `architecture.md`, and D5 in the mutation design, noting what is implemented). Implement it following [*Adding an API endpoint*](../../docs/architecture.md#adding-an-api-endpoint): deterministic order, and regenerated types from `cargo test`.
   - **Relationship layer.** Its proposed first form is selection-only ([plan](architecture-editor-plan.md#why-relationships-need-namespace-level-anchors)): select a namespace, from a file's memberships or from the selector; list its allowed targets and sources; highlight its member files, and count them inside collapsed folders. How selecting, highlighting and inspecting work is decided in the [interaction design](#design-the-workspace-interactions), not in this step.
   - **Colour:** derived in the frontend, as presentation.
@@ -358,9 +336,8 @@ It sits after the read-only workspace because nothing there needs it, and before
 
 **Step 2: lay the workspace foundation, one part at a time.**
 
-- **2a is done**, so step 3 and step 4's membership display can start too.
-- **The other three parts can start in any order.** None needs another, the backend, the inspector or the interaction design.
-- **Proposal: 2d next.** It is isolated and produces evidence the interaction design will use. 2b is a review of a model already written up, and 2c a short discussion that changes nothing.
+- **2a, 2b and 2c are done**, so step 3 and step 4's membership display can start too.
+- **Next: 2d, the connector hit-surface spike.** It is the remaining part of step 2. It is isolated, needs neither the backend, the inspector nor the interaction design, and produces evidence the interaction design will use.
 - **What follows needs nothing from the backend either.** Step 3 and step 4's membership display, including the namespace selector's names from memberships, work on today's analysis.
 - **The interaction design comes later, deliberately.** It is needed only by step 4's relationship layer and by editing, and is better informed by 2b, 2d and step 3.
 - **The backend comes in with the relationship layer.** The allowed pairs are the one addition the read-only workspace needs, and they are decided and built when the relationship part of step 4 starts. Their remaining decisions are small: the field's name and how it enters the contract.
@@ -429,23 +406,23 @@ Each question is asked when its step or capability is next. None of them is an i
 
 **Step 2 (workspace foundation):** each part lists its own open questions.
 
-- **2b:** the model's open details, in the plan's [*How a selection refers to nodes and imports*](architecture-editor-plan.md#how-a-selection-refers-to-nodes-and-imports).
-- **2c:** whether to change any term.
+- **2b:** decided. Its deferred questions are listed under step 3 and the interaction design below.
+- **2c:** decided, with no term changed. A future change of a term would be a cross-surface decision of its own, and none is planned.
 - **2d:** whether to adopt the hit surface, once the spike has been tried.
 
 **Step 3 (collapsible folders):**
 
 - whether to add a frontend test runner (a new dependency);
 - one aggregated connector with a breakdown by status, or one connector per status;
-- how the derivation reports a connector that covers a selection only partly (2b's open detail);
+- how the derivation reports a connector whose pairs are only partly selected (handed on by 2b);
 - the default expansion;
 - whether imports within a collapsed folder become a count on it, and folders show totals of their descendants' diagnostics (a proposal).
 
-**The interaction design:** the topics listed in [the step](#design-the-workspace-interactions), including how a namespace is selected without anchors, what the inspector shows for each kind of thing, how members are highlighted, the import layer's modes and default, and which projects serve as references. The step 4 questions about selecting, inspecting and highlighting moved here.
+**The interaction design:** the topics listed in [the step](#design-the-workspace-interactions), including how a namespace is selected without anchors, what the inspector shows for each kind of thing, how members are highlighted, the import layer's modes and default, and which projects serve as references. The step 4 questions about selecting, inspecting and highlighting moved here, and so did 2b's deferred questions about selection.
 
 **Step 4 (namespaces and relationships):**
 
-- the allowed pairs' field name, following 2c's vocabulary, and how the field enters the contract;
+- the allowed pairs' field name, chosen under 2c's principle as a term of the whole application, and how the field enters the contract;
 - the visual form of membership;
 - where colours come from. If user-chosen colours are stored, they would be the first state to persist across a reload, which 2a left out until something needs it.
 
@@ -541,6 +518,20 @@ Each question is asked when its step or capability is next. None of them is an i
   - the import layer's toggle is per project for now;
   - state survives navigation in memory, and nothing persists across a reload.
 - **Step 3 and step 4's membership display are unblocked**, and the proposed next part of step 2 is 2d.
+
+**From step 2b** (later on 2026-12-10):
+
+- **2b is done** and reduced to a summary. The model is in the plan's [*How a selection refers to nodes and imports*](architecture-editor-plan.md#how-a-selection-refers-to-nodes-and-imports), and the rule "stable identities, never edge ids" in the frontend's [`CLAUDE.md`](../CLAUDE.md#working-rules).
+- **Backend-issued ids were investigated before 2b was accepted, and rejected.** The domain's natural keys (paths, names, `(A, B)`, slot and pattern text) already are backend-owned identities. A registry would need state the API doesn't have, could be no more stable than the keys behind it, and would be lost on restart. The reasons are recorded with the model.
+- **Classification identity wasn't decided again.** 2b refers to D2, which already decides it.
+- **Deferred questions moved** to step 3 (reporting partly covered connectors) and to the interaction design (identities that no longer resolve, state migration on a rename or move, single or multiple selection, individual imports).
+
+**From step 2c** (later on 2026-12-10):
+
+- **2c is done** and reduced to a summary, with no term changed. The decision is in the plan's [*Vocabulary*](architecture-editor-plan.md#vocabulary), with the comparison of surfaces kept as it was, and the principle is a working rule in depend's [`CLAUDE.md`](../../CLAUDE.md#working-rules).
+- **Claude's proposal to change nothing now was accepted.** The frontend's `allowed`, `disallowed` and `unclassified` stay. The backend's inconsistencies are recorded, not scheduled.
+- **Step 4's field name is a dependency, not a blocker.** It follows 2c's boundary and is decided with the field.
+- **The next part of step 2 is 2d**, the only one left.
 
 ## Documentation mismatches found
 

@@ -27,6 +27,8 @@ The analysis is a pipeline of stages that pass owned structs along: `dependencie
 
 **Contracts are explicit.** Namespace membership, rule evaluation, violation kinds, CLI commands, flags and exit codes, LSP behaviour and the config-server HTTP API are all contracts. Don't change one silently: if a change alters any of them, say so explicitly and update the specification, `docs/design.md` for behaviour and commands, `docs/config-server-api.md` for HTTP.
 
+**One vocabulary across surfaces.** `design.md`, the CLI, the LSP, the API and the frontend share one set of terms for depend's concepts. No surface, the frontend included, introduces terms of its own. Changing a term is one deliberate decision covering every surface and contract it appears in, such as the violation kinds `disallowed-import` and `undefined-*` and the generated API types, never a rename on one surface. The surfaces already differ in a few places (for example *unclassified*, `undefined-*` and *unassigned* for a missing namespace). These are known and left as they are: don't tidy them up as a side effect of other work ([comparison](depend-frontend/docs/architecture-editor-plan.md#vocabulary)). This governs terms, not phrasing: messages stay worded for their own medium (*Extension boundary*).
+
 **Inconsistencies go to the user.** The code is the evidence of current behaviour, not file names, comments or documentation. When it disagrees with a document (this one included), or the CLI disagrees with the LSP, or two copies of the same logic disagree, report the mismatch and ask which behaviour is intended. Don't pick a side yourself.
 
 ## Critical reminders

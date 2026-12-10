@@ -48,6 +48,7 @@ Treat ids as opaque: compare them and pass them back, and show `name` to the use
 - **Reading never writes.** A read falls back to the defaults (`workspaces[id] ?? DEFAULTS`), because a write inside a memo or JSX throws; the first write creates the project's entry. Each field gets its own write function, not a generic setter.
 - **In memory only.** A project's state survives navigating away and back, and is lost on reload. Nothing is persisted.
 - **Never backend data.** Stores hold presentation choices and stable identities, never analysis or configuration data. The analysis is refetched per project and stays the source of truth.
+- **Stable identities, never edge ids.** State refers to things by the identities the backend's domain defines: a node by its node id, a namespace by its name, a group of imports by its set of source–target node-id pairs. The frontend composes these and invents no identities of its own; the backend issues none. An edge id is valid only within one analysis response: use it only to join data within that response, never in a store, a key or other state that outlives it. The model and its deferred questions are in the plan's [*How a selection refers to nodes and imports*](docs/architecture-editor-plan.md#how-a-selection-refers-to-nodes-and-imports).
 
 ## Critical reminders
 

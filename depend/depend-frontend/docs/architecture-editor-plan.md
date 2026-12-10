@@ -1,6 +1,6 @@
 # Architecture editor: intermediary plan
 
-**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Nothing in this plan beyond [Where things stand today](#where-things-stand-today) is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
+**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Nothing in this plan beyond [Where things stand today](#where-things-stand-today) is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
 
 This plan keeps the vision, the concepts and the design rationale. The order of work is in the [working roadmap](architecture-editor-roadmap.md): which step comes next, what each step depends on, when it can start, and when each open question has to be decided (see [Order of work and open decisions](#order-of-work-and-open-decisions)).
 
@@ -87,23 +87,29 @@ The import is a fact about the code. Whether it is permitted is the backend's ve
 |---|---|---|---|---|---|
 | An import with no violation | "allowed" | not reported | not reported | no violation on the edge | status `allowed` |
 | Both sides classified, no rule allows the import | "disallowed", kind `disallowed-import` | code `disallowed-import`: "Source … cannot import dependency …" | "Import violates namespace dependency rules." | `kind: "disallowed-import"` | status `disallowed` |
-| A side has no namespace | "unclassified", kinds `undefined-*` | codes `undefined-*`; messages say "has no namespace", and "unassigned source" | "has no namespace defined" | `kind: "undefined-…"` | status `unclassified` |
+| A side has no namespace | "unclassified", kinds `undefined-*` | codes `undefined-*`; messages say "has no namespace", and use "unassigned source" and "unassigned dependency" as fallback labels | "has no namespace defined" | `kind: "undefined-…"` | status `unclassified` |
 | Namespace A may import namespace B | a rule, `allowImports` | — | — | `NamespaceRule`, from `/api/config` | — |
 
 What the comparison shows:
 
 - The frontend's statuses already follow `design.md`'s words.
 - The backend's surfaces differ among themselves in places:
-  - a missing namespace is "unclassified" in `design.md`'s prose, `undefined-*` in the codes, and "unassigned" in one CLI message;
+  - a missing namespace is "unclassified" in `design.md`'s prose, `undefined-*` in the codes, and "unassigned" in the CLI's messages, which use "unassigned source" and "unassigned dependency" as fallback labels for a side with no namespace in three of the four violation messages (all but `undefined-both-namespaces`, in `src/violations/describe_violation.rs`);
   - `design.md` uses "disallowed" for both kinds ("Dependencies involving unclassified files are disallowed"), while `disallowed-import` is only one of them;
   - the relationship in the configuration is a "rule" in `design.md`, an "allowed pair" in the mutation design ([D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations)), and an "allowed relationship" in this plan.
 - "Allowed" is used both for an import and for what rules allow. That overload is in `design.md` itself, not only in the frontend.
 
 **Proposal, superseded as a frontend change.** An earlier form of this plan proposed reserving **allowed relationship** for the configuration, and naming import verdicts **permitted**, **forbidden** and **unclassified**. *Permitted* and *forbidden* appear on no other surface, so under the agreed principle they could only be adopted as a change on every surface, not in the frontend alone. This plan and the roadmap still use *permitted*, *forbidden* and *allowed relationship* in their prose, and the roadmap names a capability `permittedBy`. Those words weren't changed in this revision: read *permitted* as "no violation" and *forbidden* as `disallowed-import`. They aren't adopted terms.
 
-**Proposal (Claude's).** Change nothing now: the existing terms cover what the workspace foundation needs, and the frontend already uses them. If a change is wanted later, the inconsistencies above are a better starting point than new words.
+**Decided (step 2c, 2026-12-10).** No term is changed. The decision confirms the frontend's vocabulary and the principle that governs future changes. It doesn't confirm every term the backend uses today:
 
-**Open:** whether to change any term, and if so, as which piece of work across the surfaces (roadmap, [*2c: Vocabulary across surfaces*](architecture-editor-roadmap.md#2c-vocabulary-across-surfaces)).
+- **The frontend's vocabulary is confirmed.** Its statuses `allowed`, `disallowed` and `unclassified` follow `design.md`. The frontend introduces no terms of its own that differ from the rest of the application.
+- **The differences between the backend's surfaces are acknowledged and left as they are.** The comparison above records them; this decision doesn't make `design.md`, the CLI, the LSP and the API consistent with one another.
+- **A future change of a term is a deliberate decision across the surfaces.** It covers every surface the term appears on and every contract it touches: `design.md`, the CLI's codes and messages, the LSP's messages, the API's `kind` values and the generated types, including the violation kinds `disallowed-import` and `undefined-*`. It is a piece of work of its own, not part of a frontend step. None is planned.
+
+The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../../CLAUDE.md#working-rules), so that it applies to every surface, not only this plan.
+
+**What it means for step 4.** The allowed pairs' field (roadmap, [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)) adds a term to the API contract, so its name falls under this principle: it is chosen as a term of the whole application, not of the frontend. The comparison shows the names already used for that concept: a "rule" in `design.md`, an "allowed pair" in the mutation design and an "allowed relationship" in this plan. This decision doesn't choose between them. The name is decided with the field, and is a dependency of the field only. It blocks nothing else in step 4.
 
 ## Where things stand today
 
@@ -144,7 +150,7 @@ What the comparison shows:
 
 - "show all imports" as the default, which is already busy at about 50 edges;
 - the always-expanded tree;
-- the `allowed` vocabulary;
+- the `allowed` vocabulary. Since reconsidered: step 2c kept it, because it follows `design.md` ([*Vocabulary*](#vocabulary));
 - the name `DependencyLayer`, before a second, configuration-level layer exists;
 - a leftover `console.log` per node in `NodeTree`.
 
@@ -227,7 +233,7 @@ How relationships connect to imports in the workspace:
 **Open:**
 
 - the lane's design and whether it is adopted;
-- the allowed pairs' field name and how it enters the contract (roadmap, [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)).
+- the allowed pairs' field name, which follows the [vocabulary decision](#vocabulary), and how the field enters the contract (roadmap, [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)).
 
 An interim expansion of raw rules in the frontend, before the backend provides the pairs, was considered and dropped. It would combine two loads of the file, and put a second definition of the rules beside `find_violations`. Those are the reasons above (roadmap, [*How this roadmap has changed*](architecture-editor-roadmap.md#how-this-roadmap-has-changed)).
 
@@ -397,54 +403,109 @@ frontend: queries → derived display data → workspace ─ user actions
 
 **Proposal: one load, not a version token, for reading.** An earlier form of this plan put a version on every read, so that the data shown together describes one version of the file. The roadmap's investigation found that the read-only workspace doesn't need one if the allowed pairs are computed from the same load as the analysis ([roadmap, step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)). Whether writes need a version guard, to detect a file changed in the meantime, is a separate open question: the mutation design's [D6](../../docs/config-server-mutation-design.md#5-open-decisions).
 
-**Proposal: identity.**
+**Identity: *Decided (step 2b)*.** The rows for namespaces, relationships and classifications record decisions of the mutation design.
 
 | Thing | Identity | Stable across refreshes |
 |---|---|---|
 | Node | Node id | Yes, while the file isn't moved |
 | Namespace | Name | Yes, until renamed |
-| Classification | Slot + pattern text | Yes |
+| Classification | Slot + exact pattern text ([D2](../../docs/config-server-mutation-design.md#d2-what-a-classification-is-and-how-precedence-is-expressed)) | Yes, while the pattern text is unchanged |
 | Allowed relationship | `(A, B)` | Yes |
-| Import | Edge id | **No**, only within one response; use the pair of node ids and the edge's own data |
-| Aggregated connector | The underlying node-id pairs | Yes |
+| Group of imports | A set of source–target node-id pairs | Yes, while both files keep their paths |
+| One import | None stored. Its edge id is valid only within one response | **No** |
+| Aggregated connector | A representation of a group: its pairs | Yes |
 
-Selection, expanded folders and drafts store only stable identities.
+Selection, expanded folders and drafts store only stable identities. The model is decided in [How a selection refers to nodes and imports](#how-a-selection-refers-to-nodes-and-imports).
 
 ### How a selection refers to nodes and imports
 
-**Agreed (step 2 discussion), as direction.** A node is identified by its node id. A group of imports is identified by a set of source–target node-id pairs, never by edge ids. The reason is that today's connectors and the aggregated connectors of collapsed folders should refer to the same underlying selection.
+**Decided (step 2b, 2026-12-10).** This section says what workspace state holds when it refers to a node or to imports, so that it means the same thing after a refetch, and whether it is shown by today's connectors or by a collapsed folder's aggregated connector. It doesn't say where the state is kept or how it is shown:
 
-**Fact (docs).** A node id is the node's path relative to its project, stable while the path doesn't change. An edge id is valid only within one response. Two imports of the same file are two edges ([contract, *Node ids, edge ids and positions*](../../docs/config-server-api.md#node-ids-edge-ids-and-positions) and [*Edges*](../../docs/config-server-api.md#edges)). **Fact (code):** `dependencyConnectors` already groups edges by their pair of node ids and keys each connector by that pair, never by an edge id.
+- Where it is kept was decided in step 2a: the project workspace store, since node ids mean something only within their project ([`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules)).
+- How it is shown belongs to the interaction design (roadmap, [*Design the workspace interactions*](architecture-editor-roadmap.md#design-the-workspace-interactions)).
 
-**Proposal: the identity model.** It says what a selection holds, not where it is kept or how it is shown. Where it is kept was decided in step 2a: the project workspace store, since node ids mean something only within their project ([`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules)). How it is shown is the interaction design's (roadmap, [*Design the workspace interactions*](architecture-editor-roadmap.md#design-the-workspace-interactions)).
+The rule that follows from it is in [`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules): state stores stable identities, never edge ids.
 
-- **A pair** is an ordered `(sourceId, targetId)` of file node ids. It stands for every import from the source file of the target file, however many edges that is today. A self-import is the pair `(a, a)`.
-- **A group of imports** is a set of pairs. Today's connector is one pair. An aggregated connector is the set of pairs below it.
-- **What a selection holds** is identities only. Everything else is derived from the current analysis whenever it is read: the edges, their verdicts, counts and the connectors that show the pairs. After a refetch, a selection shows the imports as they are now.
-- **Other kinds** keep the identities already agreed: a namespace by its name, an allowed relationship by `(A, B)`, a classification by slot and pattern text ([mutation design, D2, D4 and D4b](../../docs/config-server-mutation-design.md#4-agreed-decisions)). No other kind is selectable yet; they arrive with step 4.
-- **Scope.** Deduction: node ids are relative to their project, so a selection is meaningful only within the project it was made in. That matches the agreed scope of selection in [*State ownership*](#the-workspace-one-page-several-layers).
+#### The identities, and who defines them
 
-Example. `src/ui/Button.tsx`, `src/ui/Form.tsx` and `src/ui/List.tsx` each import `src/domain/User.ts`; `Button.tsx` imports it twice.
+**Backend-owned identity doesn't require backend-generated ids.** The backend's domain already defines how things are told apart, and sends those identities in its responses. The frontend uses them as they are, and composes them only into pairs and sets. These are decided elsewhere, and 2b only refers to them:
+
+| Thing | Identity | Decided in |
+|---|---|---|
+| File or folder | Node id: its path relative to the project | Contract, [*Node ids, edge ids and positions*](../../docs/config-server-api.md#node-ids-edge-ids-and-positions) |
+| Namespace | Its name | Mutation design, [*Namespaces are names, not objects*](../../docs/config-server-mutation-design.md#namespaces-are-names-not-objects) and [D4b](../../docs/config-server-mutation-design.md#d4b-namespace-operations) |
+| Allowed relationship | `(A, B)` | Mutation design, [D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations) |
+| Classification | Slot + exact pattern text | Mutation design, [D2](../../docs/config-server-mutation-design.md#d2-what-a-classification-is-and-how-precedence-is-expressed) |
+
+Under D2, changing a pattern's text changes the classification's identity (D3's *Replace pattern text* names the old text), and changing its namespace doesn't. Selecting classifications, namespaces and relationships is left until they become selectable, in step 4 and later.
+
+**Fact (docs).** An edge id is valid only within one response, and two imports of the same file are two edges ([contract, *Edges*](../../docs/config-server-api.md#edges)). **Fact (code):** an edge id is the edge's position in the response's sorted list (`edge_id` in `src/api/get_analysis/link_to_edges.rs`), so after a refetch in which an earlier import was added or removed, a stored `e3` would name a different import without any error.
+
+#### Why the backend issues no ids
+
+Before 2b was accepted, an alternative was investigated: the backend assigns ids to namespaces and to groups of imports, and keeps them in a registry for the server's lifetime. It was rejected:
+
+- **The API has no state to keep them in.** Fact (code): `ApiState` holds only the root and the exclusions, and contract §2 says queries have no side effects and read the current state from disk. With a registry, the same files would give different ids in each server instance.
+- **An issued id can't be more stable than the key behind it.** The backend sees `depend.json` and the sources only as a snapshot per request. A namespace renamed in an editor looks exactly like one deleted and another created. The mutation design reached the same conclusion for declarations ([*Identity of a declaration or rule*](../../docs/config-server-mutation-design.md#identity-of-a-declaration-or-rule)).
+- **Runtime ids are lost on restart**, which during development (`just dev-api`) happens on every Rust rebuild while the page keeps its state. Paths and names survive restarts.
+- **The CLI and the LSP identify things by path and name.** Issued ids would exist only in the config server.
+
+So there is no parallel identity system: no registry, no namespace or connector ids, no server-instance token and no persisted ids, until a concrete domain need appears.
+
+#### Imports: pairs and groups
+
+- **A pair** is the ordered `(sourceId, targetId)` of an edge's own ends: file node ids, never ancestors that collapsing lifts a connector to. A self-import is the pair `(a, a)`.
+- **A pair identifies the relationship between two files, not a collection of import statements.** Read against an analysis, it stands for every resolved import, in that analysis, from the source file of the target file. When imports between those two files are added or removed, the pair shows the new ones after a refetch. Imports from other files are never part of it.
+- **A group of imports** is a set of pairs, with no identity beyond them. A connector, today's or an aggregated one, is a visual representation of a group. Two connectors that show the same pairs refer to the same thing.
+- **Which pairs a group holds is fixed when it is made; what each pair contains is read from the current analysis.** Selecting an aggregated connector selects the pairs below it at that moment. Each of those pairs then follows its own imports, but a pair that appears later under the same folders isn't added.
+- **State holds identities only.** The edges, their verdicts, counts and the connectors that show them are derived from the current analysis whenever the state is read. A refetch alone never changes stored state.
+- **Edge ids** are used only to join data within one response (violations and specifier warnings to their edges), never stored.
+- **Scope.** Node ids are relative to their project, so a selection is meaningful only within the project it was made in, which matches [*State ownership*](#the-workspace-one-page-several-layers).
+
+Example. `src/ui/Button.tsx` imports `src/domain/User.ts` twice, with `import { User } from '../domain/User'` and `export * from '../domain/User'`. `src/ui/Form.tsx` and `src/ui/List.tsx` import it once each.
 
 ```text
 today:            three connectors; Button's shows ×2
-select Button's:  { (src/ui/Button.tsx, src/domain/User.ts) }
+select Button's:  { (Button, User) }                      resolves to 2 imports
+
+each refetch below starts from that selection; the stored set never changes:
+  a third import is added to Button.tsx:                  (Button, User) resolves to 3 imports
+  one of Button's two imports is removed:                 resolves to 1 import
+  src/ui/Card.tsx starts importing User.ts:               (Card, User) is another pair, not selected
+  Button.tsx stops importing User.ts:                     resolves to no imports; still stored
 
 src/ui collapsed: one connector src/ui → User.ts, ×4
 select it:        { (Button, User), (Form, User), (List, User) }
 expand src/ui:    the same set: three connectors, all selected
-
-refetch after Form.tsx stops importing User.ts:
-                  the set is unchanged; (Form, User) now has no imports
 ```
 
-**Open details:**
+#### Identity versus state migration
 
-- **One import among several.** A pair stands for all imports between two files. If one of them must be singled out, for example to hover a particular violation at its line, an edge id can't identify it across a refetch. The candidate is the edge's own data (specifier and location), which changes as the file is edited.
-- **Unresolved imports** (`targetId: null`) have no target node, so no pair. Today they have no connector either. Whether they can be selected, and by what (the source and the specifier, say), is open.
-- **Pairs that no longer exist.** After a refetch, a pair may have no imports, or name a file that was moved or deleted. It could be dropped from the selection, kept and shown as empty, or the selection could be cleared.
-- **Partly covered connectors.** When a set holds only some of the pairs below an aggregated connector, for example one file's pair and then its folder is collapsed, the connector covers the selection partly. How the derivation reports that is a question for step 3; how it looks is a question for the interaction design.
-- **Single or multiple selection**, and whether a node and a group of imports can be selected together. A question for the interaction design; each selected thing keeps its own identity either way.
+Two questions, kept apart:
+
+- **What identifies a thing** is decided: a file by its node id, a namespace by its name. Moving a file or renaming a namespace **changes its identity**. An old identity then resolves to nothing in the new analysis, like any other identity that no longer resolves.
+- **What happens to workspace state when something is moved or renamed** is not decided here. Whether the application migrates state when the user performs such a change through it is an interaction or feature decision. The identity model neither requires migration nor rules it out.
+
+#### What the model leaves out
+
+- **Unresolved imports** (`targetId: null`) are outside it. They have no target node, so they have no pair, no connector and nothing to lift. They are reached through their source file. Scope warnings aren't edges, and are outside it too.
+- **One import among several has no identity yet.** A pair stands for all imports between two files, and nothing identifies one of them across refetches. Fact (code): one file can import the same target twice with the same specifier (`parse_dependencies` records `export * from` as an edge of its own), so each candidate is imperfect:
+  - the location changes with any edit above the import;
+  - the specifier isn't unique;
+  - the specifier with its ordinal among the pair's edges can shift to the other duplicate when one is removed.
+
+  Transient presentation within the current rendering, such as hovering a violation at its line, needs no stored identity.
+- **Grouping edges stays in the frontend** while it is graph presentation. It may move to the backend if it becomes a domain concept, for example a file-to-file view in the CLI or the LSP, and would still be keyed by the pair.
+
+#### Deferred questions
+
+The model supports each answer. These are the questions it deliberately leaves open, and where each is decided:
+
+- **Identities that don't resolve.** An identity stays valid whether or not it resolves. Reading never prunes state, as the store rule "Reading never writes" already requires. What the user sees for a pair with no imports or a missing node, and whether such identities are ever removed, is for the interaction design.
+- **State migration** on a move or rename performed through the application is decided per feature, in the interaction design or with the feature.
+- **Partly covered connectors.** An aggregated connector relates to a selection as sets: none, some or all of its pairs are selected. Collapsing and expanding never change the selection. How the derivation reports partial coverage is for step 3; how it looks and behaves is for the interaction design.
+- **Single or multiple selection**, and mixing kinds, is for the interaction design. The model requires only that each identity be self-contained, and that kinds (a node, a group of imports, later a namespace or a relationship) stay distinguishable.
+- **Identity of one import**, or of an unresolved one, is decided by the first feature that needs to store it.
 
 ## Order of work and open decisions
 
