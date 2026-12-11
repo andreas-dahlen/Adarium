@@ -1,6 +1,13 @@
 import { createMemo, Errored, Loading, Show } from 'solid-js'
 import { getPage, toAllProjects } from '../stores/pageNavigation.ts'
-import { projectWorkspace, setShowDependencies } from '../stores/projectWorkspace.ts'
+import {
+  projectWorkspace,
+  setAllStatusesShown,
+  setShowAllowed,
+  setShowDependencies,
+  setShowDisallowed,
+  setShowUnclassified,
+} from '../stores/projectWorkspace.ts'
 import { getAnalysis } from '../api/getAnalysis.ts'
 import { FileTree } from '../nodeDisplay/TreeNode.tsx'
 
@@ -41,7 +48,10 @@ function Project(props: { projectId: string }) {
     const current = result()
     return current.status === 'failed' ? current : undefined
   })
-  const showDependencies = () => projectWorkspace(props.projectId).showDependencies
+  const workspace = () => projectWorkspace(props.projectId)
+  const showDependencies = () => workspace().showDependencies
+  const areAllShown = () => workspace().showDisallowed && workspace().showUnclassified && workspace().showAllowed
+  const areNoneShown = () => !workspace().showDisallowed && !workspace().showUnclassified && !workspace().showAllowed
 
   return (
     <>
@@ -60,7 +70,42 @@ function Project(props: { projectId: string }) {
               />{' '}
               Show dependencies
             </label>
-            <FileTree analysis={ok()} showDependencies={showDependencies()} />
+            {/* Which kinds of import and folder indicator are shown.
+                Provisional, until the interaction design. */}
+            <fieldset>
+              <legend>Show</legend>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={workspace().showDisallowed}
+                  onChange={event => setShowDisallowed(props.projectId, event.currentTarget.checked)}
+                />{' '}
+                Disallowed imports
+              </label>{' '}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={workspace().showUnclassified}
+                  onChange={event => setShowUnclassified(props.projectId, event.currentTarget.checked)}
+                />{' '}
+                Unclassified (no namespace)
+              </label>{' '}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={workspace().showAllowed}
+                  onChange={event => setShowAllowed(props.projectId, event.currentTarget.checked)}
+                />{' '}
+                Allowed imports
+              </label>{' '}
+              <button type="button" disabled={areAllShown()} onClick={() => setAllStatusesShown(props.projectId, true)}>
+                Enable all
+              </button>{' '}
+              <button type="button" disabled={areNoneShown()} onClick={() => setAllStatusesShown(props.projectId, false)}>
+                Disable all
+              </button>
+            </fieldset>
+            <FileTree projectId={props.projectId} analysis={ok()} showDependencies={showDependencies()} />
           </>
         )}
       </Show>

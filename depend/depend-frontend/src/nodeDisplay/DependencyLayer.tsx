@@ -11,7 +11,9 @@ The layer is an absolutely positioned SVG inside the tree's container, so it
 shares the tree's coordinates. It finds the boxes to connect by their
 `data-node-id` attribute (a node id), measures them, and routes the
 connectors with `routeDependencies`. It shares nothing with the filesystem
-connectors but the redraw lifecycle (`observeLayout`).
+connectors but the redraw lifecycle (`observeLayout`). A connector's ends are
+the visible nodes its imports were lifted to: files, or collapsed folders.
+Which nodes those are is decided in `dependencyConnectors`, never here.
 
 Each connector is its own <g>: its path, with the arrowhead of its status,
 and a count when it stands for several imports. Drawing order is the

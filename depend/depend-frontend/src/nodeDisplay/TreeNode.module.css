@@ -11,6 +11,12 @@ rows, and the column gap and side padding the trunk's channels.
   --row-gap: 2rem;
   --bar-space: 1.75rem;
 
+  /* Import statuses, shared by the dependency layer (DependencyLayer.module.css)
+     and the collapsed folders' outlines below. */
+  --allowed: light-dark(#3b6fb6, #7fa7e0);
+  --unclassified: light-dark(#b7791f, #e0b450);
+  --disallowed: light-dark(#d92d20, #ff6b5e);
+
   position: relative;
   isolation: isolate; /* the SVG sits under the boxes but above the page */
   font-size: 0.875rem;
@@ -86,4 +92,89 @@ rows, and the column gap and side padding the trunk's channels.
 }
 .box.root {
   --kind: #f5821f;
+}
+
+/*
+Collapsible folders (roadmap, step 3). Provisional, until the interaction
+design: a disclosure button in the box, and on a collapsed folder an outline
+in the worst status among the violations it hides, with two separate counts.
+The outline leaves the border to mean the node's kind.
+*/
+
+/* The control lies above the dependency layer (z-index 1), so a connector's
+   hit stroke passing over it never takes its click. Only the control: who
+   takes the pointer over the rest of a box is for the interaction design. */
+.toggle {
+  position: relative;
+  z-index: 2;
+  margin: 0 0.3rem 0 -0.3rem;
+  padding: 0 0.15rem;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 1px;
+}
+
+.box[data-collapsed] {
+  border-style: double;
+}
+
+.box[data-worst-status] {
+  outline: 3px solid var(--status);
+  outline-offset: 2px;
+}
+
+.box[data-worst-status='allowed'] {
+  --status: var(--allowed);
+}
+.box[data-worst-status='unclassified'] {
+  --status: var(--unclassified);
+}
+.box[data-worst-status='disallowed'] {
+  --status: var(--disallowed);
+}
+
+.badges {
+  display: inline-flex;
+  gap: 0.3rem;
+  margin-inline-start: 0.4rem;
+  vertical-align: middle;
+}
+
+.badge {
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge[data-kind='violations'][data-status='unclassified'] {
+  background: var(--unclassified);
+  color: #000;
+}
+.badge[data-kind='violations'][data-status='disallowed'] {
+  background: var(--disallowed);
+  color: #fff;
+}
+/* A membership, not a diagnostic: outlined, not filled. */
+.badge[data-kind='unclassified'] {
+  border: 1px solid var(--unclassified);
+  color: var(--unclassified);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

@@ -1,6 +1,6 @@
 # depend-frontend
 
-`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects under the server's `--root` (`src/pages/AllProjects.tsx`) and shows a project's file tree with its imports drawn over it, each marked by its violation status (`src/pages/Project.tsx`). It has clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`. It is planned to become a workspace for understanding and editing a project's architecture: see the [plan](docs/architecture-editor-plan.md).
+`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects under the server's `--root` (`src/pages/AllProjects.tsx`) and shows a project's file tree with its imports drawn over it, each marked by its violation status (`src/pages/Project.tsx`). Folders collapse, and the imports of a collapsed folder are drawn to the folder. It has clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`. It is planned to become a workspace for understanding and editing a project's architecture: see the [plan](docs/architecture-editor-plan.md).
 
 The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies here too, in particular *Contracts are explicit* and *Inconsistencies go to the user*. This file adds what is specific to the frontend.
 
@@ -43,7 +43,7 @@ Treat ids as opaque: compare them and pass them back, and show `name` to the use
 **Workspace state lives in `src/stores/`, not in components.** Presentation state the user controls, such as the current page, layer toggles and later the selection and expanded folders, is a module-level store with one module per scope. Components read it and call its write functions; they don't create it.
 
 - **Global:** `pageNavigation.ts`, the current page. Add a separate global store only when there is global state for it to own.
-- **Per project:** `projectWorkspace.ts`, keyed by project id. Node ids are relative to their project, so anything keyed by node id belongs here. It holds the import layer's toggle, `showDependencies`, until there is a reason to share it across projects.
+- **Per project:** `projectWorkspace.ts`, keyed by project id. Node ids are relative to their project, so anything keyed by node id belongs here. It holds the import layer's toggle, `showDependencies`, until there is a reason to share it across projects, the collapsed folders' ids, `collapsedFolders`, and the visibility switches `showDisallowed`, `showUnclassified` and `showAllowed`.
 - **A record, not a `Map`.** A Solid store tracks each key of a plain object, but holds a `Map` as an opaque value, so changes to its entries never reach the page.
 - **Reading never writes.** A read falls back to the defaults (`workspaces[id] ?? DEFAULTS`), because a write inside a memo or JSX throws; the first write creates the project's entry. Each field gets its own write function, not a generic setter.
 - **In memory only.** A project's state survives navigating away and back, and is lost on reload. Nothing is persisted.
@@ -65,8 +65,9 @@ From `depend-frontend/`:
 
 - `pnpm run type` type-checks.
 - `pnpm run oxlint` and `pnpm run eslint` lint. Their configuration comes from the workspace's `lint` package.
+- `pnpm exec vitest run` runs the tests once (`pnpm run test` watches). They run in Vitest's Node environment with the Vite configuration, and need no configuration of their own. Pure derivations, such as those in `src/nodeDisplay/`, have a colocated `*.test.ts`; add or update one next to the behaviour you change. `src/nodeDisplay/analysisFixture.ts` builds small analyses for them.
 - `pnpm run build` type-checks and builds the production bundle into `../staging/`.
-- Not usable yet: `pnpm run lint` also runs Stylelint, which fails because no Stylelint configuration exists. `pnpm run test` has no tests to run.
+- Not usable yet: `pnpm run lint` also runs Stylelint, which fails because no Stylelint configuration exists.
 
 To see a change against the real API, run `just dev-api` and `just dev-frontend` side by side from `depend/`. To check the production bundle, run `just build-frontend`, then `cargo run -- config-server`. The extension ships the frontend it was packaged with, so rebuild it with `just build-vscode` when it should include the change.
 

@@ -1,6 +1,6 @@
 # Architecture editor: intermediary plan
 
-**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Revised once more when step 2d's spike tried a separate hit surface for connectors and recorded its finding, and again when the review adopted that approach (marked *Decided (step 2d)*, in [*Pointing at a connector*](#pointing-at-a-connector)). Revised later on 2026-12-10, when step 3's design review decided how folders collapse and how imports are lifted (marked *Decided (step 3)*, in [*Collapsible folders and scale*](#collapsible-folders-and-scale)). That design isn't implemented yet. Nothing in this plan beyond [Where things stand today](#where-things-stand-today) and the step 2d spike is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
+**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Revised once more when step 2d's spike tried a separate hit surface for connectors and recorded its finding, and again when the review adopted that approach (marked *Decided (step 2d)*, in [*Pointing at a connector*](#pointing-at-a-connector)). Revised later on 2026-12-10, when step 3's design review decided how folders collapse and how imports are lifted (marked *Decided (step 3)*, in [*Collapsible folders and scale*](#collapsible-folders-and-scale)). That design was implemented later the same day. Nothing in this plan beyond [Where things stand today](#where-things-stand-today), the step 2d spike and step 3 is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
 
 This plan keeps the vision, the concepts and the design rationale. The order of work is in the [working roadmap](architecture-editor-roadmap.md): which step comes next, what each step depends on, when it can start, and when each open question has to be decided (see [Order of work and open decisions](#order-of-work-and-open-decisions)).
 
@@ -117,10 +117,10 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 
 **The frontend:**
 
-- `pages/Project.tsx` loads `GET /api/analysis` only. Its one piece of view state, `showDependencies` (default on, behind a checkbox), lives per project in `stores/projectWorkspace.ts` (since step 2a, later on 2026-12-10).
-- `nodeDisplay/TreeNode.tsx` renders every node, always expanded, as wrapping flex rows. Boxes show the node's name and kind, and carry `data-node-id`. The filesystem connectors are one SVG path under the boxes (`measureGroups`, `routeConnectors`).
+- `pages/Project.tsx` loads `GET /api/analysis` only. Its view state lives per project in `stores/projectWorkspace.ts` (since step 2a, later on 2026-12-10): `showDependencies` (default on, behind a checkbox), since step 3 the collapsed folders' ids, and since 2026-12-11 three visibility switches (see [*The workspace: one page, several layers*](#the-workspace-one-page-several-layers)).
+- `nodeDisplay/TreeNode.tsx` renders the nodes as wrapping flex rows. Boxes show the node's name and kind, and carry `data-node-id`. The filesystem connectors are one SVG path under the boxes (`measureGroups`, `routeConnectors`). Since step 3, folders collapse; see [*Collapsible folders and scale*](#collapsible-folders-and-scale) for the pieces.
 - The import layer is a separate SVG above the boxes:
-  - `dependencyConnectors.ts` groups resolved edges by source and target, keeps the original edges, and reads each edge's status from its violation;
+  - `dependencyConnectors.ts` lifts resolved edges to their visible ends (since step 3), groups them by visible source and target, keeps the original edges and their file pairs, and reads each edge's status from its violation;
   - `routeDependencies.ts` computes the curves from measured boxes;
   - `DependencyLayer.tsx` renders them. Since step 2d, a separate, invisible hit surface takes the pointer. Its only behaviour is experimental hover feedback ([*Pointing at a connector*](#pointing-at-a-connector)).
 - `observeLayout.ts` is the shared redraw trigger.
@@ -149,10 +149,9 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 **To reconsider:**
 
 - "show all imports" as the default, which is already busy at about 50 edges;
-- the always-expanded tree. Since decided: step 3 makes folders collapsible ([*Collapsible folders and scale*](#collapsible-folders-and-scale)), not yet implemented;
+- the always-expanded tree. Since done: step 3 made folders collapsible ([*Collapsible folders and scale*](#collapsible-folders-and-scale));
 - the `allowed` vocabulary. Since reconsidered: step 2c kept it, because it follows `design.md` ([*Vocabulary*](#vocabulary));
-- the name `DependencyLayer`, before a second, configuration-level layer exists;
-- a leftover `console.log` per node in `NodeTree`.
+- the name `DependencyLayer`, before a second, configuration-level layer exists.
 
 ## The workspace: one page, several layers
 
@@ -178,6 +177,20 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 **Proposal: steer, don't forbid.** All combinations stay possible. Clutter is managed through defaults and presets that only set the toggles, for example *Structure*, *Health*, *Architecture*, *Classify* and *Focus*. The likeliest source of noise is every import at once together with colour by namespace on a large project, and presets can steer away from that.
 
 The layer modes, focus and presets above are inputs to the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions), not decisions. In particular, the import layer's modes and its default presentation stay open until then (*Agreed (step 2 discussion)*).
+
+**Implemented (2026-12-11), provisional: visibility switches by status.** Three independent switches, all on by default, choose which kinds of import and folder indicator are drawn. They are presentation only, and they sit beside *Show dependencies*, which still hides the whole connector layer:
+
+| Switch | Imports drawn | Collapsed-folder indicators |
+|---|---|---|
+| *Disallowed imports* | status `disallowed` | `disallowed-import` records in the violation count and outline |
+| *Unclassified (no namespace)* | status `unclassified` | `undefined-*` records in the violation count and outline; the count of files with no namespace, kept separate |
+| *Allowed imports* | status `allowed` | none |
+
+*Enable all* and *Disable all* set the three switches together; they are an action, not a fourth setting. The switches live in the project workspace store, like the rest of the per-project state.
+
+The derivations still derive everything: `dependencyConnectors`' output is unchanged, and `collapsedFolderIndicators` only gained counts by status (`violationCounts`). Then `nodeDisplay/shownStatuses.ts` filters their results just before drawing. A connector is filtered by its imports, not by its colour. Take the example in [*Collapsible folders and scale*](#collapsible-folders-and-scale): with *Allowed imports* off, the `src/ui → User.ts` connector stays, narrowed to Form's disallowed import; with *Disallowed imports* off, it stays as 3 allowed imports; it disappears only when both are off. A narrowed connector keeps its key and is rebuilt from its remaining imports by the same function as a full one (`connectorOf`), so its status, counts and pairs describe what is drawn. Nothing stores a selection yet; whether a selection should include imports that are hidden is the interaction design's question.
+
+These switches are not the import layer's modes above. Those, the presets and the final controls are still open.
 
 **State ownership.** The workspace state is frontend presentation state: layer toggles, the selection, expanded folders and, later, drafts. It refers to things only by stable identities (see [How a selection refers to nodes and imports](#how-a-selection-refers-to-nodes-and-imports)), so it survives a refetch of the data.
 
@@ -330,7 +343,7 @@ So a folder's label is a poor guide to its contents in both directions.
 
 **Fact (docs).** The contract already allows the frontend to merge imports between the same files into one connector, and to lift a connector's ends to the nearest visible ancestor when a folder is collapsed ([`config-server-api.md`, *Edges*](../../docs/config-server-api.md#edges)). A folder's diagnostics are its descendants', added up by the frontend.
 
-**Decided (step 3, design review, later on 2026-12-10). Not yet implemented.** Any folder except the root can be collapsed. Collapsing hides the folder's descendants and leaves the folder visible, and imports whose ends are hidden are drawn to the folder instead. Expanding restores the tree and the file-level connectors. The pieces, and who owns each:
+**Decided (step 3, design review, later on 2026-12-10), and implemented later the same day.** Any folder except the root can be collapsed. Collapsing hides the folder's descendants and leaves the folder visible, and imports whose ends are hidden are drawn to the folder instead. Expanding restores the tree and the file-level connectors. The pieces, and who owns each:
 
 - **Collapsed state.** All folders are expanded by default. The project workspace store (`projectWorkspace`) keeps the ids of the collapsed folders, per project, so the state survives a refetch. Collapsing an outer folder doesn't change the folders inside it: expanding the outer folder again shows each inner one collapsed or expanded as it was. The root `"."` can't be collapsed. A stored id that no longer names a folder is ignored, and reading never removes it (the store rule "Reading never writes").
 - **Which visible node stands for each node.** A pure derivation maps every node in the tree to the node that represents it on screen: the node itself if it is visible, otherwise its nearest visible ancestor. That ancestor is the outermost collapsed folder above it, because a hidden node routes to its parent, and a hidden parent to its own parent, until a visible node is reached. The derivation uses only `parentId` and the collapsed ids. Because the contract lists nodes parent first, one pass over them is enough. Nothing in it assumes that the graph draws only files, or that a node has a box, so another way of drawing the graph could reuse it.
@@ -348,6 +361,16 @@ So a folder's label is a poor guide to its contents in both directions.
 
   Statuses are read from violations as everywhere else, never evaluated.
 - **Visual treatment, provisional.** A collapsed folder gets an outline in the worst status among its violations, and shows the two counts separately. The final treatment belongs to the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
+
+**How it is implemented (step 3, later on 2026-12-10).** Each piece above is its own pure function with colocated Vitest tests, and the components only compose them:
+
+- `stores/projectWorkspace.ts` keeps `collapsedFolders`, a record of node ids, written by `setFolderCollapsed`.
+- `nodeDisplay/visibleRepresentatives.ts` maps each node to the node that stands for it.
+- `nodeDisplay/dependencyConnectors.ts` lifts through that map. A connector's `sourceId` and `targetId` are its visible ends, which `routeDependencies` draws unchanged; its `pairs` are the distinct file pairs in the order of their first edge, and its `counts` count edges by status.
+- `nodeDisplay/collapsedFolderIndicators.ts` gives each visible collapsed folder its violation records, their worst status, their counts by status (`violationCounts`, since the visibility switches) and its `unclassifiedFiles`.
+- `nodeDisplay/TreeNode.tsx` leaves a collapsed folder's subtree unrendered, and redraws the filesystem connectors when the collapsed set changes as well as when the tree resizes, because collapsing doesn't always change the tree's size.
+
+Provisional, like the visual treatment: the control is a disclosure button inside the folder's box, not a click on the box, so the box stays free for selection. The button lies above the dependency layer, because a connector's hit stroke passing over it otherwise took its click; that was seen in headless Chromium on `depend-frontend`. It settles pointer priority for that one control only. Who takes the pointer over the rest of a box is still the interaction design's question ([*Pointing at a connector*](#pointing-at-a-connector)).
 - **Geometry and routing don't know about collapsing.** They receive connectors between nodes that have boxes, as they do today.
 - **No selection in step 3.** Step 3 adds no selection state or behaviour. When selection exists, how much of a connector is selected (`none`, `some` or `all` of its pairs) is a separate pure calculation over the connector's pairs, not part of the connector derivation. Selecting an aggregated connector selects its pairs, so the selection stays meaningful when the folder is expanded ([*Deferred questions*](#deferred-questions)).
 

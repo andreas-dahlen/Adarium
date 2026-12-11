@@ -11,11 +11,10 @@ Status:
   shouldn't.
 */
 
+/* The status colours (--allowed, --unclassified, --disallowed) are defined on
+   the tree (TreeNode.module.css), which this layer lies in, so that collapsed
+   folders use the same ones. */
 .layer {
-  --allowed: light-dark(#3b6fb6, #7fa7e0);
-  --unclassified: light-dark(#b7791f, #e0b450);
-  --disallowed: light-dark(#d92d20, #ff6b5e);
-
   position: absolute;
   inset: 0;
   z-index: 1; /* above the boxes; the filesystem connectors are below them */

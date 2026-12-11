@@ -6,6 +6,10 @@ import type { Analysis } from '../types/api/generated/Analysis.ts'
 import { DependencyLayer } from './DependencyLayer.tsx'
 import { dependencyConnectors } from './dependencyConnectors.ts'
 import { observeLayout } from './observeLayout.ts'
+import { visibleRepresentatives } from './visibleRepresentatives.ts'
+import { collapsedFolderIndicators, type FolderIndicators } from './collapsedFolderIndicators.ts'
+import { projectWorkspace, setFolderCollapsed } from '../stores/projectWorkspace.ts'
+import { type ShownStatuses, shownConnectors, shownFolderIndicators } from './shownStatuses.ts'
 
 /*
 Prototype of a responsive top-down tree ("model C").
@@ -18,40 +22,82 @@ Prototype of a responsive top-down tree ("model C").
 - The nested <ul>/<li> stays the semantic tree; the SVG is decoration.
 - The dependency connectors are a separate layer (DependencyLayer.tsx) over
   the same coordinates. They find each box by its `data-node-id`.
+- Folders collapse (plan, *Collapsible folders and scale*). The collapsed
+  ids live in the project workspace store. A collapsed folder's subtree isn't
+  rendered; imports to and from it are lifted to the folder
+  (`visibleRepresentatives`, `dependencyConnectors`), and the folder shows
+  what it hides (`collapsedFolderIndicators`). The control, outline and
+  counts are provisional, until the interaction design.
+- The visibility switches (project workspace store) filter the derived
+  connectors and indicators just before they are drawn (`shownStatuses`).
+  The derivations always produce everything.
 */
 
 type ChildrenOf = Map<string | null, TreeNode[]>
 
 /** A project's nodes drawn as a tree, starting from its root, with its
 dependency connectors over it while `showDependencies` is set. */
-export function FileTree(props: { analysis: Analysis; showDependencies: boolean }) {
+export function FileTree(props: { projectId: string; analysis: Analysis; showDependencies: boolean }) {
   const childrenOf = createMemo(() => groupByParent(props.analysis.nodes))
-  const connectors = createMemo(() => dependencyConnectors(props.analysis))
+  const collapsed = createMemo(
+    () => new Set(Object.keys(projectWorkspace(props.projectId).collapsedFolders)),
+  )
+  const representatives = createMemo(() => visibleRepresentatives(props.analysis.nodes, collapsed()))
+  const connectors = createMemo(() => dependencyConnectors(props.analysis, representatives()))
+  const indicators = createMemo(() => collapsedFolderIndicators(props.analysis, representatives()))
+  const shownStatuses = createMemo((): ShownStatuses => {
+    const workspace = projectWorkspace(props.projectId)
+    return {
+      disallowed: workspace.showDisallowed,
+      unclassified: workspace.showUnclassified,
+      allowed: workspace.showAllowed,
+    }
+  })
+  const visibleConnectors = createMemo(() => shownConnectors(connectors(), shownStatuses()))
+  const visibleIndicators = createMemo(() => shownFolderIndicators(indicators(), shownStatuses()))
 
-  // console.log(props.analysis)
-
+  // Collapsing changes which groups exist without always changing the
+  // tree's size, so the wires are redrawn on the collapsed set as well.
   return (
-    <div class={css.tree} ref={connectTree(() => props.analysis.nodes)}>
+    <div class={css.tree} ref={connectTree(() => [props.analysis.nodes, collapsed()])}>
       <svg class={css.wires} aria-hidden="true">
         <path class={css.wire} />
       </svg>
       <ul class={css.level}>
         <For each={childrenOf().get(null) ?? []}>
-          {(node) => <NodeTree node={node} childrenOf={childrenOf()} />}
+          {(node) => (
+            <NodeTree
+              node={node}
+              childrenOf={childrenOf()}
+              projectId={props.projectId}
+              indicators={visibleIndicators()}
+            />
+          )}
         </For>
       </ul>
       <Show when={props.showDependencies}>
-        <DependencyLayer connectors={connectors()} />
+        <DependencyLayer connectors={visibleConnectors()} />
       </Show>
     </div>
   )
 }
 
-/** One node's box, with its children in a wrapping group below it. */
-function NodeTree(props: { node: TreeNode; childrenOf: ChildrenOf }) {
-
-  // console.log(props.node)
+/** One node's box, with its children in a wrapping group below it, unless
+the node is a collapsed folder. */
+function NodeTree(props: {
+  node: TreeNode
+  childrenOf: ChildrenOf
+  projectId: string
+  indicators: ReadonlyMap<string, FolderIndicators>
+}) {
   const children = () => props.childrenOf.get(props.node.id) ?? []
+  // Any folder but the root, and only one with something to hide.
+  const canCollapse = () =>
+    props.node.kind === 'folder' && props.node.parentId !== null && children().length > 0
+  // Read per key, so toggling one folder updates only its own box.
+  const isCollapsed = () =>
+    canCollapse() && projectWorkspace(props.projectId).collapsedFolders[props.node.id] === true
+  const shown = () => (isCollapsed() ? props.indicators.get(props.node.id) : undefined)
 
   return (
     <li class={css.node}>
@@ -59,17 +105,78 @@ function NodeTree(props: { node: TreeNode; childrenOf: ChildrenOf }) {
         class={[css.box, { [css.root]: props.node.parentId === null }]}
         data-kind={props.node.kind}
         data-node-id={props.node.id}
+        data-collapsed={isCollapsed() ? '' : undefined}
+        data-worst-status={shown()?.worstStatus}
       >
+        <Show when={canCollapse()}>
+          <button
+            type="button"
+            class={css.toggle}
+            aria-expanded={isCollapsed() ? 'false' : 'true'}
+            aria-label={`${isCollapsed() ? 'Expand' : 'Collapse'} ${props.node.name}`}
+            onClick={() => setFolderCollapsed(props.projectId, props.node.id, !isCollapsed())}
+          >
+            {isCollapsed() ? '▸' : '▾'}
+          </button>
+        </Show>
         {breakable(props.node.name)}
+        <Show when={shown()}>
+          {indicators => <FolderBadges indicators={indicators()} />}
+        </Show>
       </span>
-      <Show when={children().length > 0}>
+      <Show when={children().length > 0 && !isCollapsed()}>
         <ul class={css.group}>
           <For each={children()}>
-            {(child) => <NodeTree node={child} childrenOf={props.childrenOf} />}
+            {(child) => (
+              <NodeTree
+                node={child}
+                childrenOf={props.childrenOf}
+                projectId={props.projectId}
+                indicators={props.indicators}
+              />
+            )}
           </For>
         </ul>
       </Show>
     </li>
+  )
+}
+
+/** A collapsed folder's two counts, side by side and never added together.
+A zero count isn't shown. Provisional, until the interaction design. */
+function FolderBadges(props: { indicators: FolderIndicators }) {
+  const violations = () => props.indicators.violations
+  const unclassified = () => props.indicators.unclassifiedFiles
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+  return (
+    <span class={css.badges}>
+      <Show when={violations() > 0}>
+        <span
+          class={css.badge}
+          data-kind="violations"
+          data-status={props.indicators.worstStatus}
+          title={`${plural(violations(), 'violation', 'violations')} in imports from files inside`}
+        >
+          <span aria-hidden="true">⚠ {violations()}</span>
+          <span class={css.visuallyHidden}>
+            {plural(violations(), 'violation', 'violations')} inside
+          </span>
+        </span>
+      </Show>
+      <Show when={unclassified() > 0}>
+        <span
+          class={css.badge}
+          data-kind="unclassified"
+          title={`${plural(unclassified(), 'file', 'files')} inside with no namespace`}
+        >
+          <span aria-hidden="true">? {unclassified()}</span>
+          <span class={css.visuallyHidden}>
+            {plural(unclassified(), 'file', 'files')} with no namespace inside
+          </span>
+        </span>
+      </Show>
+    </span>
   )
 }
 
@@ -101,14 +208,16 @@ function groupByParent(nodes: TreeNode[]): ChildrenOf {
 }
 
 /*
-Draws the filesystem connectors whenever the tree's layout or its nodes
-change (`observeLayout` says when). The SVG is absolutely positioned and
-never changes the tree's size, so drawing can't trigger the observer again.
+Draws the filesystem connectors whenever the tree's layout or its `inputs`
+change (`observeLayout` says when): the nodes, and which folders are
+collapsed. Only that they changed matters; what is drawn is measured from
+the DOM. The SVG is absolutely positioned and never changes the tree's size,
+so drawing can't trigger the observer again.
 */
-function connectTree(nodes: () => TreeNode[]): (tree: HTMLElement) => void {
+function connectTree(inputs: () => unknown): (tree: HTMLElement) => void {
   let drawn = ''
 
-  return observeLayout<HTMLElement>(nodes, tree => {
+  return observeLayout<HTMLElement>(inputs, tree => {
     const path = tree.querySelector(`.${css.wire}`)
     if (!path) return
 
