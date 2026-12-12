@@ -1,6 +1,6 @@
 /*
 Prototype responsive tree. Every sibling group is a wrapping, centred flex
-row; the connectors are an SVG path drawn by TreeNode.tsx from where the
+row; the connectors are an SVG path drawn by FileTree.tsx from where the
 boxes landed. The spacing below leaves the room the connectors need: the
 group's top padding holds the first bar, the row gap the bars of later
 rows, and the column gap and side padding the trunk's channels.
@@ -11,7 +11,7 @@ rows, and the column gap and side padding the trunk's channels.
   --row-gap: 2rem;
   --bar-space: 1.75rem;
 
-  /* Import statuses, shared by the dependency layer (DependencyLayer.module.css)
+  /* Import statuses, shared by the dependency layer (imports/DependencyLayer.module.css)
      and the collapsed folders' outlines below. */
   --allowed: light-dark(#3b6fb6, #7fa7e0);
   --unclassified: light-dark(#b7791f, #e0b450);
@@ -97,7 +97,8 @@ rows, and the column gap and side padding the trunk's channels.
 /*
 Collapsible folders (roadmap, step 3). Provisional, until the interaction
 design: a disclosure button in the box, and on a collapsed folder an outline
-in the worst status among the violations it hides, with two separate counts.
+in the worst status among the violations it hides, with two separate counts
+(filesystem/FolderBadges.module.css).
 The outline leaves the border to mean the node's kind.
 */
 
@@ -139,42 +140,4 @@ The outline leaves the border to mean the node's kind.
 }
 .box[data-worst-status='disallowed'] {
   --status: var(--disallowed);
-}
-
-.badges {
-  display: inline-flex;
-  gap: 0.3rem;
-  margin-inline-start: 0.4rem;
-  vertical-align: middle;
-}
-
-.badge {
-  padding: 0 0.35rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.badge[data-kind='violations'][data-status='unclassified'] {
-  background: var(--unclassified);
-  color: #000;
-}
-.badge[data-kind='violations'][data-status='disallowed'] {
-  background: var(--disallowed);
-  color: #fff;
-}
-/* A membership, not a diagnostic: outlined, not filled. */
-.badge[data-kind='unclassified'] {
-  border: 1px solid var(--unclassified);
-  color: var(--unclassified);
-}
-
-.visuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }

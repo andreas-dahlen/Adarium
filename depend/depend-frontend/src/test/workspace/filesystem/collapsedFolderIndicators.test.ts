@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { analysisOf, edgesOf, nodesOf } from './analysisFixture.ts'
-import { collapsedFolderIndicators } from './collapsedFolderIndicators.ts'
-import { visibleRepresentatives } from './visibleRepresentatives.ts'
+import { analysisOf, edgesOf, nodesOf } from '@test/analysisFixture.ts'
+import { collapsedFolderIndicators } from '@workspace/filesystem/collapsedFolderIndicators.ts'
+import { visibleRepresentatives } from '@workspace/filesystem/visibleRepresentatives.ts'
 
 const tree = nodesOf(
   [

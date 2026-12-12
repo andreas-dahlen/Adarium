@@ -1,9 +1,10 @@
 import type { DependencyConnector } from './dependencyConnectors.ts'
+import type { Box } from '@workspace/layout/measureBox.ts'
 
 /*
 Dependency connector geometry. Pure: it takes boxes already measured, in the
-tree's coordinates, and returns SVG path data. It shares nothing with the
-filesystem connector routing in TreeNode.tsx.
+layer's coordinates (`measureBox`), and returns SVG path data. It shares only
+the `Box` type with the filesystem connector routing in filesystem/routeConnectors.ts.
 
 A connector is a quadratic curve between the two boxes. It bows to the left
 of its direction of travel, so A → B and B → A bow to opposite sides and
@@ -23,13 +24,6 @@ A self-import is a small loop over the box's top-right corner.
 
 There is no obstacle avoidance: curves may cross boxes and each other.
 */
-
-export interface Box {
-  left: number
-  right: number
-  top: number
-  bottom: number
-}
 
 interface Point {
   x: number

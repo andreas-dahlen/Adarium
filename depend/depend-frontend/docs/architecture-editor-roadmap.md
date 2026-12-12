@@ -1,12 +1,20 @@
 # Architecture editor: working roadmap
 
-**Working document: the order of work, not a specification.** Written on 2026-12-10 from the [intermediary plan](architecture-editor-plan.md) and a review of its order held the same day. Reorganised later on 2026-12-10 into an ordered sequence of steps, after two investigations of the backend, carried out in conversation and summarised in [What the backend investigation established](#what-the-backend-investigation-established). Revised again later on 2026-12-10, after a reassessment of what the existing `/api/analysis` contract already provides: step 1 was folded into step 4. Revised once more later on 2026-12-10, after a discussion of step 2: it was split into four independent parts, and the inspector and the wider interactions moved to a design step of their own ([*How this roadmap has changed*](#how-this-roadmap-has-changed)). Decisions taken in the review are marked *Agreed (review)*, decisions taken after the reassessment *Agreed (2026-12-10)*, and decisions taken in the step 2 discussion *Agreed (step 2 discussion)*. Everything else about order and packaging is a proposal. Step 2a was decided and implemented later on 2026-12-10, and steps 2b and 2c were decided the same day with nothing to implement (marked *Decided (step 2b)* and *Decided (step 2c)* where they are recorded). Step 2d's spike was implemented and tried later on 2026-12-10, and the review adopted its hit-surface approach (marked *Decided (step 2d)* in the plan). Step 3's design was decided later on 2026-12-10 (marked *Decided (step 3)*), and implemented the same day. Nothing else here is implemented, and no contract or term has changed.
+**Working document: the order of work, not a specification.** Written on 2026-12-10 from the [intermediary plan](architecture-editor-plan.md) and a review of its order held the same day. Reorganised later on 2026-12-10 into an ordered sequence of steps, after two investigations of the backend, carried out in conversation and summarised in [What the backend investigation established](#what-the-backend-investigation-established). Revised again later on 2026-12-10, after a reassessment of what the existing `/api/analysis` contract already provides: step 1 was folded into step 4. Revised once more later on 2026-12-10, after a discussion of step 2: it was split into four independent parts, and the inspector and the wider interactions moved to a design step of their own ([*How this roadmap has changed*](#how-this-roadmap-has-changed)). Decisions taken in the review are marked *Agreed (review)*, decisions taken after the reassessment *Agreed (2026-12-10)*, and decisions taken in the step 2 discussion *Agreed (step 2 discussion)*. Everything else about order and packaging is a proposal. Step 2a was decided and implemented later on 2026-12-10, and steps 2b and 2c were decided the same day with nothing to implement (marked *Decided (step 2b)* and *Decided (step 2c)* where they are recorded). Step 2d's spike was implemented and tried later on 2026-12-10, and the review adopted its hit-surface approach (marked *Decided (step 2d)* in the plan). Step 3's design was decided later on 2026-12-10 (marked *Decided (step 3)*), and implemented the same day. Nothing else here is implemented, and no contract or term has changed. On 2026-12-12 the backend and API steps moved to depend's root [roadmap](../../docs/roadmap.md), and the backend investigation's findings to the backend documentation ([*How this roadmap has changed*](#how-this-roadmap-has-changed)).
 
 ## What this roadmap is for
 
 The [plan](architecture-editor-plan.md) describes what the architecture editor should become, the concepts it works with, and the design options for each part. This roadmap answers a narrower question: **what is the next useful thing to do, and why can we do it without deciding everything else first?**
 
-It owns the order of work and says when each open question has to be answered. It doesn't own the content of any decision. When a decision is made, it goes to its authoritative home:
+It owns the order of the frontend's implementation work, and says when each of its open questions has to be answered.
+
+Backend, API and cross-cutting work is in depend's root [roadmap](../../docs/roadmap.md#this-roadmap-and-the-frontends). That includes the editor's backend parts: the allowed pairs, configuration states and the editing API.
+
+- **A step here that needs backend work** says *Needs root roadmap* with the ticket's id.
+- **The root ticket** names the step under *Needed by*.
+- **Neither roadmap repeats the other's tickets or decisions.**
+
+This roadmap doesn't own the content of any decision. When a decision is made, it goes to its authoritative home:
 
 | Outcome | Authoritative home |
 |---|---|
@@ -14,6 +22,7 @@ It owns the order of work and says when each open question has to be answered. I
 | The HTTP contract | [`docs/config-server-api.md`](../../docs/config-server-api.md), with [`README.md`](../../README.md) kept in step |
 | Editing design, while it is under discussion | [`docs/config-server-mutation-design.md`](../../docs/config-server-mutation-design.md) (D1–D11) |
 | Code organisation and ownership | [`docs/architecture.md`](../../docs/architecture.md) |
+| Backend, API and cross-cutting implementation work, and its order | depend's root [roadmap](../../docs/roadmap.md) |
 | Frontend working rules | [`depend-frontend/CLAUDE.md`](../CLAUDE.md) |
 | Ideas that aren't approved | [`docs/future-ideas.md`](../../docs/future-ideas.md) |
 | Options for the editor's experience (layers, anchors, interaction) | The [plan](architecture-editor-plan.md), until the step that builds it is done |
@@ -41,68 +50,25 @@ Statements are marked by kind:
 
 ## What the backend investigation established
 
-The 2.1 investigation of the previous version of this roadmap ran in two passes on 2026-12-10: first the read model, then the backend as a whole. Its reports exist only in conversation, so the points this roadmap's order relies on are summarised here. A reassessment later the same day checked them against what the frontend already receives from `/api/analysis`, and corrected or added the points marked as such below. None of them is a decision.
+**Moved to the backend documentation on 2026-12-12.** The findings of the backend investigation of 2026-12-10 and its reassessment were rechecked against the code, and now live where the backend's documentation keeps them:
 
-**Facts (code):**
+- **What the analysis can and can't tell the workspace.** This covers memberships from one load, the verdict per import, the allowed pairs and `permittedBy` that nothing computes, how far the data explains a verdict, and the namespace list and level view. It is in the mutation design's [*What the analysis tells a client today*](../../docs/config-server-mutation-design.md#what-the-analysis-tells-a-client-today). The agreed shape of the relationship data is in its D5, and the requirement that `permittedBy` refers to pairs is in [D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations).
+- **How the CLI, the LSP and the API classify the same configuration failure differently.** In `design.md`, *Commands* ([*Configuration errors*](../../docs/design.md#commands)).
+- **How rule evaluation records verdicts**, and why `/api/analysis` doesn't repeat a violation's memberships. In `architecture.md`, [*Rules and violations*](../../docs/architecture.md#rules-and-violations).
+- **What was already documented:**
+  - the separate loads of `/api/config` and `/api/analysis`, in the mutation design's [*Who else reads `depend.json`*](../../docs/config-server-mutation-design.md#who-else-reads-dependjson);
+  - the validation split, in the contract's [`GET /api/config`](../../docs/config-server-api.md#43-get-apiconfigprojectid);
+  - the shared pipeline, in `architecture.md`, [*One analysis, three front ends*](../../docs/architecture.md#one-analysis-three-front-ends);
+  - the LSP's double load, in `design.md`, [*lsp*](../../docs/design.md#lsp), and root roadmap [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
-- The CLI, the LSP and the config server are interfaces over the same pipeline in `project/`. None of them evaluates rules itself.
-- `/api/config` returns `depend.json` as parsed: its encoding (grouped rules, declarations in order), not its resolved meaning. It loads the file separately from `/api/analysis`.
-- Configuration validity is split in two. Parsing (serde) fails in `config::load_depend_config`; an invalid glob fails later, during namespace resolution. The interfaces therefore classify the same problem differently:
-  - The LSP reports invalid JSON as a "configuration error" at startup and an invalid glob as an "analysis error" after it.
-  - The CLI doesn't distinguish the two.
-  - For an invalid glob, `/api/config` succeeds while `/api/analysis` fails.
-- Every failure reaches the interfaces as an untyped message string.
-- The LSP loads each `depend.json` twice: at `initialize`, where it keeps the config for document analyses, and again inside the startup analysis. The two can be different snapshots.
-
-**Facts (code), from the reassessment: what the backend can tell the workspace.** It falls into three kinds, and only the first exists today:
-
-- **The analysis data that already exists.** `/api/analysis` carries the backend's resolved view of a project from a single load of `depend.json`:
-  - each file's memberships in both slots (`FileNode.namespaces`), which are exactly what its imports are evaluated with;
-  - each folder's own label (`FolderNode.namespace`), which is presentation only;
-  - the imports (`edges`), with node ids at both ends;
-  - a verdict for every import: an import without a violation is permitted, and one with a violation has exactly one `kind` saying why;
-  - the warnings.
-
-  The namespaces an import was evaluated with are the memberships of its `sourceId` and `targetId` nodes (none when `targetId` is `null`), because one map feeds both (`namespaces::resolve_namespaces`). The domain `Violation` also carries both sides' namespaces; the API leaves them out because they repeat the nodes'.
-- **The allowed pairs.** Nothing computes them, and the analysis can't stand in for them. A permitted import from a file in `ui` and `forms` (one per slot) to a file in `domain` shows only that `ui → domain` *or* `forms → domain` is allowed, and a pair that no import uses leaves no trace at all. The rules reach the frontend only through `/api/config`, in grouped form and from a separate load.
-- **`permittedBy`**, the pairs that permit a particular import. Nothing computes it: `find_violations` stops at the first rule that permits an import and records only failures.
-
-Nothing computes the level view, provenance or a list of the project's namespaces either.
-
-**Deductions:**
-
-- The allowed pairs follow from `design.md`'s [*Rule Evaluation*](../../docs/design.md#rule-evaluation), which is already specified. [D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations) adds operations on them; it doesn't define them. A slice that contains only pairs therefore rests on no unapproved semantics.
-- The pairs need no compiled globs, level view, provenance or `permittedBy`.
-- A list of namespaces depends on its definition (corrected in the reassessment; the earlier version said that no list needs the level view):
-  - A list defined by D4b's "in use" set does need one part of the [level view](../../docs/config-server-mutation-design.md#the-level-view): dropping dead copies of patterns. It also counts classifications that match no current file, which the analysis doesn't show.
-  - A list of the names observed in the analysis (file memberships, and the pairs once they exist) needs nothing new. The read-only workspace uses that one (step 4).
-- Nothing in the read-only workspace needs the level view. It becomes an API question only if editing offers precedence ("put this above that") or a form that lists classifications in order.
-- If the allowed pairs come from the same load as the analysis, the frontend never combines two versions of the file, and the read-only workspace needs no version token.
-- How much of a verdict the existing data explains depends on the verdict (reassessment). Each side of an import has at most two namespaces, one per slot, so there are at most four combinations of a source namespace and a target namespace:
-  - **Unclassified:** the violation's `kind` and the missing memberships explain it completely.
-  - **Forbidden** (`disallowed-import`): none of the combinations is an allowed pair. Listing them restates the backend's verdict; it evaluates nothing.
-  - **Permitted:** at least one combination is allowed. When each side has one namespace, that is the only combination. When either side has two, the data doesn't say which one permitted the import, and only `permittedBy` answers that without repeating `find_violations` in the frontend.
-- To explain a permission, only the output of `violations/` has to change: each import's memberships, with their slots, already reach it.
-- Because graph construction never sees the configuration, the backend can re-evaluate a hypothetical configuration against the same graph. That makes consequences and previews cheap and exact to compute in the backend.
-- A typed failure that names an invalid pattern (slot, namespace, pattern text) may be enough to repair it later through Replace pattern text, without partial results.
-
-**Proposals from the investigation**, with what the reassessment did with each:
-
-- `/api/analysis` as the home of the resolved read model. Still the proposal, now for the allowed pairs in step 4.
-- `/api/config` kept as the raw view of the file. Unchanged.
-- A backend-defined namespace list next to the pairs. Not part of the read-only workspace (*Agreed (2026-12-10)*): its selector lists the names observed in the analysis (step 4). A list defined by D4b's "in use" is [pulled in by editing](#the-namespace-in-use-list), if the client needs it at all.
-- The read model built as a named structure in `project/`. Not needed for one field: a field on `ProjectReport`, as `folder_patterns` already is, is enough (proposal). Reconsider if the read model grows to provenance or the level view.
-- The level view kept internal. Unchanged.
-- One shared classification of configuration states for the CLI, the LSP and the API. Unchanged, in step 5.
-
-Each open one is a decision in the step that needs it.
+The investigation's proposals became backend tickets in the root [roadmap](../../docs/roadmap.md): the allowed pairs (5.a), configuration states (6.a) and the editing API (feature 7).
 
 ## The progression
 
 The numbers give the recommended order. Where two steps can run at the same time, the step says so.
 
 ```text
-1. (folded into 4)
+1. (folded into 4; its data is root roadmap 5.a)
 2. Workspace foundation: four independent parts, in any order
    2a  Workspace state and stores                        done
    2b  Selection identity (decision)                     done
@@ -112,23 +78,24 @@ The numbers give the recommended order. Where two steps can run at the same time
    Workspace interactions (design)                       needs nothing; informed by 2b, 2d, 3
 4. Namespaces and allowed relationships
    ├─ membership display (frontend)                      needs 2a
-   └─ relationships: allowed pairs (backend, contract),  names follow 2c
-      then the layer (frontend)                          needs the interaction design
+   └─ relationship layer (frontend)                      needs root 5.a (allowed pairs)
+                                                         and the interaction design
    ── the read-only workspace is complete ──
-5. One meaning for configuration failures (backend)      any time before 7
-6. Editing scope (discussion)
-7. Write path (backend, contract)                        needs 5 and 6
-8. Editing in the workspace (frontend)                   needs 4, 7 and the interaction design
+5. Presenting configuration states (frontend)            needs root 6.a
+6. Where the visual and form editors fit (discussion)    with or after root 7.a
+7. (moved: the write path is root 7.b–7.e)
+8. Editing in the workspace (frontend)                   needs 4, root 7.b and 7.e,
+                                                         and the interaction design
 
-Pulled in by a consumer, not scheduled: permittedBy and consequences,
-provenance, previews, the namespace lane, further views.
+Pulled in by a consumer, not scheduled: the namespace lane and further
+views here; permittedBy, provenance and previews in the root roadmap.
 ```
 
-Steps 1–4, with the interaction design, make the read-only workspace, which is useful on its own. The interaction design has a name rather than a number, so that the other steps keep theirs. Steps 5–8 add editing. The capabilities that come after both are [pulled in by the first feature that needs them](#capabilities-pulled-in-by-a-consumer).
+Steps 1–4, with the interaction design, make the read-only workspace, which is useful on its own. The interaction design has a name rather than a number, so that the other steps keep theirs. Steps 5–8 add editing, on top of the root roadmap's backend work ([features 6 and 7](../../docs/roadmap.md#order-of-work)). The capabilities that come after both are [pulled in by the first feature that needs them](#capabilities-pulled-in-by-a-consumer).
 
 ### Step 1: Folded into step 4
 
-Step 1 was a backend read-model slice that had to come first. The reassessment found that the only backend data the read-only workspace lacks is the allowed pairs, and that only the relationship part of step 4 uses them. They are now built there: see [*Relationship data*](#step-4-show-namespaces-and-allowed-relationships) in step 4. The number is kept so that the other steps' numbers stay stable.
+Step 1 was a backend read-model slice that had to come first. The reassessment found that the only backend data the read-only workspace lacks is the allowed pairs, and that only the relationship part of step 4 uses them. They are now root roadmap ticket [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis), which step 4's relationship layer needs. The number is kept so that the other steps' numbers stay stable.
 
 ### Step 2: Lay the workspace foundation
 
@@ -194,7 +161,7 @@ The parts share context, not dependencies. 2b says what a selection holds and 2a
 
 ### Step 4: Show namespaces and allowed relationships
 
-**Track:** frontend; the relationship part also backend and contract. **Design:** ready, through visual exploration. **Implementation:** membership display now, since [2a](#2a-workspace-state-and-stores) gave its toggle a home; the relationship layer after its relationship data and the [interaction design](#design-the-workspace-interactions).
+**Track:** frontend. Its relationship data is backend work, root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis). **Design:** ready, through visual exploration. **Implementation:** membership display now, since [2a](#2a-workspace-state-and-stores) gave its toggle a home; the relationship layer after root 5.a and the [interaction design](#design-the-workspace-interactions).
 
 - **Purpose.** Make namespace membership visible, and show allowed relationships read-only, each with its own toggle, including relationships that no import uses (Agreed, plan [*Allowed relationships*](architecture-editor-plan.md#allowed-relationships-in-the-workspace) and [*Showing namespace membership*](architecture-editor-plan.md#showing-namespace-membership)).
 - **Work.**
@@ -206,22 +173,16 @@ The parts share context, not dependencies. 2b says what a selection holds and 2a
   - **The namespace selector** (*Agreed (2026-12-10)*):
     - It lists the names observed in the analysis: the names in file memberships and, once they exist, in the allowed pairs. This is a union of names the backend sent, so it involves no configuration semantics.
     - Folder labels are presentation metadata, not selector entries. They stay available to the display, for example for how a collapsed folder is shown.
-    - D4b's "in use" set and dead-copy elimination aren't used here. They belong to the later level-view work ([pulled in by editing](#the-namespace-in-use-list)).
-  - **Relationship data (backend, contract), done when the relationship part starts.** This is what remains of the former step 1:
-    - **Contents:** the allowed pairs only, with no namespace list (*Agreed (2026-12-10)*).
-    - **One definition:** the exposed pairs and `find_violations` share one definition of what the rules allow, so the two can't drift apart (*Agreed (2026-12-10)*).
-    - **Proposal:** the pairs go in `/api/analysis`, from the same load as the memberships. They are computed in `violations/`, which owns rule evaluation, through `project/`, and carried as a field on `ProjectReport` ([*Who owns what*](../../docs/architecture.md#who-owns-what)).
-    - **Open:** the field's name, and how the field enters the contract. The name follows [2c](#2c-vocabulary-across-surfaces)'s boundary: it adds a term to the contract, so it is chosen as a term of the whole application, not of the frontend (today `design.md` speaks of rules, and the mutation design of allowed pairs). That is a dependency of the field alone, decided with it; it blocks nothing else in this step. How the field enters the contract before the mutation design's D5 is approved. The options are an ordinary addition described in `design.md`'s terms (*Rule Evaluation* already specifies what rules allow), a provisional marker, waiting for D5, or approving this part of D5 on its own.
-    - **Then:** record the outcome in its homes (the contract and README, `architecture.md`, and D5 in the mutation design, noting what is implemented). Implement it following [*Adding an API endpoint*](../../docs/architecture.md#adding-an-api-endpoint): deterministic order, and regenerated types from `cargo test`.
+    - D4b's "in use" set and dead-copy elimination aren't used here. They belong to the later level-view work, a backend capability in the root roadmap ([*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them)).
+  - **Relationship data: Needs root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis)**, the allowed pairs in `/api/analysis`. Its agreed shape, its open decisions and its implementation are owned there. The open decisions are the field's name, chosen under [2c](#2c-vocabulary-across-surfaces)'s principle as a term of the whole application, and how the field enters the contract.
   - **Relationship layer.** Its proposed first form is selection-only ([plan](architecture-editor-plan.md#why-relationships-need-namespace-level-anchors)): select a namespace, from a file's memberships or from the selector; list its allowed targets and sources; highlight its member files, and count them inside collapsed folders. How selecting, highlighting and inspecting work is decided in the [interaction design](#design-the-workspace-interactions), not in this step.
   - **Colour:** derived in the frontend, as presentation.
 - **Can proceed because.**
   - Fact (code): memberships and folder labels are already in the analysis, so membership display, and the selector's names from memberships, can start now that 2a has given the membership toggle a home.
-  - The relationship layer needs data the analysis doesn't have: a permitted import doesn't say which pair allowed it, and an unused pair leaves no trace ([the facts above](#what-the-backend-investigation-established)). With the pairs, looking up a relationship's members is a lookup on memberships, not evaluation.
-  - The pairs rest on specified semantics, and need nothing that doesn't exist yet. Fact (code): `ProjectReport` already keeps the `folders` declarations "so a caller never has to read `depend.json` again", a precedent for keeping more of the same load.
+  - The relationship layer needs data the analysis doesn't have: a permitted import doesn't say which pair allowed it, and an unused pair leaves no trace ([mutation design, *What the analysis tells a client today*](../../docs/config-server-mutation-design.md#what-the-analysis-tells-a-client-today)). With the pairs, looking up a relationship's members is a lookup on memberships, not evaluation.
 - **Blocked by.**
   - Membership display: nothing, now that 2a is done.
-  - The relationship part: the relationship data's open decisions and its implementation, and the interaction design.
+  - The relationship layer: root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis), and the interaction design.
 - **Deliberately not in this step:**
   - the level view, provenance, `permittedBy`, consequences, a version token, an explicit verdict per import, and changes to failure behaviour;
   - arrows coloured by the relationship that permits them. With both slots' memberships and the pairs, the permitting pair could be worked out exactly, but only by repeating `find_violations` in the frontend. That is what `permittedBy` is for. (Corrected in the reassessment: the earlier reason, that it would be an approximation that misleads through the other slot, was wrong.)
@@ -230,77 +191,60 @@ The parts share context, not dependencies. 2b says what a selection holds and 2a
 
 ### Step 5: Give configuration failures one meaning across the CLI, the LSP and the API
 
-**Track:** backend, contract. **Design:** needs a short investigation and a design. **Implementation:** after agreement. Any time before step 7.
+**Moved to the root roadmap on 2026-12-12, apart from its frontend part.**
 
-- **Purpose.** One backend definition of when a configuration is usable, so that the CLI, the LSP and the frontend present the same states instead of interpreting failures by where they happen to be raised. It also makes a broken configuration repairable once editing exists.
-- **Work.**
-  - Design a shared classification of configuration states, decided in one place in the backend and presented by each interface in its own way. The investigation's proposal has three states:
-    - **unparseable:** no configuration exists; only a text editor can repair it;
-    - **parsed but invalid:** today that means invalid patterns, each identified by slot, namespace and pattern text;
-    - **valid.**
-  - Decide how each interface presents each state, and give the API's failure a type, so that a frontend can show which pattern is invalid without parsing a message.
-  - Decide how the LSP keeps one snapshot per project, so that its startup and document analyses use the same configuration.
-- **Can proceed because.** The failure pipeline has been mapped (see [the facts above](#what-the-backend-investigation-established)), and the step depends on nothing in steps 2–4.
-- **Blocked by.** Nothing for the design. Implementation changes contracts and needs explicit agreement:
-  - the LSP's messages and their timing (`design.md`, [*lsp*](../../docs/design.md#lsp));
-  - the API's failure shape (contract §1);
-  - the CLI's messages.
-- **Outcome.** One backend function decides a project's configuration state; the three interfaces present the same states; an API failure names the invalid pattern.
+- **The backend part** is root roadmap ticket [6.a](../../docs/roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api): the classification of configuration states, the typed API failure, and the contract changes they need.
+- **The language server's single snapshot**, once part of this step, is root ticket [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
-It sits after the read-only workspace because nothing there needs it, and before the write path because writing has to know what a broken configuration is.
+What remains here is the frontend's side:
+
+- **Purpose.** Show a project's configuration state in the workspace, in the states 6.a defines, so that the frontend presents the same states as the CLI and the LSP. Once the API's failure is typed, a failed project can show which pattern is invalid without parsing a message.
+- **Needs root roadmap** [6.a](../../docs/roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api). 6.a decides the states and what each interface has to convey. How the workspace shows them is decided here, once 6.a is agreed.
+- **Outcome.** A project whose configuration is unparseable or invalid shows that state, and, for an invalid pattern, which one.
 
 ### Step 6: Decide the editing scope
 
-**Track:** design discussion. **Design:** ready. **Implementation:** not applicable.
+**Track:** design discussion. **Design:** with or after root roadmap [7.a](../../docs/roadmap.md#7a-decide-the-first-versions-operations). **Implementation:** not applicable.
 
-- **Purpose.** Decide which operations and which editor experiences belong to the first version, before the write path is designed in detail, so that only what is in scope has to be decided (*Agreed (review)*; mutation design D11).
-- **Work.** Decide:
-  - the first operations: relationships only (Allow, Disallow), or classifications and namespaces too. The plan proposes relationships first: they are idempotent and exactly undoable, while classification operations involve precedence;
-  - the place of the visual and form editors;
-  - the operation that builds the write path first: the specifier policy ([`future-ideas.md` §2.3](../../docs/future-ideas.md#23-a-first-mutation-set-the-specifier-policy)) or Allow and Disallow;
-  - the specifier-policy operation, which D1 implies but D3–D4b don't define. It belongs with the form editor (*Agreed (review)*) and needs adding to the mutation design;
-  - whether the language server's stale configuration after an API edit is acceptable in the first version ([`design.md`, *lsp*](../../docs/design.md#lsp));
-  - whether the first version offers **precedence editing** (Classify or Move level with a placement) or **a form listing classifications in order**. Either one would bring an ordered view of classifications into the API; without them, the level view stays internal;
-  - whether classification editing is in scope. If it is, provenance is pulled in (see [Provenance](#provenance)).
-- **Can proceed because.** D1–D4b are agreed. The step depends on nothing, but it is better informed by experience with step 4, which is why it comes here.
-- **Blocked by.** Nothing.
-- **Outcome.** D11 recorded in the mutation design, and the scope of steps 7 and 8.
+- **Purpose.** Decide the first version's editor experiences: where the visual editor (primary) and the form editor (secondary) fit (*Agreed (review)*; the editor part of mutation design D11).
+- **The operations part of D11 is root roadmap 7.a.** That covers:
+  - the first operations;
+  - the operation that builds the write path first;
+  - the specifier-policy operation;
+  - the language server's staleness after an edit;
+  - precedence editing or an ordered form;
+  - whether classification editing is in scope.
+- **Agreed (review):** the specifier-policy operation belongs with the form editor.
+- **Needs root roadmap** [7.a](../../docs/roadmap.md#7a-decide-the-first-versions-operations): which editors make sense depends on which operations the first version has. The two can be discussed together.
+- **Can proceed because.** D1–D4b are agreed. It is better informed by experience with step 4.
+- **Outcome.** D11's editor part recorded in the mutation design, and the scope of step 8.
 
 ### Step 7: Build the write path
 
-**Track:** backend, contract. **Design:** after step 6. **Implementation:** after its decisions.
+**Moved to the root roadmap on 2026-12-12.** The write path is backend and contract work, ordered after the first version's operations ([7.a](../../docs/roadmap.md#7a-decide-the-first-versions-operations)):
 
-- **Purpose.** Write `depend.json` safely through intent operations, for the operations step 6 puts in scope.
-- **Work.**
-  - **Auth.** No endpoint may write until a per-launch token and a `Host` check exist ([`CLAUDE.md`, critical reminder 7](../../CLAUDE.md#critical-reminders)). The proposal and its four open decisions are in [`future-ideas.md` §2.1](../../docs/future-ideas.md#21-auth-a-per-launch-token-and-a-host-check).
-  - **Safe writing (D6):** serialised, atomic writes, and whether a version guard is still needed now that operations reference content.
-  - **Encoding (D7), only the parts in scope:** unknown keys and formatting; how Disallow splits a grouped rule; where Classify's edits land.
-  - **Validation (D8).**
-  - **The overwrite writer** ([`future-ideas.md` §2.2](../../docs/future-ideas.md#22-an-overwrite-writer-in-config)), and a test client that can send bodies and headers.
-  - **The operation API (D9):** routes, request and response formats, how "succeeded without change" is reported, and batches (needed for rewiring and for a form that saves several changes).
-  - **Internal views in the backend:** the pair set, the in-use set, and, if classification operations are in scope, the level view. They stay internal unless step 6 decided otherwise.
-  - **One way to build a pattern from a path:** reuse `init`'s path-to-pattern logic for D3's path subjects instead of copying it.
-- **Can proceed because.**
-  - D1–D4b are agreed, and the contract's conventions for mutations are set (§5).
-  - Deduction: the operations fit the existing boundaries: pure functions on `DependConfig`, glob validation in `namespaces/`, the read–validate–apply–write sequence in `project/`, status mapping in `api/`.
-  - After a mutation, the frontend refetches the analysis (contract §5). That stays the direction unless a concrete reason to change it appears.
-- **Blocked by.** Step 6's scope, step 5's configuration states, and this step's own decisions (auth, D6–D9).
-- **Outcome.** The operations in scope work over HTTP, behind auth, and are followed by an authoritative refetch.
+- auth, root [7.b](../../docs/roadmap.md#7b-auth-a-per-launch-token-and-a-host-check);
+- safe writing, [7.c](../../docs/roadmap.md#7c-safe-writing);
+- validation, [7.d](../../docs/roadmap.md#7d-validation);
+- the operation API, [7.e](../../docs/roadmap.md#7e-the-operation-api-and-the-operations-in-scope).
+
+Step 8 needs them. The number is kept so that the other steps' numbers stay stable.
 
 ### Step 8: Edit in the workspace
 
-**Track:** frontend. **Design:** after steps 4 and 6, and the interaction design. **Implementation:** after step 7.
+**Track:** frontend. **Design:** after steps 4 and 6, and the interaction design. **Implementation:** after root roadmap [7.e](../../docs/roadmap.md#7e-the-operation-api-and-the-operations-in-scope), and with it 7.b–7.d.
 
 - **Purpose.** Change the configuration where it is visible: the visual editor first, and the form editor if step 6 puts it in the first version.
 - **Work.**
   - Relationship editing at the namespace anchors: Allow, Disallow, and rewiring as a batch ([D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations)).
   - "Allow" offered on a forbidden import. Deduction (reassessment): its candidates are the combinations of the source file's and the target file's memberships, at most four. The forbidden verdict already says that none of them is allowed, so listing them takes nothing from the backend beyond the analysis and moves no rule evaluation into the frontend. Which candidates to offer, and how, is a design question for this step.
-  - Classification and namespace editing ([D3](../../docs/config-server-mutation-design.md#d3-classification-operations), [D4b](../../docs/config-server-mutation-design.md#d4b-namespace-operations)), if in scope.
-  - The form editor, if in scope.
+  - Classification and namespace editing ([D3](../../docs/config-server-mutation-design.md#d3-classification-operations), [D4b](../../docs/config-server-mutation-design.md#d4b-namespace-operations)), if root [7.a](../../docs/roadmap.md#7a-decide-the-first-versions-operations) puts them in scope.
+  - The form editor, if step 6 places it in the first version.
   - Affected items show as pending until the refetched analysis arrives.
   - The interaction principles are proposals in the plan ([*Editing the configuration*](architecture-editor-plan.md#editing-the-configuration)): imports are evidence, never handles; references are typed; consequences come from the backend; undo is exact for relationships.
 - **Can proceed because.** The operations and their identities are agreed, and the frontend only issues intent and refetches.
-- **Blocked by.** Step 7, step 4 for the anchors, and the [interaction design](#design-the-workspace-interactions) for selection and the inspector. Classification editing also needs [provenance](#provenance).
+- **Needs root roadmap** [7.b](../../docs/roadmap.md#7b-auth-a-per-launch-token-and-a-host-check), for the token every write sends, and [7.e](../../docs/roadmap.md#7e-the-operation-api-and-the-operations-in-scope), for the operations. Through 7.e it also needs 7.c and 7.d. Classification editing also needs provenance, a backend capability ([*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them)).
+- **Blocked by.** The root tickets above, step 4 for the anchors, and the [interaction design](#design-the-workspace-interactions) for selection and the inspector.
 - **Outcome.** The configuration can be changed in the workspace, and every result shown comes from the backend.
 
 ## Current next step
@@ -310,45 +254,29 @@ It sits after the read-only workspace because nothing there needs it, and before
 - **All of step 2 and step 3 are done.** Folders collapse, imports are lifted, and the pure derivations have the frontend's first tests.
 - **Step 4's membership display needs nothing from the backend.** It works on today's analysis, including the namespace selector's names from memberships, and needs only 2a. It is designed against a tree that can already collapse, which was the reason step 3 came first.
 - **The interaction design comes later, deliberately.** It is needed only by step 4's relationship layer and by editing. It now has step 3's provisional folder indicators and collapse control to work from, besides 2b's and 2d's questions.
-- **The backend comes in with the relationship layer.** The allowed pairs are the one addition the read-only workspace needs, and they are decided and built when the relationship part of step 4 starts. Their remaining decisions are small: the field's name and how it enters the contract.
+- **The backend comes in with the relationship layer.** The allowed pairs are the one backend addition the read-only workspace needs. They are root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis), which has to be ready when step 4's relationship layer starts.
 
-Failure semantics (step 5), editing scope (step 6), the level view, provenance and `permittedBy` can all wait.
+Configuration states (root 6.a, and step 5's presentation), the editing scope (root 7.a and step 6), the level view, provenance and `permittedBy` can all wait.
 
 ## Capabilities pulled in by a consumer
 
-These aren't scheduled. Each is designed when the first feature that needs it is being designed, and its API shape is decided then, not before.
+These aren't scheduled. Each is designed when the first feature that needs it is being designed, and its API shape is decided then, not before. The backend capabilities are owned by the root roadmap's [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them); their headings stay here as pointers. The frontend's own are the namespace lane and further views.
 
 ### `permittedBy` and the consequences of a relationship
 
-- **Requirement to record (*Agreed (review)*).** A later answer to "which relationships permit this import" must refer to the identities the allowed pairs use: relationships as `(A, B)` name pairs, plus the slot on each side. Rules have no identity, so the answer refers to pairs, never to rules.
-- **What it takes.**
-  - Fact (code): `find_violations` (`src/violations/find_violations.rs`) short-circuits, so this needs a full enumeration, not just keeping data that is already computed.
-  - Deduction: nothing upstream of `violations/` changes. One import can be permitted by several pairs, and one pair can permit it through up to four slot combinations.
-  - Changing `violations/`'s output needs the justification required by critical reminders 2 and 3, because the CLI and the LSP don't use it.
-- **Consequences** ("what becomes a violation if this relationship is removed?") are rule evaluation applied to a hypothetical configuration, so the backend computes them. The two candidate routes are an enumeration with a summary, or re-evaluation (see [Previews](#previews-staged-changes-and-suggestions)).
-- **Candidate first consumers:**
-  - the relationship inspector showing the imports a relationship permits (an extension of step 4);
-  - the effect of a Disallow (step 8);
-  - arrows coloured by the relationship that permits them;
-  - insights such as unused, redundant and sole-support relationships ([plan, *Insights*](architecture-editor-plan.md#insights-unused-and-redundant-permissions)).
+Backend capability, owned by the root roadmap: *`permittedBy` and the consequences of a relationship* under [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them). The frontend features that bring it in are listed there.
 
 ### Provenance
 
-- **Purpose.** Explain why a file has its namespace, and whether it has a pattern of its own, which the UI needs before it can offer Unclassify honestly ([D3, *Unclassify*](../../docs/config-server-mutation-design.md#unclassify-slot-subject)).
-- **What it takes.** Fact (code): `last_match` finds the winning declaration and discards it. The investigation's proposal is to expose resolved results: the winning slot and pattern text, and whether the pattern is the file's own literal. The level stays internal.
-- **Pulled in by:** classification editing, if step 6 puts it in scope, or an inspector that explains memberships.
+Backend capability, owned by the root roadmap: *Provenance* under [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them). The frontend features that bring it in are listed there.
 
 ### The namespace "in use" list
 
-- **Purpose.** The namespaces the configuration uses, as [D4b](../../docs/config-server-mutation-design.md#d4b-namespace-operations) defines "in use". That includes a name whose classifications match no current file, which the analysis doesn't show. The read-only workspace doesn't use it: its selector lists the names observed in the analysis (step 4, *Agreed (2026-12-10)*).
-- **What it takes.** Deduction: one part of the [level view](../../docs/config-server-mutation-design.md#the-level-view), dropping dead copies of patterns, together with the allowed pairs.
-- **Pulled in by:** namespace or classification editing, and only if the client needs the list itself, for example for a picker of existing namespaces. Rename and Delete apply "in use" in the backend when they refuse or succeed without change, so they may not need the list on the client.
+Backend capability, owned by the root roadmap: *The "in use" namespace list* under [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them). The frontend features that bring it in are listed there.
 
 ### Previews, staged changes and suggestions
 
-- **Purpose.** Show what an operation would do before it is applied (D10), and offer suggestions as proposed operations ([mutation design, *Suggestions*](../../docs/config-server-mutation-design.md#suggestions)).
-- **What it takes.** Deduction: the graph doesn't depend on the configuration, so the backend can re-run the namespace and rule stages for a hypothetical configuration against the same graph. That one mechanism could also answer `permittedBy`'s consequences.
-- **Pulled in by:** a safety model in step 8 that chooses staged changes, or a Delete that should show its effect first. Either would move this into step 7.
+Backend capability, owned by the root roadmap: *Previews, staged changes and suggestions* under [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them). The frontend features that bring it in are listed there.
 
 ### The namespace lane
 
@@ -364,7 +292,7 @@ A lane of namespace chips beside the tree, with relationships drawn as arcs ([pl
 
 ### Ordered classifications in the API
 
-Only if step 6 puts precedence editing or an ordered classification form in scope. Until then, the level view stays internal to the backend.
+Backend capability, owned by the root roadmap: *Ordered classifications in the API* under [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them). The frontend features that bring it in are listed there.
 
 ### Further views
 
@@ -372,7 +300,7 @@ A namespace map, a relationship matrix or an SVG export ([`future-ideas.md` §3]
 
 ## Decisions to make later
 
-Each question is asked when its step or capability is next. None of them is an immediate task. The allowed pairs' decisions are in [Step 4](#step-4-show-namespaces-and-allowed-relationships), under *Relationship data*.
+Each question is asked when its step or capability is next. None of them is an immediate task. Backend and API decisions are owned by their tickets in the root [roadmap](../../docs/roadmap.md). This list keeps the frontend's questions, and links to the backend decisions they wait for.
 
 **Step 2 (workspace foundation):** each part lists its own open questions.
 
@@ -386,47 +314,47 @@ Each question is asked when its step or capability is next. None of them is an i
 
 **Step 4 (namespaces and relationships):**
 
-- the allowed pairs' field name, chosen under 2c's principle as a term of the whole application, and how the field enters the contract;
+- waiting on root [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis): the allowed pairs' field name, chosen under 2c's principle as a term of the whole application, and how the field enters the contract;
 - the visual form of membership;
 - where colours come from. If user-chosen colours are stored, they would be the first state to persist across a reload, which 2a left out until something needs it.
 
 **Step 5 (configuration states):**
 
-- whether to unify failure semantics as proposed;
-- accepting the contract changes that follow;
-- how the LSP keeps one snapshot.
+- how the workspace shows each configuration state, once root [6.a](../../docs/roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api) is agreed.
+- Whether to unify failure semantics, and the contract changes that follow, are decided in 6.a. The language server's snapshot is [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
 **Step 6 (editing scope):** the list in the step itself.
 
-**Step 7 (write path):**
+**Step 7 (write path):** moved to root roadmap [7.b–7.e](../../docs/roadmap.md#7-configuration-editing-api), with its decisions:
 
-- the four auth decisions, including whether reads need the token. If they do, every existing client changes;
-- D6: whether writes need a version guard;
-- D7 and D8, as far as the scope needs them;
-- D9;
-- whether requests name files by node id or by path. Contract §5 says "a file in a request is a path", while its other conventions say requests use the ids that queries returned. Node ids are percent-encoded, and the backend compares ids rather than joining them;
-- whether a mutation's response should ever carry query data. Today it doesn't (contract §5).
+- the four auth decisions, including whether reads need the token. If they do, every frontend client changes;
+- D6–D9;
+- whether requests name files by node id or by path;
+- whether a mutation's response should ever carry query data.
 
 **Step 8 (editing in the workspace):**
 
 - the safety model: modeless with undo, an explicit edit mode, or staged changes;
 - how external edits are noticed (refetching on window focus is the simple start);
-- undo for classifications;
-- whether namespace drafts exist;
-- D3's open detail about a directory whose two patterns already disagree;
+- undo for classifications, which waits on root [7.a](../../docs/roadmap.md#7a-decide-the-first-versions-operations)'s scope;
+- whether namespace drafts exist. This waits on root [7.d](../../docs/roadmap.md#7d-validation): D8 decides whether a pair may name a namespace with no classifications;
+- D3's open detail about a directory whose two patterns already disagree. This is a backend decision in the mutation design, owned by root [7.e](../../docs/roadmap.md#7e-the-operation-api-and-the-operations-in-scope) if classification operations are in scope;
 - which of a forbidden import's candidate pairs "Allow" offers, and how. Where the candidates come from is no longer open: see step 8's work;
-- whether a Disallow shows its consequences first. That pulls in `permittedBy` or previews.
+- whether a Disallow shows its consequences first. That brings in `permittedBy` or previews, which are backend capabilities in the root roadmap ([*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them)).
 
 **With the capability that needs it:**
+
+- whether the lane is adopted;
+- presets;
+- further views.
+
+These are owned by the root roadmap's [*Built when a feature needs them*](../../docs/roadmap.md#built-when-a-feature-needs-them):
 
 - the shape of `permittedBy`, and whether there is a summary per relationship;
 - how consequences are computed;
 - the shape of provenance;
 - previews (D10);
-- whether the lane is adopted;
-- presets;
-- further views;
-- whether an import's verdict becomes explicit in the API, or "no violation means permitted" stays a documented invariant.
+- whether an import's verdict becomes explicit in the API.
 
 ## How this roadmap has changed
 
@@ -532,16 +460,37 @@ Each question is asked when its step or capability is next. None of them is an i
 - **The interaction design still decides** the import layer's modes, presets and final controls. The switches are an input to it, not a decision.
 - **The next step is unchanged:** step 4's membership display.
 
+**From the split with depend's root roadmap** (2026-12-12):
+
+- **Two roadmaps.** depend now has a root [roadmap](../../docs/roadmap.md) for backend, API and cross-cutting work, and this roadmap keeps the frontend's implementation work. Each owns its own tickets and decisions. A dependency across the boundary is written *Needs root roadmap* here and *Needed by* there.
+- **Moved to the root roadmap:**
+  - step 4's relationship data (5.a);
+  - step 5's configuration states (6.a), with its LSP snapshot as 1.c;
+  - the operations part of step 6's editing scope (7.a);
+  - step 7's write path (7.b–7.e);
+  - the backend capabilities (`permittedBy`, provenance, the "in use" list, previews and ordered classifications), and the question of explicit verdicts;
+  - the backend decisions in *Decisions to make later*;
+  - the documentation mismatches, now tickets 1.c, 1.d and 7.e.
+- **Kept here:**
+  - the frontend parts of steps 4 and 8;
+  - step 5's presentation of configuration states, made an explicit part of the step;
+  - step 6's editor experiences;
+  - the interaction design, the namespace lane and further views.
+
+  Steps 5 and 7 keep their numbers, step 7 as a pointer.
+- **The backend investigation's findings** were rechecked against the code and moved to the backend documentation: see [*What the backend investigation established*](#what-the-backend-investigation-established).
+
 ## Documentation mismatches found
 
-Found while writing this roadmap, and in a documentation audit on 2026-12-10, which corrected the rest. These remain, each for you to decide:
+These were found while writing this roadmap, and in a documentation audit on 2026-12-10, which corrected the rest. The remaining ones are backend matters, now owned by root roadmap tickets:
 
-- Contract §5 says a file in a request is a path, which may conflict with node ids (see step 7's decisions). The doc comment of `src/api/api_router.rs` says clients never send filesystem paths. Left for step 7.
-- **Self-imports.** Found in step 2d. The backend drops an import that resolves to its own file (`src/dependencies/resolve_dependencies.rs`, tested by `ignores_self_imports`), but `design.md` doesn't say so. Meanwhile the frontend draws a self-loop (`selfLoop` in `routeDependencies.ts`) and the plan's selection model defines a self-import's pair `(a, a)`, though neither can occur with today's backend. Which is intended is for you to decide.
-- The doc comment of `handle_initialize` (`src/lsp/initialize.rs`) says each `depend.json` is loaded once. The documents now record the second load in the startup analysis as a known inconsistency (`design.md`, [*lsp*](../../docs/design.md#lsp)); the comment is code and wasn't changed. Step 5 covers one snapshot per project.
+- **Contract §5 versus node ids.** Contract §5 says a file in a request is a path, while the doc comment of `src/api/api_router.rs` says clients never send filesystem paths. This is root [7.e](../../docs/roadmap.md#7e-the-operation-api-and-the-operations-in-scope)'s open decision on node id or path.
+- **Self-imports.** The backend drops an import that resolves to its own file, but `design.md` doesn't say so. Meanwhile the frontend draws a self-loop (`selfLoop`) and the plan's selection model defines a self-import's pair `(a, a)`. This is root [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated), whose answer the frontend's self-loop depends on.
+- **The `handle_initialize` doc comment.** It says each `depend.json` is loaded once. This is fixed with the single snapshot, root [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
 ## Keeping this roadmap current
 
 - When a decision is made, record it in its authoritative home ([What this roadmap is for](#what-this-roadmap-is-for)), mark it here, and update the steps it unblocks.
 - When a step is done, reduce it to one line that links to where its outcome now lives.
+- When a step needs backend or API work, find or add its ticket in the root [roadmap](../../docs/roadmap.md), write *Needs root roadmap <id>* here, and check that the root ticket names the step under *Needed by*. Don't track backend work or its decisions here.
 - The roadmap is removed together with the plan, by agreement, once nothing in either remains that isn't recorded elsewhere ([plan, *When this plan has served its purpose*](architecture-editor-plan.md#when-this-plan-has-served-its-purpose)).

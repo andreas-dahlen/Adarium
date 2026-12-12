@@ -366,7 +366,7 @@ The operations are being designed in [`config-server-mutation-design.md`](config
 - **Which file paths a request may name.** "Any path the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file.
 - **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys (see §4.3) and reformat the file. The options are compared in the mutation design, [*Unknown keys and formatting*](config-server-mutation-design.md#unknown-keys-and-formatting) (D7).
 
-How these conventions might be implemented (auth, a config writer, a first mutation) is collected as an idea, not a plan, in `docs/future-ideas.md` §2.
+Implementing them is planned in the [roadmap](roadmap.md#7-configuration-editing-api), feature 7. Proposals for auth, a config writer and a first mutation are in `docs/future-ideas.md` §2. None of this is part of the contract until the operations are specified here.
 
 ## 6. Routes outside `/api`
 

@@ -1,5 +1,5 @@
-import type { ConfigResult } from '../types/api/generated/ConfigResult.ts'
-import type { ApiError } from '../types/api/generated/ApiError.ts'
+import type { ConfigResult } from '@generated/ConfigResult.ts'
+import type { ApiError } from '@generated/ApiError.ts'
 
 /**
 `GET /api/config?project=<id>`: the `depend.json` of the project with this

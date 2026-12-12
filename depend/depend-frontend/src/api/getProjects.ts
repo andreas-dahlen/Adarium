@@ -1,6 +1,6 @@
-import type { ApiError } from '../types/api/generated/ApiError.ts'
-import type { ProjectList } from '../types/api/generated/ProjectList.ts'
-import type { ProjectSummary } from '../types/api/generated/ProjectSummary.ts'
+import type { ApiError } from '@generated/ApiError.ts'
+import type { ProjectList } from '@generated/ProjectList.ts'
+import type { ProjectSummary } from '@generated/ProjectSummary.ts'
 
 /**
 `GET /api/projects`: the projects the backend discovered under `--root`, as a

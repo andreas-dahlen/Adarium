@@ -1,6 +1,6 @@
 # depend-frontend
 
-`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects under the server's `--root` (`src/pages/AllProjects.tsx`) and shows a project's file tree with its imports drawn over it, each marked by its violation status (`src/pages/Project.tsx`). Folders collapse, and the imports of a collapsed folder are drawn to the folder. It has clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`. It is planned to become a workspace for understanding and editing a project's architecture: see the [plan](docs/architecture-editor-plan.md).
+`depend-frontend` is the web app that `depend config-server` serves: a single-page app built with Solid 2.0 and Vite. Its only connection to the backend is the JSON API under `/api`. Today it lists the projects under the server's `--root` (`src/pages/AllProjects.tsx`) and shows a project's file tree with its imports drawn over it, each marked by its violation status (`src/pages/Project.tsx`, drawn by `src/workspace/`). Folders collapse, and the imports of a collapsed folder are drawn to the folder. It has clients for `GET /api/projects`, `GET /api/analysis` and `GET /api/config`. It is planned to become a workspace for understanding and editing a project's architecture: see the [plan](docs/architecture-editor-plan.md).
 
 The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies here too, in particular *Contracts are explicit* and *Inconsistencies go to the user*. This file adds what is specific to the frontend.
 
@@ -13,9 +13,10 @@ The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies 
 | [`README.md`](README.md) | The package scripts | When a script's behaviour matters |
 | [`../docs/architecture.md`, *Build and packaging*](../docs/architecture.md#build-and-packaging) | How the build reaches `config-server`, the distribution and the extension | Before changing the build settings in `vite.config.ts` |
 | [`../docs/config-server-mutation-design.md`](../docs/config-server-mutation-design.md) | The design for editing `depend.json`. A working document under discussion, not approved | When working toward editing |
-| [`../docs/future-ideas.md`](../docs/future-ideas.md#2-editing-dependjson-from-the-frontend) | Ideas only: the auth token the frontend will have to send, editing, `base: '/'` | When a task touches one of them |
+| [`../docs/future-ideas.md`](../docs/future-ideas.md#2-editing-dependjson-from-the-frontend) | Ideas, and undecided proposals for planned work: the auth token the frontend will have to send (planned as root roadmap 7.b), editing, `base: '/'` | When a task touches one of them |
 | [`docs/architecture-editor-plan.md`](docs/architecture-editor-plan.md) | Working document: what the architecture editor should become, its concepts and the design options for each part | Before designing a feature of the workspace |
-| [`docs/architecture-editor-roadmap.md`](docs/architecture-editor-roadmap.md) | Working document: the order of work for the plan, what each step depends on, and when each open question is decided | When choosing what to work on next, or before starting a step |
+| [`docs/architecture-editor-roadmap.md`](docs/architecture-editor-roadmap.md) | Working document: the order of the frontend's implementation work for the plan, what each step depends on, and when each open question is decided. Backend and API work, which some steps need, is in depend's root roadmap, [`../docs/roadmap.md`](../docs/roadmap.md) | When choosing what to work on next, or before starting a step |
+| [`docs/reference/folderStyle.module.css`](docs/reference/folderStyle.module.css) | Reference only, unused on purpose: an earlier design for showing a project as a conventional indented folder tree. Its header says what it expects and what is missing | When designing an alternative tree view |
 | [`react-to-solid.md`](react-to-solid.md) | An orientation for people coming from React: Solid's model, React → Solid translations, and state outside components. The cheatsheet wins where they differ | When new to Solid |
 | Skills `solid-2.0`, `solid-2.0-cheatsheet`, `reactivity-diagnostics` | The Solid 2.0 API, which differs from Solid 1.x and React | Before writing or reviewing components; when a diagnostic reports a `[CODE]` |
 
@@ -28,7 +29,7 @@ The frontend is part of depend, so depend's [`CLAUDE.md`](../CLAUDE.md) applies 
 
 If the UI needs domain information that the API doesn't expose, extend the API ([*Adding an API endpoint*](../docs/architecture.md#adding-an-api-endpoint), with a contract update). Don't reimplement the domain logic in the frontend. For example, a view that wants to know which declaration placed a file in a namespace has to get that from the API, not by matching `depend.json`'s patterns itself.
 
-**API types are generated; never edit them.** The types in `src/types/api/generated/` are generated from the backend's response types by `cargo test` ([the contract's *TypeScript types*](../docs/config-server-api.md#3-typescript-types)). Never edit them by hand: change the Rust type, run `cargo test` from `depend/` to regenerate them, then `pnpm run type` here. Import them from `generated/` directly. The contract still wins on what the fields mean: if a generated type, the contract and the server's behaviour disagree, report it rather than choosing one.
+**API types are generated; never edit them.** The types in `src/types/api/generated/` are generated from the backend's response types by `cargo test` ([the contract's *TypeScript types*](../docs/config-server-api.md#3-typescript-types)). Never edit them by hand: change the Rust type, run `cargo test` from `depend/` to regenerate them, then `pnpm run type` here. Import them from `generated/` directly, as `@generated/<Type>.ts`. The contract still wins on what the fields mean: if a generated type, the contract and the server's behaviour disagree, report it rather than choosing one.
 
 **One client function per endpoint**, in `src/api/<functionName>.ts`, following `getProjects.ts` and `getConfig.ts`. A client:
 
@@ -37,6 +38,31 @@ If the UI needs domain information that the API doesn't expose, extend the API (
 - for a per-project endpoint, resolves with `status: 'ok' | 'failed'`. A broken `depend.json` is a state of the project to show the user, not a failed request.
 
 Treat ids as opaque: compare them and pass them back, and show `name` to the user.
+
+**Aliases mark the boundaries between areas.** Each top-level area of `src/` that another area imports has one alias: `@api`, `@generated` (the generated API types), `@stores` and `@workspace`.
+
+- An import into another area uses that area's alias, never a path like `../../types/…`.
+- An import within an area stays relative: the same folder, or a folder reaching down into its own subfolders.
+- An alias names an area, never a folder inside one. Don't add aliases for individual folders.
+- Aliases are defined in two places (critical reminder 3).
+- depend analyses only relative imports, so its analysis of this frontend doesn't see aliased ones ([`design.md`, *Analysed Imports*](../docs/design.md#analysed-imports)).
+
+**The project view is a composition over layers.** It lives in `src/workspace/`:
+
+- `FileTree.tsx` is the composition. It derives each layer's data from the analysis and the stores, renders the tree that every layer draws on, and places the layers on it. It is the only module imported from outside `src/workspace/`.
+- Each layer has a folder that keeps its derivation, its filter for the visibility switches, its geometry and its rendering together:
+  - `filesystem/` holds the collapse model, the tree's wires and what a collapsed folder shows;
+  - `imports/` holds the import connectors.
+
+  A new layer, such as membership, gets a folder of its own beside them.
+- The shared modules are `dependencyStatus.ts`, the status vocabulary, and `layout/`, the drawing infrastructure (`observeLayout`, `measureBox`).
+- **The dependency rule:**
+  - The composition may import any layer and the shared modules.
+  - A layer imports only its own folder, the shared modules and generated types, never another layer or the composition.
+  - The shared modules import no layer and not the composition.
+  - When a second layer needs something a layer has, move it into a shared module rather than importing it across.
+  - Tests may combine layers to build their inputs.
+- Within `src/workspace/`, imports are relative inside a folder and from `FileTree.tsx` down into its layers. A layer reaches the shared modules through `@workspace/…`.
 
 **Solid 2.0, not Solid 1.x or React.** Read the `solid-2.0` skill before writing a component, and check unfamiliar names against `node_modules/solid-js/CHEATSHEET.md`. Async data is an async `createMemo` under `<Loading>` and `<Errored>`, as `ProjectList` in `src/pages/AllProjects.tsx` does it.
 
@@ -65,7 +91,12 @@ From `depend-frontend/`:
 
 - `pnpm run type` type-checks.
 - `pnpm run oxlint` and `pnpm run eslint` lint. Their configuration comes from the workspace's `lint` package.
-- `pnpm exec vitest run` runs the tests once (`pnpm run test` watches). They run in Vitest's Node environment with the Vite configuration, and need no configuration of their own. Pure derivations, such as those in `src/nodeDisplay/`, have a colocated `*.test.ts`; add or update one next to the behaviour you change. `src/nodeDisplay/analysisFixture.ts` builds small analyses for them.
+- `pnpm exec vitest run` runs the tests once (`pnpm run test` watches). They run in Vitest's Node environment with the Vite configuration, and need no configuration of their own. When you change a behaviour, add or update its test.
+  - **Where tests live.** Tests are in `src/test/`, which mirrors `src/`. For example, the test of `src/workspace/imports/dependencyConnectors.ts` is `src/test/workspace/imports/dependencyConnectors.test.ts`.
+  - **How they import.** A test imports what it tests through that area's alias (`@workspace/…`), and its fixtures through `@test/…`, so no import depends on how deep the test sits.
+  - **Support files** with no counterpart in `src/` sit at the root of `src/test/`: `analysisFixture.ts` builds small analyses, and `shownStatusesFixture.ts` provides switch settings.
+  - **Move a test with its subject.** When a module moves or is renamed, move its test the same way. Nothing fails when the two drift apart, because a test finds its subject by import, not by location.
+  - **No configuration needed.** `pnpm run type` type-checks the tests, because `tsconfig.app.json` includes all of `src/`. Vitest finds them through its default include. The shared lint configuration already treats `src/test/` as test code.
 - `pnpm run build` type-checks and builds the production bundle into `../staging/`.
 - Not usable yet: `pnpm run lint` also runs Stylelint, which fails because no Stylelint configuration exists.
 

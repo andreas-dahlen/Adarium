@@ -1,6 +1,6 @@
 # Future ideas
 
-**Status: exploratory.** Nothing in this document is approved, specified or implemented. Ideas here may or may not happen. Current behaviour is defined by `docs/design.md`, the API contract (`docs/config-server-api.md`) and the code. An idea here becomes work only after its investigation is done and a decision is recorded elsewhere.
+**Status: exploratory.** Nothing in this document is approved, specified or implemented. Ideas here may or may not happen. Current behaviour is defined by `docs/design.md`, the API contract (`docs/config-server-api.md`) and the code. An idea here becomes planned work only when it is chosen for implementation and added to the [roadmap](roadmap.md) as a ticket; its entry here then goes, or links to the ticket.
 
 Where an idea builds on something already decided, it links to the decision instead of restating it, and labels it as decided.
 
@@ -81,7 +81,7 @@ Folder memberships on `/api/analysis` use today's semantics (`docs/design.md`, *
 
 ## 2. Editing `depend.json` from the frontend
 
-Today the frontend can only read a project's configuration (`GET /api/config`). This section collects how editing could be built. It is a map of proposals and the decisions each needs, not a plan.
+Today the frontend can only read a project's configuration (`GET /api/config`). Editing is planned work: the backend's write path is the [roadmap](roadmap.md#7-configuration-editing-api)'s feature 7, and editing in the workspace is step 8 of the frontend's [working roadmap](../depend-frontend/docs/architecture-editor-roadmap.md). This section keeps proposals for building it. They are not decided, and the roadmap's tickets link to the ones they would use.
 
 **Already decided, and not repeated here** (`docs/config-server-api.md` §5):
 - mutations are operations that express intent, not rewritten files ("Why operations, not whole files");
@@ -90,7 +90,7 @@ Today the frontend can only read a project's configuration (`GET /api/config`). 
 
 **Also decided:** no endpoint may write until a per-launch token and a `Host` check exist (`src/api/api_router.rs`, contract §5). How they are built is proposed in §2.1.
 
-**Owned elsewhere:** the design of the operations, and the open questions about unknown keys, formatting, concurrency and validity, are in [`config-server-mutation-design.md`](config-server-mutation-design.md), a design under discussion. Which operations the first version includes is its decision D11. The order of work is in the frontend's [working roadmap](../depend-frontend/docs/architecture-editor-roadmap.md). This section keeps only the proposals.
+**Owned elsewhere:** the design of the operations, and the open questions about unknown keys, formatting, concurrency and validity, are in [`config-server-mutation-design.md`](config-server-mutation-design.md), a design under discussion. Which operations the first version includes is its decision D11. The order of work is in the [roadmap](roadmap.md#7-configuration-editing-api) for the backend, and in the frontend's [working roadmap](../depend-frontend/docs/architecture-editor-roadmap.md) for the editing UI. This section keeps only the proposals.
 
 **Cost to keep in mind:** in this flow the frontend re-fetches `GET /api/analysis` after each change, and the backend analyses the whole project on every request. That is probably acceptable; measure it once a tree view exists.
 
@@ -183,5 +183,7 @@ Superseded by [`config-server-mutation-design.md`](config-server-mutation-design
 |---|---|
 | SVG export of the dependency graph from the frontend | Replaces the removed `build-graphviz` command. The frontend would render the graph from `GET /api/analysis`, so the CLI no longer needs Graphviz's `dot`. |
 | Vite `base: '/'` | It would fix deep-link asset URLs, a known limitation of the frontend routes (`docs/config-server-api.md` §6). Harmless while the frontend has no client-side routes. |
+| Retiring or internalising `config-server` | Once the `depend config` workflow is complete, `config-server` might become an internal entry point, or give way to a mode of `config` that doesn't open a browser. Its callers today are `just dev-api` and the integration tests (`tests/config_server.rs`), and an extension that starts the server (next row) would be another. Its readiness line is a contract (`docs/design.md`, *Commands › config-server*). It isn't part of the project-discovery work ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)), which keeps the command. |
 | The VS Code extension starting `config-server` | The extension ships the frontend but doesn't start the server. It would spawn `config-server` (never `config`), read the readiness line, open or embed the URL, and stop the process with SIGTERM. |
+| Resolving TypeScript path aliases and bundler aliases | Today an aliased specifier such as `@workspace/FileTree.tsx` is treated as a bare specifier and left out of the graph: a known limitation (`docs/design.md`, *Analysed Imports*). The skip happens in `resolve_dependencies_for_file` (`src/dependencies/resolve_dependencies.rs`), which passes on only specifiers that start with `.`. Support would resolve aliased specifiers to project files the way the project's own tooling does, for example from `compilerOptions.paths`. Aliased imports would then become edges, classified, checked and reported like relative ones. Open questions include which configuration to read (several `tsconfig` files, `extends`, project references), what to do with aliases defined only in JavaScript configuration such as `vite.config.ts`, and how aliased imports fit the specifier policy and scope warnings. `depend-frontend` uses aliases, so its own analysis would be a first consumer. |
 | The LSP reloading `depend.json` | Today a configuration change takes effect only after the language server restarts (`docs/design.md`, *Commands › lsp*). Watching `depend.json` would fix that. The fix belongs in the LSP, not the API. |

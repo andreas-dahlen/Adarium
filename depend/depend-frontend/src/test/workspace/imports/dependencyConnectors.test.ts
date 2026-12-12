@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { analysisOf, edgesOf, nodesOf } from './analysisFixture.ts'
-import { dependencyConnectors } from './dependencyConnectors.ts'
-import { visibleRepresentatives } from './visibleRepresentatives.ts'
+import { analysisOf, edgesOf, nodesOf } from '@test/analysisFixture.ts'
+import { dependencyConnectors } from '@workspace/imports/dependencyConnectors.ts'
+import { visibleRepresentatives } from '@workspace/filesystem/visibleRepresentatives.ts'
 
 const nodes = nodesOf(['a.ts', 'b.ts', 'c.ts'])
 

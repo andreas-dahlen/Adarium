@@ -44,7 +44,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@api': fromRoot('src/api'),
-      '@app': fromRoot('src/app'),
+      '@generated': fromRoot('src/types/api/generated'),
+      '@stores': fromRoot('src/stores'),
+      '@workspace': fromRoot('src/workspace'),
+      '@test': fromRoot('src/test'),
     }
   }
 })

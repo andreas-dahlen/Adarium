@@ -1,8 +1,8 @@
-import type { Analysis } from '../types/api/generated/Analysis.ts'
-import type { DependencyEdge } from '../types/api/generated/DependencyEdge.ts'
-import type { NamespaceMembership } from '../types/api/generated/NamespaceMembership.ts'
-import type { TreeNode } from '../types/api/generated/TreeNode.ts'
-import type { Violation } from '../types/api/generated/Violation.ts'
+import type { Analysis } from '@generated/Analysis.ts'
+import type { DependencyEdge } from '@generated/DependencyEdge.ts'
+import type { NamespaceMembership } from '@generated/NamespaceMembership.ts'
+import type { TreeNode } from '@generated/TreeNode.ts'
+import type { Violation } from '@generated/Violation.ts'
 
 /*
 Builders for small analyses in the tests of the pure derivations. Only the

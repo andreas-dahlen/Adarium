@@ -2,6 +2,8 @@
 
 This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/config-server-api.md`. How the code is organised is in `docs/architecture.md`.
 
+Behaviour that has been agreed but isn't built yet is marked **Planned**, with a link to the ticket in the [roadmap](roadmap.md) that delivers it. Everything else describes what `depend` does today.
+
 ## Principles
 
 | Principle | Behaviour |
@@ -129,6 +131,13 @@ Only static `import` and `export … from` statements are recognised; CommonJS `
 
 Only relative specifiers (those starting with `.`) are analysed. Package (bare) imports are ignored: they are not edges, and they produce no violation or warning.
 
+**Known limitation: path aliases.** depend doesn't read TypeScript path aliases (`compilerOptions.paths` in `tsconfig.json`) or a bundler's aliases (such as Vite's `resolve.alias`). Because an aliased specifier doesn't start with `.`, it is treated as a bare specifier and ignored like a package import. That happens even when it names a file inside the project. Such an import is not an edge: it is never classified into namespaces, and it produces no violation, scope warning or specifier warning. For example, in `src/pages/Project.tsx`:
+
+- `import { FileTree } from '@workspace/FileTree.tsx'` is ignored.
+- `import { FileTree } from '../workspace/FileTree.tsx'`, the same import written relatively, is an edge and is checked against the rules.
+
+This is a gap in the analysis, not a statement that aliased imports are external dependencies. A project that uses aliases is analysed only through its relative imports, so a rule that an aliased import breaks isn't reported. Supporting aliases is an idea, not planned work ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#3-smaller-ideas)).
+
 ### Resolution
 
 Relative specifiers resolve to source files in these ways:
@@ -192,6 +201,8 @@ A directory containing a `depend.json` file is a project. Discovery finds every 
 A nested project owns its entire subtree. An enclosing project does not traverse into a nested project's directory, and none of the files beneath it are classified or evaluated with the enclosing project's configuration.
 
 Imports that resolve into a nested project are not analysed by the enclosing project, in the same way as imports that resolve outside the project root. Likewise, imports from a nested project into its enclosing project resolve outside the nested root and are not analysed. Both are reported as scope warnings.
+
+**Planned** ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)): `analyze-rules`, `config` and `config-server` will also search upward. They will start from their directory (`--root`, by default the current directory) and find the nearest directory at or above it that contains a `depend.json`, then work from that project. If there is none up to the filesystem root, they will fail with a clear error rather than discover projects below. The boundaries described above don't change. `init` and `lsp` keep their current behaviour.
 
 ## Scope Diagnostics
 
@@ -319,6 +330,22 @@ Errors common to every command:
 | Invalid arguments (an unknown command or flag, a missing or invalid flag value, a `--root` that doesn't exist) | `Invalid arguments: …` | `2` |
 | Any other failure that stops the command | `Application failed: …` | `2` |
 
+**Configuration errors.** A project's `depend.json` can fail at two different moments:
+
+- **When the file is loaded:** invalid JSON, a missing required field, or an unknown `specifierPolicy`.
+- **During analysis:** an invalid glob pattern, which fails only when the patterns are compiled.
+
+Each interface reports a failure where it meets it, so the same problem is classified differently:
+
+| Failure | `analyze-rules` | `lsp` | `config-server` API |
+|---|---|---|---|
+| When loading | The project's analysis fails: `Failed to analyze project …` is logged as an error, exit `1` | `Depend configuration error: …` at startup; the project then gets no diagnostics | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
+| During analysis | The same as when loading | `Depend analysis error in <root>: …` after the startup analysis | `GET /api/config` succeeds; `GET /api/analysis` reports `failed` |
+
+Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is [roadmap ticket 6.a](roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
+
+**Planned** ([roadmap, feature 3](roadmap.md#3-cli-argument-handling-and-help)): `depend --help`, help for each command (`depend <command> --help`) and `depend --version`. The rules for stray arguments, flags placed before the command and flags a command doesn't use are still to be decided ([roadmap, 3.c](roadmap.md#3c-predictable-argument-parsing)).
+
 ### `analyze-rules`
 
 Discovers every project under `--root` (see *Project Boundaries*), analyses each one, and prints the diagnostics (see *Diagnostics Output*).
@@ -326,9 +353,13 @@ Discovers every project under `--root` (see *Project Boundaries*), analyses each
 - Exit `1` when there is at least one rule violation, or when the analysis of any project failed (for example because its `depend.json` is invalid; the failure is logged as an error).
 - Exit `0` otherwise. Warnings never affect the exit code.
 
+**Planned** ([roadmap, 4.c](roadmap.md#4c-analyze-rules-from-a-subdirectory)): run from a directory inside a project, `analyze-rules` will use the configuration of the project that owns that directory, meaning the nearest `depend.json` at or above it, the directory itself included. It will report only the findings that belong to that directory and its descendants. Imports are still resolved and judged against the owning project as a whole, and nested projects keep their boundaries. Projects nested below the directory are still analysed, as today, each with its own configuration, and also report only within the directory. When no `depend.json` exists at or above the directory, the command fails with a clear error instead of discovering projects below it. A directory that holds several projects but no `depend.json` of its own, such as a monorepo root, can then no longer be analysed in one run from there.
+
 ### `init`
 
 Writes a starting `depend.json` at `--root`: see *Initialisation*, including its exit codes. The LSP and the editor extension don't use it.
+
+**Planned** ([roadmap, 4.d](roadmap.md#4d-init-mentions-an-enclosing-project)): `init` may also say when the directory is inside an existing project. It will still initialise exactly the directory it is given, nested inside an existing project if that is where it is, and will never overwrite a `depend.json`.
 
 ### `lsp`
 
@@ -339,7 +370,7 @@ Runs the language server over stdio, for an editor. stdout carries only the JSON
 - When a document is opened or saved, it analyses that document's text as the editor sends it, not the file on disk. A document opened through a symlink is analysed as its real file, the one the CLI analyses (see *Analysed Imports*): its real path decides its project, its namespaces and how its imports resolve, and its diagnostics are published to the document the editor opened. A path that cannot be resolved, for example because the file is no longer on disk, is used as it is. A document belongs to the one project that owns its path (see *Project Boundaries*). An excluded document gets no diagnostics. If a document's analysis fails, it gets no new diagnostics and the failure is only logged: the cause is its project's configuration, which was already reported at startup.
 - Diagnostics are described under *Diagnostics Output*.
 - **Known limitation:** each `depend.json` is read only at startup. A changed configuration takes effect only after the language server restarts.
-- **Known inconsistency:** at startup each `depend.json` is read twice: once at initialisation, where the copy used for later document analyses is kept, and again inside the startup analysis of every project. If the file changes between the two reads, the startup diagnostics and the later document analyses use different configurations, and a configuration error can be reported for one and not the other. The intended behaviour is one startup snapshot per project, used by both.
+- **Known inconsistency:** at startup each `depend.json` is read twice: once at initialisation, where the copy used for later document analyses is kept, and again inside the startup analysis of every project. If the file changes between the two reads, the startup diagnostics and the later document analyses use different configurations, and a configuration error can be reported for one and not the other. The intended behaviour is one startup snapshot per project, used by both. Fixing it is [roadmap ticket 1.c](roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
 ### `config-server`
 
@@ -348,6 +379,8 @@ depend config-server [--root <dir>] [--exclude <name>]... [--port <0-65535>] [--
 ```
 
 Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. `--root` and `--exclude` define which projects the API discovers. The HTTP routes are specified in `docs/config-server-api.md`: `/api` in §1–§5, everything else in §6.
+
+**Planned** ([roadmap, 4.e](roadmap.md#4e-config-and-config-server-find-their-root-upward)): the root the API discovers projects from will be the directory of the nearest `depend.json` at or above `--root` (by default the current directory), so that `config` works from any subdirectory of a project. Every project beneath that root will be listed, as today, not only those under the starting directory. When there is no `depend.json` at or above `--root`, the server will fail to start with a clear error. `config` is the same server and behaves the same.
 
 - **Address:** it binds `127.0.0.1` only; this is not configurable.
 - **Port:** `--port` defaults to `0`, which lets the operating system pick a free port, so several instances never collide. An explicit port is bound exactly.

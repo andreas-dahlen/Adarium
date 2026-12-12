@@ -1,5 +1,5 @@
-import type { AnalysisResult } from '../types/api/generated/AnalysisResult.ts'
-import type { ApiError } from '../types/api/generated/ApiError.ts'
+import type { AnalysisResult } from '@generated/AnalysisResult.ts'
+import type { ApiError } from '@generated/ApiError.ts'
 
 /**
 `GET /api/analysis?project=<id>`: the analysis of the project with this id

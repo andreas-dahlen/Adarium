@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { nodesOf } from './analysisFixture.ts'
-import { visibleRepresentatives } from './visibleRepresentatives.ts'
+import { nodesOf } from '@test/analysisFixture.ts'
+import { visibleRepresentatives } from '@workspace/filesystem/visibleRepresentatives.ts'
 
 const nodes = nodesOf([
   'src/index.ts',

@@ -1,7 +1,9 @@
 import { createProjection, createSignal, createUniqueId, For, Show } from 'solid-js'
-import type { DependencyConnector, DependencyStatus } from './dependencyConnectors.ts'
-import { type Box, type ConnectorGeometry, routeDependencies } from './routeDependencies.ts'
-import { observeLayout } from './observeLayout.ts'
+import type { DependencyConnector } from './dependencyConnectors.ts'
+import type { DependencyStatus } from '@workspace/dependencyStatus.ts'
+import { type ConnectorGeometry, routeDependencies } from './routeDependencies.ts'
+import { type Box, measureBox } from '@workspace/layout/measureBox.ts'
+import { observeLayout } from '@workspace/layout/observeLayout.ts'
 import css from './DependencyLayer.module.css'
 
 /*
@@ -11,7 +13,8 @@ The layer is an absolutely positioned SVG inside the tree's container, so it
 shares the tree's coordinates. It finds the boxes to connect by their
 `data-node-id` attribute (a node id), measures them, and routes the
 connectors with `routeDependencies`. It shares nothing with the filesystem
-connectors but the redraw lifecycle (`observeLayout`). A connector's ends are
+connectors but the redraw lifecycle (`observeLayout`) and the way a box is
+measured (`measureBox`). A connector's ends are
 the visible nodes its imports were lifted to: files, or collapsed folders.
 Which nodes those are is decided in `dependencyConnectors`, never here.
 
@@ -156,14 +159,10 @@ function measureBoxes(svg: SVGSVGElement, wanted: ReadonlySet<string>): Map<stri
   for (const element of container.querySelectorAll<HTMLElement>('[data-node-id]')) {
     const id = element.dataset.nodeId
     if (id === undefined || !wanted.has(id)) continue
-    const rect = element.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) continue
-    boxes.set(id, {
-      left: rect.left - origin.left,
-      right: rect.right - origin.left,
-      top: rect.top - origin.top,
-      bottom: rect.bottom - origin.top,
-    })
+    const box = measureBox(element, origin)
+    // No width and no height: not laid out.
+    if (box.right === box.left && box.bottom === box.top) continue
+    boxes.set(id, box)
   }
   return boxes
 }

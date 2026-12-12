@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { analysisOf, edgesOf, nodesOf } from './analysisFixture.ts'
-import { dependencyConnectors } from './dependencyConnectors.ts'
-import type { FolderIndicators } from './collapsedFolderIndicators.ts'
-import { type ShownStatuses, shownConnectors, shownFolderIndicators } from './shownStatuses.ts'
-import { visibleRepresentatives } from './visibleRepresentatives.ts'
-
-const ALL: ShownStatuses = { allowed: true, unclassified: true, disallowed: true }
-const without = (...hidden: Array<keyof ShownStatuses>): ShownStatuses =>
-  ({ ...ALL, ...Object.fromEntries(hidden.map(status => [status, false])) })
+import { analysisOf, edgesOf, nodesOf } from '@test/analysisFixture.ts'
+import { dependencyConnectors } from '@workspace/imports/dependencyConnectors.ts'
+import { shownConnectors } from '@workspace/imports/shownConnectors.ts'
+import { ALL, without } from '@test/shownStatusesFixture.ts'
+import { visibleRepresentatives } from '@workspace/filesystem/visibleRepresentatives.ts'
 
 describe('shownConnectors', () => {
   // The plan's example (*Collapsible folders and scale*): with src/ui
@@ -88,59 +84,5 @@ describe('shownConnectors', () => {
     const shown = shownConnectors(full, without('disallowed'))
     expect(shown.map(c => [c.sourceId, c.status])).toEqual([['a.ts', 'allowed'], ['b.ts', 'unclassified']])
     expect(new Set(shown.map(c => c.key))).toEqual(new Set(full.map(c => c.key)))
-  })
-})
-
-describe('shownFolderIndicators', () => {
-  const both: FolderIndicators = {
-    violations: 3,
-    worstStatus: 'disallowed',
-    violationCounts: { disallowed: 1, unclassified: 2 },
-    unclassifiedFiles: 2,
-  }
-  const filesOnly: FolderIndicators = {
-    violations: 0,
-    worstStatus: undefined,
-    violationCounts: { disallowed: 0, unclassified: 0 },
-    unclassifiedFiles: 1,
-  }
-  const indicators = new Map([['src/ui', both], ['src/lib', filesOnly]])
-  const shownWith = (shown: ShownStatuses) => Object.fromEntries(shownFolderIndicators(indicators, shown))
-
-  it('combines both kinds of violation, with the worst status, when both are shown', () => {
-    expect(shownWith(ALL)).toEqual({ 'src/ui': both, 'src/lib': filesOnly })
-  })
-
-  it('counts only undefined-* records while disallowed imports are hidden', () => {
-    expect(shownWith(without('disallowed'))['src/ui']).toEqual({
-      violations: 2,
-      worstStatus: 'unclassified',
-      violationCounts: { disallowed: 0, unclassified: 2 },
-      unclassifiedFiles: 2,
-    })
-  })
-
-  it('counts only disallowed-import records, and no files with no namespace, while unclassified is hidden', () => {
-    expect(shownWith(without('unclassified'))).toEqual({
-      'src/ui': {
-        violations: 1,
-        worstStatus: 'disallowed',
-        violationCounts: { disallowed: 1, unclassified: 0 },
-        unclassifiedFiles: 0,
-      },
-    })
-  })
-
-  it('shows no violations or status when both kinds are hidden, and leaves out a folder with nothing left', () => {
-    expect(shownWith(without('disallowed', 'unclassified'))).toEqual({})
-  })
-
-  it('shows files with no namespace by the unclassified switch alone', () => {
-    expect(shownWith(without('disallowed'))['src/lib']).toEqual(filesOnly)
-    expect(shownWith(without('unclassified'))['src/lib']).toBeUndefined()
-  })
-
-  it('is unaffected by the allowed switch', () => {
-    expect(shownWith(without('allowed'))).toEqual(shownWith(ALL))
   })
 })

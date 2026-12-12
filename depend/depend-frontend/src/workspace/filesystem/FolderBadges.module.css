@@ -1,0 +1,44 @@
+/*
+A collapsed folder's counts (FolderBadges.tsx). Provisional, until the
+interaction design, like the rest of a collapsed folder's look
+(FileTree.module.css). The status colours (--unclassified, --disallowed) are
+defined on the tree (FileTree.module.css), which the badges lie in.
+*/
+
+.badges {
+  display: inline-flex;
+  gap: 0.3rem;
+  margin-inline-start: 0.4rem;
+  vertical-align: middle;
+}
+
+.badge {
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge[data-kind='violations'][data-status='unclassified'] {
+  background: var(--unclassified);
+  color: #000;
+}
+.badge[data-kind='violations'][data-status='disallowed'] {
+  background: var(--disallowed);
+  color: #fff;
+}
+/* A membership, not a diagnostic: outlined, not filled. */
+.badge[data-kind='unclassified'] {
+  border: 1px solid var(--unclassified);
+  color: var(--unclassified);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

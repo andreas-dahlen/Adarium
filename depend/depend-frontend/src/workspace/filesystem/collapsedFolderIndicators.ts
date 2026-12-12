@@ -1,6 +1,6 @@
-import type { Analysis } from '../types/api/generated/Analysis.ts'
-import type { DependencyEdge } from '../types/api/generated/DependencyEdge.ts'
-import { type DependencyStatus, dependencyStatus, worseStatus } from './dependencyConnectors.ts'
+import type { Analysis } from '@generated/Analysis.ts'
+import type { DependencyEdge } from '@generated/DependencyEdge.ts'
+import { type DependencyStatus, dependencyStatus, worseStatus } from '@workspace/dependencyStatus.ts'
 
 /*
 What a collapsed folder shows about the files it hides. Pure, and

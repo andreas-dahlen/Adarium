@@ -76,6 +76,8 @@ Each component has one responsibility, and the "must not" column matters as much
 
 A project is a directory that contains a `depend.json`, and one `--root` can hold many, nested inside each other. The CLI, the LSP and the API all find them through `project::discover_projects`. It uses `recurse`, a local crate at `~/dev/rust-libs/recurse`, to collect every `depend.json` under the root, and records each project's nested project roots. Read `recurse`'s source before changing how discovery works.
 
+Two changes are planned ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)). The first is an upward search, so that `analyze-rules`, `config` and `config-server` find the project containing the directory they run in. The second is reporting the directories discovery can't read: `recurse` skips them silently today, while the source walk logs a warning.
+
 There are two directory walkers, and they're separate on purpose because they answer different questions. Discovery asks "where are the projects?" and walks the whole root. The source walk (`dependencies/gather_paths.rs`) asks "which files belong to this one project?". It stops at the project's nested roots, because a nested project owns its subtree ([`design.md`, *Project Boundaries*](design.md#project-boundaries)). They share two behaviours, which must stay in step:
 
 - Neither follows symlinks.
@@ -147,6 +149,14 @@ The frontend's API types are generated from the response types, so the TypeScrip
 
 Rule evaluation is in `violations/find_violations.rs` ([`design.md`, *Rule Evaluation*](design.md#rule-evaluation)). The violation kind codes in `violations/describe_violation.rs` are also the API's `kind` values, so renaming one changes the API.
 
+`find_violations` decides each import's verdict and keeps only the failures. For an allowed import it stops at the first combination of a source namespace and a target namespace that a rule allows. So:
+
+- an import without a violation is allowed;
+- nothing records which rule or pair allowed it (the `permittedBy` capability in the [roadmap](roadmap.md#built-when-a-feature-needs-them));
+- nothing computes the full set of allowed pairs either ([roadmap 5.a](roadmap.md#5a-the-allowed-pairs-in-apianalysis)).
+
+A `Violation` carries both sides' memberships. `/api/analysis` doesn't repeat them, because they are the memberships of the edge's source and target nodes. `namespaces::resolve_namespaces` builds the memberships and the namespace edges from one map, and `/api/analysis` takes both from the same `ProjectReport`.
+
 ### Edges and resolution
 
 A relative import that resolves inside the project becomes an edge carrying `ResolvedTarget { path, form }`. `form` is `None` only when the resolution matches no `SpecifierForm`, for example because the resolver followed a symlink. A relative import that doesn't resolve becomes an edge with `target: None` (`DependencyEdge`), unless it's filtered out first: unresolved imports with a non-source extension are dropped, those that point lexically outside the root or into a nested project become scope warnings, and those that point into an excluded path are dropped (`dependencies/resolve_dependencies.rs`).
@@ -186,7 +196,7 @@ A directory can have a folder namespace, but only as presentation data for the f
 
 `depend-vscode` is ESM TypeScript, bundled by esbuild into one file (`dist/extension.js`, with `vscode` external). Because everything is bundled, packaging uses `--no-dependencies`. The split of work between the extension and the language server is a working rule in [`../CLAUDE.md`](../CLAUDE.md#extension-boundary).
 
-**Known issue: `.jsx` and `.tsx` files get no diagnostics on open or save.** The client's `documentSelector` (`depend-vscode/src/lsp/languageClient.ts`) lists only the language ids `javascript` and `typescript`, not `javascriptreact` and `typescriptreact`. VS Code therefore never sends those documents to the server. They get diagnostics from the startup analysis, which reads every source file from disk, but the diagnostics don't update as you edit and save. `design.md` treats `.jsx` and `.tsx` as source files ([*Analysed Imports*](design.md#analysed-imports)) and the language server analyses every opened or saved document ([*Commands › lsp*](design.md#lsp)).
+**Known issue: `.jsx` and `.tsx` files get no diagnostics on open or save.** The client's `documentSelector` (`depend-vscode/src/lsp/languageClient.ts`) lists only the language ids `javascript` and `typescript`, not `javascriptreact` and `typescriptreact`. VS Code therefore never sends those documents to the server. They get diagnostics from the startup analysis, which reads every source file from disk, but the diagnostics don't update as you edit and save. `design.md` treats `.jsx` and `.tsx` as source files ([*Analysed Imports*](design.md#analysed-imports)) and the language server analyses every opened or saved document ([*Commands › lsp*](design.md#lsp)). Fixing it is [roadmap ticket 1.a](roadmap.md#1a-the-extension-sends-jsx-and-tsx-documents).
 
 ## Build and packaging
 
@@ -213,7 +223,7 @@ Keep build logic out of the scripts and the Justfile. Use the recipes rather tha
 
 The pipeline is `install-extension → package-vscode → build-vscode → dist → build-frontend + build-release`. `build`, `dev-frontend` and `dev-api` are standalone.
 
-**The scripts.** Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They assemble their output in a temporary sibling directory and only then replace the previous output, so a failure while assembling leaves the previous output intact and touches nothing else. **Known issue:** the final replacement isn't atomic. It removes the old directory, then moves the new one into place (`rm -rf` then `mv`, at the end of `assemble-dist.sh` and `package-vscode.sh`), so if the move fails, the old output is already gone and the exit trap deletes the new one.
+**The scripts.** Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They assemble their output in a temporary sibling directory and only then replace the previous output, so a failure while assembling leaves the previous output intact and touches nothing else. **Known issue:** the final replacement isn't atomic. It removes the old directory, then moves the new one into place (`rm -rf` then `mv`, at the end of `assemble-dist.sh` and `package-vscode.sh`), so if the move fails, the old output is already gone and the exit trap deletes the new one. Fixing it is [roadmap ticket 1.b](roadmap.md#1b-atomic-final-replacement-in-the-packaging-scripts).
 
 **The distribution layout is the server's lookup.** `target/dist/<platform>/` mirrors `config-server`'s release frontend lookup (`<executable dir>/frontend/`). Change `assemble-dist.sh` and `config_server/resolve_frontend_dir.rs` together. `target/dist/` is inside Cargo's ignored `target/`.
 

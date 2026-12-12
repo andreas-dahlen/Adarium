@@ -1,4 +1,37 @@
 /*
+REFERENCE ONLY: NOT PART OF THE APP. Nothing imports this file, and it is
+kept unused on purpose.
+
+It is an earlier alternative for displaying a project as a conventional,
+indented folder tree, kept as a visual reference. The app draws the project
+as a responsive top-down tree instead (src/workspace/FileTree.tsx).
+
+The rules below are the original file, unchanged. They expect this markup:
+
+  ul.tree
+    li.node.root                        the root; other rows are li.node
+      details.folder[open]              a folder with children
+        summary.label[data-kind]        > span.name
+        ul.children                     > li.node …
+    li.node
+      span.label[data-kind]             a row without children > span.name
+
+  data-kind is file, folder or project.
+
+What is missing before it can be shown:
+- The markup. It was never committed: the original comment's "the nested
+  lists built by TreeNode.tsx" refers to a version of TreeNode.tsx that
+  isn't in the history.
+- The five icons it masks with, ../assets/tree-icons/{chevron, file, folder,
+  folder-open, project}.svg, which were never committed either. Imported as
+  it is, the file would fail the Vite build on those url()s.
+
+It relies on these global variables from src/index.css: --text, --text-h,
+--border, --accent, --accent-bg and --accent-border. The others it defines
+itself on .tree.
+*/
+
+/*
  * Draws the nested lists built by TreeNode.tsx as a file tree:
  *
  *   ▾ 📁 src

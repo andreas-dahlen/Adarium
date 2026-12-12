@@ -1,6 +1,7 @@
-import type { Analysis } from '../types/api/generated/Analysis.ts'
-import type { DependencyEdge } from '../types/api/generated/DependencyEdge.ts'
-import type { Violation } from '../types/api/generated/Violation.ts'
+import type { Analysis } from '@generated/Analysis.ts'
+import type { DependencyEdge } from '@generated/DependencyEdge.ts'
+import type { Violation } from '@generated/Violation.ts'
+import { compareSeverity, type DependencyStatus, dependencyStatus, worseStatus } from '@workspace/dependencyStatus.ts'
 
 /*
 What the dependency layer draws, derived from an analysis. Pure: no DOM, no
@@ -14,18 +15,8 @@ visible ends are presentation only; what it refers to is its file-to-file
 pairs, which collapsing never changes (plan, *Imports: pairs and groups*).
 
 An edge's status is read from the violation the backend attached to it, never
-worked out from the rules here (`docs/design.md`, *Rule Evaluation*): no
-violation means the import is allowed.
+worked out from the rules here (`dependencyStatus`).
 */
-
-/**
-- `allowed`: no violation.
-- `disallowed`: a `disallowed-import` violation. Both files are classified
-  and no rule allows the import.
-- `unclassified`: one of the `undefined-*` violations. A file has no
-  namespace, so the rules haven't decided the import.
-*/
-export type DependencyStatus = 'allowed' | 'unclassified' | 'disallowed'
 
 /** One import edge, with the violation the analysis reported for it. */
 export interface ConnectorEdge {
@@ -67,30 +58,6 @@ export interface DependencyConnector {
   /** The distinct file pairs of `edges`, in the order of their first edge.
   The connector's identity: what a selection of it would hold. */
   readonly pairs: readonly FilePair[]
-}
-
-const severity: Record<DependencyStatus, number> = {
-  allowed: 0,
-  unclassified: 1,
-  disallowed: 2,
-}
-
-/** The more severe of two statuses. */
-export function worseStatus(a: DependencyStatus, b: DependencyStatus): DependencyStatus {
-  return severity[b] > severity[a] ? b : a
-}
-
-/** The status the analysis gives an edge with this violation (or none). */
-export function dependencyStatus(violation: Violation | undefined): DependencyStatus {
-  if (!violation) return 'allowed'
-  switch (violation.kind) {
-    case 'disallowed-import':
-      return 'disallowed'
-    case 'undefined-both-namespaces':
-    case 'undefined-source-namespace':
-    case 'undefined-dependency-namespace':
-      return 'unclassified'
-  }
 }
 
 /**
@@ -171,7 +138,7 @@ export function connectorOf(
 /** Connectors in drawing order: by status, allowed first, so the more severe
 ones are drawn on top. Stable: equal statuses keep their order. */
 export function inDrawingOrder(connectors: readonly DependencyConnector[]): DependencyConnector[] {
-  return connectors.toSorted((a, b) => severity[a.status] - severity[b.status])
+  return connectors.toSorted((a, b) => compareSeverity(a.status, b.status))
 }
 
 /** NUL can't occur in a path, so no two pairs of ids share a key. */

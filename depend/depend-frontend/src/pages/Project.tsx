@@ -1,5 +1,5 @@
 import { createMemo, Errored, Loading, Show } from 'solid-js'
-import { getPage, toAllProjects } from '../stores/pageNavigation.ts'
+import { getPage, toAllProjects } from '@stores/pageNavigation.ts'
 import {
   projectWorkspace,
   setAllStatusesShown,
@@ -7,9 +7,9 @@ import {
   setShowDependencies,
   setShowDisallowed,
   setShowUnclassified,
-} from '../stores/projectWorkspace.ts'
-import { getAnalysis } from '../api/getAnalysis.ts'
-import { FileTree } from '../nodeDisplay/TreeNode.tsx'
+} from '@stores/projectWorkspace.ts'
+import { getAnalysis } from '@api/getAnalysis.ts'
+import { FileTree } from '@workspace/FileTree.tsx'
 
 export default function ProjectAnalysis() {
   const page = () => {

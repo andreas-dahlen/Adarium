@@ -12,7 +12,7 @@ Status:
 */
 
 /* The status colours (--allowed, --unclassified, --disallowed) are defined on
-   the tree (TreeNode.module.css), which this layer lies in, so that collapsed
+   the tree (FileTree.module.css), which this layer lies in, so that collapsed
    folders use the same ones. */
 .layer {
   position: absolute;

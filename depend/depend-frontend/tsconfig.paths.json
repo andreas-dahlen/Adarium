@@ -2,7 +2,10 @@
   "compilerOptions": {
     "paths": {
       "@api/*": [ "./src/api/*" ],
-      "@app/*": [ "./src/app/*" ]
+      "@generated/*": [ "./src/types/api/generated/*" ],
+      "@stores/*": [ "./src/stores/*" ],
+      "@workspace/*": [ "./src/workspace/*" ],
+      "@test/*": [ "./src/test/*" ]
     }
   }
 }

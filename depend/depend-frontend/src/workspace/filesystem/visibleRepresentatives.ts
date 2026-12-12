@@ -1,4 +1,4 @@
-import type { TreeNode } from '../types/api/generated/TreeNode.ts'
+import type { TreeNode } from '@generated/TreeNode.ts'
 
 /**
 For every node, the node that stands for it on screen: the node itself while

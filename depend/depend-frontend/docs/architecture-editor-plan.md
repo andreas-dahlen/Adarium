@@ -2,7 +2,7 @@
 
 **Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Revised once more when step 2d's spike tried a separate hit surface for connectors and recorded its finding, and again when the review adopted that approach (marked *Decided (step 2d)*, in [*Pointing at a connector*](#pointing-at-a-connector)). Revised later on 2026-12-10, when step 3's design review decided how folders collapse and how imports are lifted (marked *Decided (step 3)*, in [*Collapsible folders and scale*](#collapsible-folders-and-scale)). That design was implemented later the same day. Nothing in this plan beyond [Where things stand today](#where-things-stand-today), the step 2d spike and step 3 is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
 
-This plan keeps the vision, the concepts and the design rationale. The order of work is in the [working roadmap](architecture-editor-roadmap.md): which step comes next, what each step depends on, when it can start, and when each open question has to be decided (see [Order of work and open decisions](#order-of-work-and-open-decisions)).
+This plan keeps the vision, the concepts and the design rationale. The order of frontend work is in the [working roadmap](architecture-editor-roadmap.md), and backend and API work is in depend's root [roadmap](../../docs/roadmap.md). The working roadmap says which step comes next, what each step depends on, when it can start, and when each open question has to be decided (see [Order of work and open decisions](#order-of-work-and-open-decisions)).
 
 ## Why this plan exists
 
@@ -109,7 +109,7 @@ What the comparison shows:
 
 The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../../CLAUDE.md#working-rules), so that it applies to every surface, not only this plan.
 
-**What it means for step 4.** The allowed pairs' field (roadmap, [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)) adds a term to the API contract, so its name falls under this principle: it is chosen as a term of the whole application, not of the frontend. The comparison shows the names already used for that concept: a "rule" in `design.md`, an "allowed pair" in the mutation design and an "allowed relationship" in this plan. This decision doesn't choose between them. The name is decided with the field, and is a dependency of the field only. It blocks nothing else in step 4.
+**What it means for step 4.** The allowed pairs' field (root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis), needed by the roadmap's [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)) adds a term to the API contract, so its name falls under this principle: it is chosen as a term of the whole application, not of the frontend. The comparison shows the names already used for that concept: a "rule" in `design.md`, an "allowed pair" in the mutation design and an "allowed relationship" in this plan. This decision doesn't choose between them. The name is decided with the field, and is a dependency of the field only. It blocks nothing else in step 4.
 
 ## Where things stand today
 
@@ -118,16 +118,16 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 **The frontend:**
 
 - `pages/Project.tsx` loads `GET /api/analysis` only. Its view state lives per project in `stores/projectWorkspace.ts` (since step 2a, later on 2026-12-10): `showDependencies` (default on, behind a checkbox), since step 3 the collapsed folders' ids, and since 2026-12-11 three visibility switches (see [*The workspace: one page, several layers*](#the-workspace-one-page-several-layers)).
-- `nodeDisplay/TreeNode.tsx` renders the nodes as wrapping flex rows. Boxes show the node's name and kind, and carry `data-node-id`. The filesystem connectors are one SVG path under the boxes (`measureGroups`, `routeConnectors`). Since step 3, folders collapse; see [*Collapsible folders and scale*](#collapsible-folders-and-scale) for the pieces.
+- `workspace/FileTree.tsx` renders the nodes as wrapping flex rows. Boxes show the node's name and kind, and carry `data-node-id`. The filesystem connectors are one SVG path under the boxes: `measureGroups` measures the boxes, and `workspace/filesystem/routeConnectors.ts` routes the path. Since step 3, folders collapse; see [*Collapsible folders and scale*](#collapsible-folders-and-scale) for the pieces.
 - The import layer is a separate SVG above the boxes:
-  - `dependencyConnectors.ts` lifts resolved edges to their visible ends (since step 3), groups them by visible source and target, keeps the original edges and their file pairs, and reads each edge's status from its violation;
-  - `routeDependencies.ts` computes the curves from measured boxes;
-  - `DependencyLayer.tsx` renders them. Since step 2d, a separate, invisible hit surface takes the pointer. Its only behaviour is experimental hover feedback ([*Pointing at a connector*](#pointing-at-a-connector)).
-- `observeLayout.ts` is the shared redraw trigger.
+  - `workspace/imports/dependencyConnectors.ts` lifts resolved edges to their visible ends (since step 3), groups them by visible source and target, keeps the original edges and their file pairs, and reads each edge's status from its violation;
+  - `workspace/imports/routeDependencies.ts` computes the curves from measured boxes;
+  - `workspace/imports/DependencyLayer.tsx` renders them. Since step 2d, a separate, invisible hit surface takes the pointer. Its only behaviour is experimental hover feedback ([*Pointing at a connector*](#pointing-at-a-connector)).
+- `workspace/layout/observeLayout.ts` is the shared redraw trigger, and `workspace/layout/measureBox.ts` the shared way a box is measured.
 - Namespace data is in the analysis (each file's `namespaces: { file, folder }`, each folder's `namespace`) but **is not displayed**.
 - `api/getConfig.ts` exists but **nothing calls it**, so the frontend never sees the rules.
 
-**The backend**, in summary. The detailed findings, and what follows from them, are in the roadmap's [*What the backend investigation established*](architecture-editor-roadmap.md#what-the-backend-investigation-established).
+**The backend**, in summary. The detailed findings, and what follows from them, are in the mutation design's [*What the analysis tells a client today*](../../docs/config-server-mutation-design.md#what-the-analysis-tells-a-client-today). The roadmap's [*What the backend investigation established*](architecture-editor-roadmap.md#what-the-backend-investigation-established) says where the rest went.
 
 - Three read endpoints: `GET /api/projects`, `/api/analysis`, `/api/config` (`src/api/api_router.rs`).
 - **Nothing can write.** No endpoint may write until a per-launch token and a `Host` check exist.
@@ -188,7 +188,7 @@ The layer modes, focus and presets above are inputs to the roadmap's [interactio
 
 *Enable all* and *Disable all* set the three switches together; they are an action, not a fourth setting. The switches live in the project workspace store, like the rest of the per-project state.
 
-The derivations still derive everything: `dependencyConnectors`' output is unchanged, and `collapsedFolderIndicators` only gained counts by status (`violationCounts`). Then `nodeDisplay/shownStatuses.ts` filters their results just before drawing. A connector is filtered by its imports, not by its colour. Take the example in [*Collapsible folders and scale*](#collapsible-folders-and-scale): with *Allowed imports* off, the `src/ui → User.ts` connector stays, narrowed to Form's disallowed import; with *Disallowed imports* off, it stays as 3 allowed imports; it disappears only when both are off. A narrowed connector keeps its key and is rebuilt from its remaining imports by the same function as a full one (`connectorOf`), so its status, counts and pairs describe what is drawn. Nothing stores a selection yet; whether a selection should include imports that are hidden is the interaction design's question.
+The derivations still derive everything: `dependencyConnectors`' output is unchanged, and `collapsedFolderIndicators` only gained counts by status (`violationCounts`). Then `workspace/imports/shownConnectors.ts` and `workspace/filesystem/shownFolderIndicators.ts` filter their results just before drawing. A connector is filtered by its imports, not by its colour. Take the example in [*Collapsible folders and scale*](#collapsible-folders-and-scale): with *Allowed imports* off, the `src/ui → User.ts` connector stays, narrowed to Form's disallowed import; with *Disallowed imports* off, it stays as 3 allowed imports; it disappears only when both are off. A narrowed connector keeps its key and is rebuilt from its remaining imports by the same function as a full one (`connectorOf`), so its status, counts and pairs describe what is drawn. Nothing stores a selection yet; whether a selection should include imports that are hidden is the interaction design's question.
 
 These switches are not the import layer's modes above. Those, the presets and the final controls are still open.
 
@@ -215,7 +215,7 @@ These switches are not the import layer's modes above. Those, the presets and th
 **Left for later**, each recorded where it is decided:
 
 - pointer priority where a hit area covers a box, the visual priority of selection and hover over severity, the final hit tolerance, and keyboard and screen-reader access, all in the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions);
-- the backend's undocumented dropping of self-imports, in the roadmap's [*Documentation mismatches found*](architecture-editor-roadmap.md#documentation-mismatches-found).
+- the backend's undocumented dropping of self-imports, root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated).
 
 The finding that led to the decision follows. Its results and limitations stand as recorded.
 
@@ -240,7 +240,7 @@ The finding that led to the decision follows. Its results and limitations stand 
 
 - **The hit area covers boxes.** Within 6px of a curve, a box no longer gets the pointer. Today boxes have no handlers, so the only change is the cursor and where text selection can start. Once boxes are interactive, the interaction design has to decide who wins near a box, for example by trimming the hit path where it crosses its own ends' boxes.
 - **Ends are flat.** A hit stroke stops at the box border, so its area ends square there; the arrowhead lies on the path and is covered. Count labels sit on the curve and are covered too.
-- **Self-loops can't be tested on real data.** The backend never reports a self-import (a known mismatch with `design.md`, in the roadmap's [*Documentation mismatches found*](architecture-editor-roadmap.md#documentation-mismatches-found)), so a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
+- **Self-loops can't be tested on real data.** The backend never reports a self-import (a known mismatch with `design.md`, root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated)), so a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
 - **Keyboard and screen-reader access** were not attempted. The layer is still `aria-hidden`, and access is a question for the [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
 
 **Scale.** On the synthetic project with 1,600 connectors, the hit surface costs about 8–18ms more per layer mount (63ms without it) and roughly 5–25ms more main-thread time per resize; hit-testing itself is no slower. Two things showed up only at that size:
@@ -292,12 +292,12 @@ Grouped rules are a compact notation for a set of pairs: `{ "namespaces": ["ui",
 How relationships connect to imports in the workspace:
 
 - **First:** a selected relationship can highlight its members, which is a lookup on the analysis's memberships.
-- **Later:** showing *which imports a relationship permits* needs information about the permitting relationships (see [Insights](#insights-unused-and-redundant-permissions), and the roadmap's [*`permittedBy` and the consequences of a relationship*](architecture-editor-roadmap.md#permittedby-and-the-consequences-of-a-relationship)). Without it, the frontend would have to evaluate rules.
+- **Later:** showing *which imports a relationship permits* needs information about the permitting relationships (see [Insights](#insights-unused-and-redundant-permissions), and `permittedBy` among the root roadmap's [backend capabilities](../../docs/roadmap.md#built-when-a-feature-needs-them)). Without it, the frontend would have to evaluate rules.
 
 **Open:**
 
 - the lane's design and whether it is adopted;
-- the allowed pairs' field name, which follows the [vocabulary decision](#vocabulary), and how the field enters the contract (roadmap, [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)).
+- the allowed pairs' field name, which follows the [vocabulary decision](#vocabulary), and how the field enters the contract (root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis)).
 
 An interim expansion of raw rules in the frontend, before the backend provides the pairs, was considered and dropped. It would combine two loads of the file, and put a second definition of the rules beside `find_violations`. Those are the reasons above (roadmap, [*How this roadmap has changed*](architecture-editor-roadmap.md#how-this-roadmap-has-changed)).
 
@@ -362,13 +362,13 @@ So a folder's label is a poor guide to its contents in both directions.
   Statuses are read from violations as everywhere else, never evaluated.
 - **Visual treatment, provisional.** A collapsed folder gets an outline in the worst status among its violations, and shows the two counts separately. The final treatment belongs to the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
 
-**How it is implemented (step 3, later on 2026-12-10).** Each piece above is its own pure function with colocated Vitest tests, and the components only compose them:
+**How it is implemented (step 3, later on 2026-12-10).** Each piece above is its own pure function with Vitest tests (in `src/test/`, which mirrors `src/`), and the components only compose them:
 
 - `stores/projectWorkspace.ts` keeps `collapsedFolders`, a record of node ids, written by `setFolderCollapsed`.
-- `nodeDisplay/visibleRepresentatives.ts` maps each node to the node that stands for it.
-- `nodeDisplay/dependencyConnectors.ts` lifts through that map. A connector's `sourceId` and `targetId` are its visible ends, which `routeDependencies` draws unchanged; its `pairs` are the distinct file pairs in the order of their first edge, and its `counts` count edges by status.
-- `nodeDisplay/collapsedFolderIndicators.ts` gives each visible collapsed folder its violation records, their worst status, their counts by status (`violationCounts`, since the visibility switches) and its `unclassifiedFiles`.
-- `nodeDisplay/TreeNode.tsx` leaves a collapsed folder's subtree unrendered, and redraws the filesystem connectors when the collapsed set changes as well as when the tree resizes, because collapsing doesn't always change the tree's size.
+- `workspace/filesystem/visibleRepresentatives.ts` maps each node to the node that stands for it.
+- `workspace/imports/dependencyConnectors.ts` lifts through that map. A connector's `sourceId` and `targetId` are its visible ends, which `routeDependencies` draws unchanged; its `pairs` are the distinct file pairs in the order of their first edge, and its `counts` count edges by status.
+- `workspace/filesystem/collapsedFolderIndicators.ts` gives each visible collapsed folder its violation records, their worst status, their counts by status (`violationCounts`, since the visibility switches) and its `unclassifiedFiles`. `workspace/filesystem/FolderBadges.tsx` draws the two counts; the outline is the box's own style in `FileTree.module.css`.
+- `workspace/FileTree.tsx` leaves a collapsed folder's subtree unrendered, and redraws the filesystem connectors when the collapsed set changes as well as when the tree resizes, because collapsing doesn't always change the tree's size.
 
 Provisional, like the visual treatment: the control is a disclosure button inside the folder's box, not a click on the box, so the box stays free for selection. The button lies above the dependency layer, because a connector's hit stroke passing over it otherwise took its click; that was seen in headless Chromium on `depend-frontend`. It settles pointer priority for that one control only. Who takes the pointer over the rest of a box is still the interaction design's question ([*Pointing at a connector*](#pointing-at-a-connector)).
 - **Geometry and routing don't know about collapsing.** They receive connectors between nodes that have boxes, as they do today.
@@ -595,7 +595,7 @@ The model supports each answer. These are the questions it deliberately leaves o
 
 ## Order of work and open decisions
 
-This plan says what the workspace should be and why. It doesn't say in which order to build it. That is the [working roadmap](architecture-editor-roadmap.md)'s job: it turns this plan into numbered steps, says for each one what it depends on, what it can proceed without and what it delivers, and lists the capabilities (such as `permittedBy`, provenance and previews) that are built only when a feature first needs them.
+This plan says what the workspace should be and why. It doesn't say in which order to build it. For the frontend, that is the [working roadmap](architecture-editor-roadmap.md)'s job: it turns this plan into numbered steps, and says for each one what it depends on, what it can proceed without and what it delivers. The backend and API work the steps need, including the capabilities built only when a feature first needs them (such as `permittedBy`, provenance and previews), is in depend's root [roadmap](../../docs/roadmap.md).
 
 The roadmap also says when each question this plan leaves open has to be answered ([*Decisions to make later*](architecture-editor-roadmap.md#decisions-to-make-later)). The questions themselves, and their options, stay explained in the sections above.
 
