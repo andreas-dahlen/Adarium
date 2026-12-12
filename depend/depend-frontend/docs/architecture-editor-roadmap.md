@@ -59,7 +59,7 @@ Statements are marked by kind:
   - the separate loads of `/api/config` and `/api/analysis`, in the mutation design's [*Who else reads `depend.json`*](../../docs/config-server-mutation-design.md#who-else-reads-dependjson);
   - the validation split, in the contract's [`GET /api/config`](../../docs/config-server-api.md#43-get-apiconfigprojectid);
   - the shared pipeline, in `architecture.md`, [*One analysis, three front ends*](../../docs/architecture.md#one-analysis-three-front-ends);
-  - the LSP's double load, in `design.md`, [*lsp*](../../docs/design.md#lsp), and root roadmap [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
+  - the LSP's double load, since fixed by root roadmap [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project): the language server now keeps one snapshot ([`design.md`, *lsp*](../../docs/design.md#lsp)).
 
 The investigation's proposals became backend tickets in the root [roadmap](../../docs/roadmap.md): the allowed pairs (5.a), configuration states (6.a) and the editing API (feature 7).
 
@@ -75,6 +75,7 @@ The numbers give the recommended order. Where two steps can run at the same time
    2c  Vocabulary across surfaces                        done
    2d  Connector hit-surface spike (frontend)            done
 3. Collapsible folders (frontend)                        done
+   Self-loop removal (frontend cleanup)                  needs nothing; any time
    Workspace interactions (design)                       needs nothing; informed by 2b, 2d, 3
 4. Namespaces and allowed relationships
    ├─ membership display (frontend)                      needs 2a
@@ -131,6 +132,20 @@ The parts share context, not dependencies. 2b says what a selection holds and 2a
 ### Step 3: Make folders collapsible
 
 **Done (later on 2026-12-10).** Folders collapse and expand, imports are lifted to the nearest visible node and grouped into one connector per visible source and target, keeping their file pairs, and a collapsed folder shows its violations and its files with no namespace as two separate counts. The design and how it is implemented are in the plan's [*Collapsible folders and scale*](architecture-editor-plan.md#collapsible-folders-and-scale); the visual treatment and the collapse control are provisional, and their final form belongs to the [interaction design](#design-the-workspace-interactions).
+
+### Remove the self-loop
+
+**Track:** frontend cleanup. **Backend:** nothing. **Needs:** nothing, and it can be done at any time.
+
+Root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated) decided that self-imports stay dropped. `design.md` specifies it ([*Analysed Imports*](../../docs/design.md#analysed-imports)), and the contract guarantees that an edge's `targetId` is never its own `sourceId` ([*Invariants*](../../docs/config-server-api.md#invariants)). The workspace still has code and tests for drawing a file's self-import, a case the backend never produces. Remove:
+
+- in `src/workspace/imports/routeDependencies.ts`: `selfLoop`, its `LOOP_REACH` and `LOOP_INSET` constants, the `sourceId === targetId` branch in the router, and the self-import line of the header comment;
+- in `src/workspace/imports/dependencyConnectors.ts`: the doc comments that mention a visible file's self-import, on `targetId` and on `dependencyConnectors`;
+- in `src/test/workspace/imports/dependencyConnectors.test.ts`: the tests *keeps a self-import* and *keeps a visible file's self-import and leaves out a hidden one's*.
+
+To decide while doing it: whether the rule in `dependencyConnectors` becomes simply "a connector whose two visible ends are the same node is left out". Today it leaves out a collapsed folder's internal imports but keeps a file's self-import.
+
+Not affected: imports within a collapsed folder stay undrawn, and the namespace lane's arc for a namespace's pair with itself, which a rule can allow, is a different thing.
 
 ### Design the workspace interactions
 
@@ -285,7 +300,7 @@ A lane of namespace chips beside the tree, with relationships drawn as arcs ([pl
 - **Pulled in by:** experience with step 4's selection-first form.
 - **What to investigate then:**
   - the coordinate frame;
-  - a router for arcs and self-loops;
+  - a router for arcs, including a namespace's pair with itself;
   - scaling to many namespaces;
   - readability across the tree.
 - **Test against:** a freshly initialised project and a grouped one.
@@ -485,8 +500,6 @@ These are owned by the root roadmap's [*Built when a feature needs them*](../../
 These were found while writing this roadmap, and in a documentation audit on 2026-12-10, which corrected the rest. The remaining ones are backend matters, now owned by root roadmap tickets:
 
 - **Contract §5 versus node ids.** Contract §5 says a file in a request is a path, while the doc comment of `src/api/api_router.rs` says clients never send filesystem paths. This is root [7.e](../../docs/roadmap.md#7e-the-operation-api-and-the-operations-in-scope)'s open decision on node id or path.
-- **Self-imports.** The backend drops an import that resolves to its own file, but `design.md` doesn't say so. Meanwhile the frontend draws a self-loop (`selfLoop`) and the plan's selection model defines a self-import's pair `(a, a)`. This is root [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated), whose answer the frontend's self-loop depends on.
-- **The `handle_initialize` doc comment.** It says each `depend.json` is loaded once. This is fixed with the single snapshot, root [1.c](../../docs/roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
 ## Keeping this roadmap current
 

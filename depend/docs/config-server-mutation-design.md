@@ -100,7 +100,7 @@ Constraints that apply to any mutation endpoint:
 
 ### Who else reads `depend.json`
 
-**Fact (code/docs).** `GET /api/analysis` loads the config itself, inside `project::analyze_project_report`, independently of `GET /api/config`. Two responses the frontend combines can therefore come from two different versions of the file. The LSP reads each `depend.json` only at startup, twice: at initialisation (`lsp/initialize.rs`) and again in the startup analysis (`design.md`, *Commands › lsp*, which records this as a known inconsistency). Either way, an edit made through the API doesn't reach the editor's diagnostics until the language server restarts. That is an existing limitation, not something the API can fix.
+**Fact (code/docs).** `GET /api/analysis` loads the config itself, inside `project::analyze_project_report`, independently of `GET /api/config`. Two responses the frontend combines can therefore come from two different versions of the file. The LSP reads each `depend.json` once, at startup (`lsp/initialize.rs`), and keeps that snapshot for its startup analysis and every document analysis (`design.md`, *Commands › lsp*). So an edit made through the API doesn't reach the editor's diagnostics until the language server restarts. That is an existing limitation, not something the API can fix.
 
 **Fact (code).** Discovery never follows symlinks: `recurse` skips a symlinked `depend.json`, so it never makes a project (`rust-libs/recurse/src/lib.rs`, `load_node`). Every project's `depend.json` was a regular file when it was discovered.
 
@@ -437,7 +437,7 @@ Whether a response reports "nothing changed" is [D9](#5-open-decisions).
 - **Rules mean a set of pairs.** An import is allowed when any rule has a source namespace in `namespaces` and a target namespace in `allowImports` (`violations/find_violations.rs`). Order doesn't matter, duplicates add nothing, and grouping is a compact notation: `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` means the four pairs `ui → shared`, `ui → db`, `api → shared` and `api → db`.
 - **Both succeed without change** when the pair is already in the requested state. Neither refers to anything that could be missing, so neither is ever refused because a client is stale.
 - **Disallow removes exactly the named pair and no other.** Disallowing `ui → db` in the example keeps the other three pairs; in the file that means splitting the grouped rule. The splitting is [D7](#5-open-decisions).
-- A self-import (`ui → ui`) is an ordinary pair.
+- A namespace's pair with itself (`ui → ui`) is an ordinary rule pair.
 - **Several changes at once**, such as a form row, are a matter of batching ([D9](#5-open-decisions)), not a separate operation. A "set A's allowed imports to {…}" replace was rejected: a client that read A's targets before another client added one would remove that pair without knowing.
 - Whether a pair may name a namespace that has no classification is [D8](#5-open-decisions).
 - **Agreed (2026-12-10, the editor roadmap's review): pairs, not rules, identify a relationship in answers about permission.** A later answer to "which relationships permit this import" (`permittedBy`) refers to pairs `(A, B)` and the slot on each side, never to rules, which have no identity.

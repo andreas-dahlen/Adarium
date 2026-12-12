@@ -13,10 +13,10 @@ This document defines the HTTP contract of `depend config-server`: the JSON API 
 
 ### Project ids
 
-- A project's id is its root relative to the server's `--root`, `/`-separated. The id of `--root` itself is `"."`. Examples: `"."`, `"packages/core"`, `"packages/a/inner"`.
+- A project's id is its root relative to the server's directory, `/`-separated. The id of that directory itself is `"."`. Examples: `"."`, `"packages/core"`, `"packages/a/inner"`.
 - **Every project reference in every response is an id in this form.** That includes references to other projects, such as `ProjectSummary.parentId` and a project node's `projectId` (§4.2). Responses never contain a path relative to another project, and never an absolute path.
 - **Requests pass an id in the `project` query parameter**, URL-encoded: `?project=packages%2Fcore`. Ids are never path segments, because a URL parser collapses a `.` segment.
-- **The backend resolves an id only by exact comparison** with the ids of the projects it discovers under `--root` (`project::discover_projects`). An id that matches nothing is a `404`. An id is never joined onto a filesystem path.
+- **The backend resolves an id only by exact comparison** with the ids of the projects it discovers under the server's directory (`project::discover_projects`). An id that matches nothing is a `404`. An id is never joined onto a filesystem path.
 
 ### Paths in ids
 
@@ -96,7 +96,7 @@ Each endpoint's response type is the one named in [*Endpoints*](#2-endpoints): `
 
 ### 4.1 `GET /api/projects`
 
-The response lists every project (a directory with a `depend.json`) under `--root`. Listing projects doesn't analyse them.
+The response lists every project (a directory with a `depend.json`) under the server's directory. Listing projects doesn't analyse them.
 
 ```json
 {
@@ -111,12 +111,12 @@ The response lists every project (a directory with a `depend.json`) under `--roo
 - The list is empty when there are no projects.
 - The list is sorted by project path, so a parent always comes before its children.
 - `parentId` is the id of the closest project that contains this one, and `null` for a project with none.
-- `name` is the project directory's name; for `"."` it is the name of `--root`. It is for display only and is not unique.
+- `name` is the project directory's name; for `"."` it is the name of the server's directory. It is for display only and is not unique.
 - Errors: `500`.
 
 ### 4.2 `GET /api/analysis?project=<id>`
 
-The project is analysed the way `depend analyze-rules` analyses it: with the server's `--exclude`, and without the projects nested inside it. One response carries everything the frontend needs to render the project as a file tree with dependency connectors and diagnostics.
+The project is analysed the way `depend lint` analyses it: with the server's `--exclude`, and without the projects nested inside it. One response carries everything the frontend needs to render the project as a file tree with dependency connectors and diagnostics.
 
 #### Three separate relationships
 
@@ -148,7 +148,7 @@ Empty folders, folders with only non-source files, non-source files, `--exclude`
   - It takes no part in rules, edges or violations.
   - A folder's namespace says nothing about its files: each file's `namespaces` comes only from its own path. A file can be unclassified inside a labelled folder, and the other way round.
 
-`name` is the last path segment; for `"."` it is the name of the project directory. `ProjectNode.projectId` is the nested project's id relative to `--root`: in the analysis of `packages/a`, the nested project `packages/a/inner` is the node `"inner"` with `projectId: "packages/a/inner"`.
+`name` is the last path segment; for `"."` it is the name of the project directory. `ProjectNode.projectId` is the nested project's id relative to the server's directory: in the analysis of `packages/a`, the nested project `packages/a/inner` is the node `"inner"` with `projectId: "packages/a/inner"`.
 
 A file node's `namespaces` is `null` when the file belongs to no namespace. Otherwise `file` and `folder` are the namespaces its `files` and `folders` declarations give it, each `null` when none matches.
 
@@ -162,6 +162,7 @@ A file node's `namespaces` is `null` when the file belongs to no namespace. Othe
 - Unresolved imports remain edges, with `targetId: null`.
 - Imports classified as out of scope (outside the root, or into a nested project) are not edges. They are reported separately as scope warnings.
 - Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`docs/design.md`, *Exclusions*).
+- Self-imports, which resolve to the importing file itself, are not recorded either (`docs/design.md`, *Analysed Imports*).
 - Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a folder is collapsed.
 
 Edges are ordered by source node (in node order), then by position.
@@ -173,6 +174,7 @@ Edges and scope warnings say where their import is written. `sourceId` is the fi
 - Every `parentId` (other than the root's `null`) names a folder node.
 - Every `sourceId` names a file node.
 - A resolved edge's `targetId` names a file node; an unresolved edge's is `null`.
+- An edge's `targetId` is never its own `sourceId`. An import of the importing file itself isn't recorded (`docs/design.md`, *Analysed Imports*).
 - A `nested-project` scope warning's `targetId` names a project node. Its target is the outermost nested project containing the import's target: when the root imports from `packages/a/inner`, the target is `packages/a`, the node visible in the root's tree.
 - An `outside-root` scope warning's `targetId` is `null`.
 - Every `edgeId` names an edge in the same response. One edge can have both a violation and a specifier warning.

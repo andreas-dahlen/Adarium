@@ -36,7 +36,7 @@ struct ServerProcess {
 }
 
 impl ServerProcess {
-    /// The `--root` the server was started with, a temporary directory.
+    /// The directory the server was started with, a temporary directory.
     fn root(&self) -> &std::path::Path {
         self.root.path()
     }
@@ -57,7 +57,6 @@ impl ServerProcess {
         let mut command = Command::new(env!("CARGO_BIN_EXE_depend"));
         command
             .arg(subcommand)
-            .arg("--root")
             .arg(root.path())
             .args(extra_args)
             .stdin(Stdio::null())
@@ -349,7 +348,7 @@ async fn announces_a_loopback_address_and_serves_http() {
     assert!(server.is_running());
 }
 
-/// `--root` reaches the API: projects are discovered under it on each
+/// The server's directory reaches the API: projects are discovered under it on each
 /// request, so a `depend.json` written after startup is listed.
 #[tokio::test]
 async fn lists_projects_under_the_root() {
@@ -372,7 +371,7 @@ async fn lists_projects_under_the_root() {
     );
 }
 
-/// `--root` reaches the analysis endpoint, which reads the project from disk
+/// The server's directory reaches the analysis endpoint, which reads the project from disk
 /// on each request.
 #[tokio::test]
 async fn analyses_a_project_under_the_root() {
@@ -413,7 +412,7 @@ async fn analyses_a_project_under_the_root() {
     );
 }
 
-/// `--root` reaches the config endpoint, which discovers projects and reads
+/// The server's directory reaches the config endpoint, which discovers projects and reads
 /// `depend.json` on each request, so no restart is needed.
 #[tokio::test]
 async fn reads_the_config_of_a_project_under_the_root() {
@@ -612,8 +611,7 @@ async fn invalid_port_fails_with_exit_code_2() {
 
     let stderr = server.stderr().await;
     assert!(
-        stderr
-            .contains("Invalid arguments: --port must be a number between 0 and 65535, got 'abc'"),
+        stderr.contains("error: invalid value 'abc' for '--port <port>'"),
         "stderr: {stderr}"
     );
 }

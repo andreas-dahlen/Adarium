@@ -24,7 +24,7 @@ use crate::api::ApiState;
 /// The frontend directory is resolved once, here. A missing frontend is not
 /// an error: the server still starts, so the API stays usable.
 ///
-/// `root` and `exclusions` (`--root`, `--exclude`) are handed to the API
+/// `root` and `exclusions` (the directory argument, `--exclude`) are handed to the API
 /// handlers, which use them to discover projects.
 pub async fn serve_config_server(
     port: u16,

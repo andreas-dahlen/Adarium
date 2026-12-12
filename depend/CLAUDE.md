@@ -60,12 +60,12 @@ Each of these can be broken by an ordinary change without a compiler error or a 
 
 The split of responsibilities between the language server and the extension is strict:
 
-- **The Rust LSP server (`depend lsp`)** owns all analysis, project discovery, config loading, error reporting to the client (`show_message`) and diagnostics. At startup it analyses every project from disk; after that it analyses each opened or saved document from the text the editor sends. It reads the configuration only at startup, so a change to `depend.json` needs a restart. Today it reads each `depend.json` twice at startup, once at initialisation and again in the startup analysis; one snapshot is the intended behaviour (`docs/design.md`, *Commands › lsp*).
-- **`depend-vscode`** is only a launcher and client. It finds the bundled binary at `bin/<platform>-<arch>/depend`, resolves the `depend.projectRoot` setting (relative to the first workspace folder), and starts `depend lsp --root <projectRoot> --verbose` over stdio. Which documents it sends is a known issue: see [*The extension*](docs/architecture.md#the-extension).
+- **The Rust LSP server (`depend lsp`)** owns all analysis, project discovery, config loading, error reporting to the client (`show_message`) and diagnostics. At startup it analyses every project from disk; after that it analyses each opened or saved document from the text the editor sends. It reads each `depend.json` once, at startup, and that snapshot serves the startup analysis and every document analysis, so a change to `depend.json` needs a restart (`docs/design.md`, *Commands › lsp*).
+- **`depend-vscode`** is only a launcher and client. It finds the bundled binary at `bin/<platform>-<arch>/depend`, resolves the `depend.projectRoot` setting (relative to the first workspace folder), and starts `depend lsp <projectRoot> --verbose` over stdio. Which documents it sends is described in [*The extension*](docs/architecture.md#the-extension).
 
 **Don't add analysis, config parsing or rule logic to the extension.** If the extension needs new behaviour, add it to the server and expose it through LSP.
 
-- The CLI contract (the `lsp` command, `--root`, `--verbose`) is shared between `src/args/parse_args.rs`, `main.rs` and `depend-vscode/src/lsp/languageClient.ts`. Change them together.
+- The CLI contract (the `lsp` command, its directory argument, `--verbose`) is shared between `src/args/parse_args.rs`, `main.rs` and `depend-vscode/src/lsp/languageClient.ts`. Change them together.
 - Violation wording lives in `violations/describe_violation.rs` (CLI) and `lsp/diagnostics.rs` (LSP); warning wording in `cli/describe_warnings.rs` (CLI) and `lsp/diagnostics.rs` (LSP). The two sides are worded for their own medium, not identically. Change each pair together when you add or change a kind, and don't unify them without asking.
 - Diagnostic severity, diagnostic codes, the CLI's output order and its summary line are specified in `docs/design.md`, *Diagnostics Output*. Don't add codes to violations without asking: it changes the LSP contract.
 

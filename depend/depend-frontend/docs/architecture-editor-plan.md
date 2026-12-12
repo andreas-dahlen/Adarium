@@ -215,7 +215,7 @@ These switches are not the import layer's modes above. Those, the presets and th
 **Left for later**, each recorded where it is decided:
 
 - pointer priority where a hit area covers a box, the visual priority of selection and hover over severity, the final hit tolerance, and keyboard and screen-reader access, all in the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions);
-- the backend's undocumented dropping of self-imports, root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated).
+- self-imports, decided by root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated): the backend never reports one, so the self-loop goes ([roadmap, *Remove the self-loop*](architecture-editor-roadmap.md#remove-the-self-loop)).
 
 The finding that led to the decision follows. Its results and limitations stand as recorded.
 
@@ -240,7 +240,7 @@ The finding that led to the decision follows. Its results and limitations stand 
 
 - **The hit area covers boxes.** Within 6px of a curve, a box no longer gets the pointer. Today boxes have no handlers, so the only change is the cursor and where text selection can start. Once boxes are interactive, the interaction design has to decide who wins near a box, for example by trimming the hit path where it crosses its own ends' boxes.
 - **Ends are flat.** A hit stroke stops at the box border, so its area ends square there; the arrowhead lies on the path and is covered. Count labels sit on the curve and are covered too.
-- **Self-loops can't be tested on real data.** The backend never reports a self-import (a known mismatch with `design.md`, root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated)), so a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
+- **Self-loops can't be tested on real data.** The backend never reports a self-import, which root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated) has since made the specified behaviour. So a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
 - **Keyboard and screen-reader access** were not attempted. The layer is still `aria-hidden`, and access is a question for the [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
 
 **Scale.** On the synthetic project with 1,600 connectors, the hit surface costs about 8–18ms more per layer mount (63ms without it) and roughly 5–25ms more main-thread time per resize; hit-testing itself is no slower. Two things showed up only at that size:
@@ -354,7 +354,7 @@ So a folder's label is a poor guide to its contents in both directions.
   - keeps its underlying edges and its file-to-file pairs `(sourceId, targetId)`. The visible folder ends are presentation only and never replace the pairs as the connector's identity ([*Imports: pairs and groups*](#imports-pairs-and-groups)).
 
   Example: `src/ui/Button.tsx` imports `src/domain/User.ts` twice, `src/ui/Form.tsx` and `src/ui/List.tsx` once each, and Form's import is disallowed. With `src/ui` collapsed, that is one connector from `src/ui` to `User.ts`, coloured disallowed, counting 4 imports: 3 allowed and 1 disallowed. Its pairs are `(Button, User)`, `(Form, User)` and `(List, User)`. Expanding `src/ui` gives three connectors again.
-- **Imports within a collapsed folder,** whose two ends are represented by the same folder, aren't drawn: no direction and no self-loop. Their data is kept, so expanding the folder restores their connectors, and what they contribute shows in the folder's indicators (next item). A genuine self-import of one file isn't affected. Whether the backend should ever report one is an open mismatch (roadmap, [*Documentation mismatches found*](architecture-editor-roadmap.md#documentation-mismatches-found)).
+- **Imports within a collapsed folder,** whose two ends are represented by the same folder, aren't drawn: no direction and no self-loop. Their data is kept, so expanding the folder restores their connectors, and what they contribute shows in the folder's indicators (next item). A file never has an import of itself to draw: the backend doesn't report self-imports ([`design.md`, *Analysed Imports*](../../docs/design.md#analysed-imports)), and the code that still draws one is removed in [*Remove the self-loop*](architecture-editor-roadmap.md#remove-the-self-loop).
 - **Folder indicators** come from a separate pure derivation, independent of the connectors. A collapsed folder shows two counts, kept as distinct concepts and never added together:
   - **Violations:** the violations of imports written in its descendant files, including unresolved imports, which have no connector. A violation belongs to the source file of its import (contract, [*Three separate relationships*](../../docs/config-server-api.md#three-separate-relationships)), so a violation of an import *into* the folder from outside is counted at the importing file, and shows on the lifted connector instead.
   - **Files with no namespace:** its descendant files whose `namespaces` is `null`, which `design.md` calls *unclassified*. This is membership, not a diagnostic. It is counted separately because such a file can have no violation at all, for example when it imports nothing.
@@ -540,7 +540,7 @@ So there is no parallel identity system: no registry, no namespace or connector 
 
 #### Imports: pairs and groups
 
-- **A pair** is the ordered `(sourceId, targetId)` of an edge's own ends: file node ids, never ancestors that collapsing lifts a connector to. A self-import is the pair `(a, a)`.
+- **A pair** is the ordered `(sourceId, targetId)` of an edge's own ends: file node ids, never ancestors that collapsing lifts a connector to. Its two ends always differ, because the backend never reports a self-import ([contract, *Invariants*](../../docs/config-server-api.md#invariants)).
 - **A pair identifies the relationship between two files, not a collection of import statements.** Read against an analysis, it stands for every resolved import, in that analysis, from the source file of the target file. When imports between those two files are added or removed, the pair shows the new ones after a refetch. Imports from other files are never part of it.
 - **A group of imports** is a set of pairs, with no identity beyond them. A connector, today's or an aggregated one, is a visual representation of a group. Two connectors that show the same pairs refer to the same thing.
 - **Which pairs a group holds is fixed when it is made; what each pair contains is read from the current analysis.** Selecting an aggregated connector selects the pairs below it at that moment. Each of those pairs then follows its own imports, but a pair that appears later under the same folders isn't added.

@@ -21,12 +21,12 @@ pub(super) struct ApiProjectList {
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProjectSummary"))]
 #[serde(rename_all = "camelCase")]
 struct ApiProjectSummary {
-    /// The project root relative to `--root`, `/`-separated; `.` for the
+    /// The project root relative to the server's directory, `/`-separated; `.` for the
     /// root itself. An identifier: other endpoints match it against the
     /// discovered projects and never join it onto a path.
     id: String,
     /// For display: the project directory's name (for `.`, the name of the
-    /// `--root` directory). Not unique and not an identifier.
+    /// server's directory). Not unique and not an identifier.
     name: String,
     /// The `id` of the closest project that contains this one; `null` for a
     /// top-level project.
@@ -34,7 +34,7 @@ struct ApiProjectSummary {
 }
 
 /// `GET /api/projects`: every project (directory with a `depend.json`) under
-/// `--root`, in discovery order. The paths are sorted, so a parent always
+/// the server's directory, in discovery order. The paths are sorted, so a parent always
 /// comes before its children.
 pub(super) async fn get_projects(
     State(state): State<Arc<ApiState>>,
@@ -55,11 +55,11 @@ pub(super) async fn get_projects(
                 // Unreachable while discovery only returns paths under the
                 // root. The path goes to the log only, never to the client.
                 log::error!(
-                    "discovered project {} is not under --root {}",
+                    "discovered project {} is not under the server's directory {}",
                     project.root.display(),
                     root.display()
                 );
-                internal_error("a discovered project is outside --root".to_string())
+                internal_error("a discovered project is outside the server's directory".to_string())
             })
         })
         .collect::<Result<_, _>>()?;

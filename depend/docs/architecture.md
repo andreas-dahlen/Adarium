@@ -6,12 +6,12 @@ It doesn't repeat what `depend` promises from the outside. The behaviour of `dep
 
 ## One analysis, three front ends
 
-`depend` is one binary with three ways in. `analyze-rules` prints diagnostics on the command line, `lsp` publishes them to an editor, and `config-server` (or `config`, which also opens a browser) serves a web frontend and a JSON API that show a project as a tree. `main.rs` parses the command and hands it to `cli/`, `lsp/` or `config_server/`.
+`depend` is one binary with three ways in. `lint` prints diagnostics on the command line, `lsp` publishes them to an editor, and `config-server` (or `config`, which also opens a browser) serves a web frontend and a JSON API that show a project as a tree. `main.rs` parses the command and hands it to `cli/`, `lsp/` or `config_server/`.
 
 None of the three front ends analyses anything itself. They all call the same functions in `project/`, which run the same stages in the same order. That's the central design decision: a file gets the same violations whether you look at it in the terminal, in VS Code or in the browser, because there is only one piece of code that decides. The cost is a discipline. A change that one front end needs has to be made in `project/` or below, where the others see it too, or be justified as specific to that front end.
 
 ```
-main.rs ──▶ cli/            (analyze-rules)   ─┐
+main.rs ──▶ cli/            (lint)            ─┐
         ──▶ lsp/            (lsp)              ├─▶ project/ ──▶ dependencies/ → namespaces/ → violations/, specifiers/
         ──▶ config_server/  (config-server)    │
                └─ api/      (/api handlers)   ─┘
@@ -38,8 +38,8 @@ dependencies ──DependencyGraph──▶ namespaces ──NamespaceEdge──
 
 There are two entry points through this pipeline, and they differ only in where the graph comes from:
 
-- **A whole project** (`project::analyze_project_report`) walks the directory, reads every file from disk and builds a `DependencyGraph`. The CLI and the LSP's startup analysis use it through `analyze_project` and `analyze_projects`. The config server uses `analyze_project_report` directly, because to draw a tree it also needs what the CLI throws away: the graph, the file memberships and the `folders` declarations the analysis used. They come back together as a `ProjectReport`.
-- **A single document** (`project::analyze_document`) is what the LSP runs when a file is opened or saved. It parses the text the editor sent, resolves its imports against the files on disk, and builds a `FileGraph`, which holds that one file's edges and out-of-scope imports. The namespace, rule and specifier stages then run on it exactly as on a whole graph, with the configuration the LSP loaded at initialisation (`lsp/initialize.rs`). The startup analysis (`lsp/initialized.rs`, through `analyze_projects`) loads each `depend.json` again, so the two can be different snapshots of the file. That is a known inconsistency, not a design choice ([`design.md`, *Commands › lsp*](design.md#lsp)).
+- **A whole project** (`project::analyze_project_report`) walks the directory, reads every file from disk and builds a `DependencyGraph`. The CLI uses it through `analyze_project` and `analyze_projects`. The LSP's startup analysis goes through `analyze_loaded_projects`, which takes each project's configuration already loaded instead of reading `depend.json`. Both run the same stages over the whole graph (`analyze_graph`) and differ only in who loads the configuration. The config server uses `analyze_project_report` directly, because to draw a tree it also needs what the CLI throws away: the graph, the file memberships and the `folders` declarations the analysis used. They come back together as a `ProjectReport`.
+- **A single document** (`project::analyze_document`) is what the LSP runs when a file is opened or saved. It parses the text the editor sent, resolves its imports against the files on disk, and builds a `FileGraph`, which holds that one file's edges and out-of-scope imports. The namespace, rule and specifier stages then run on it exactly as on a whole graph, with the configuration the LSP loaded at initialisation (`lsp/initialize.rs`). That load is the project's only one: `LoadedProject` keeps it as an `Arc<DependConfig>`, and the startup analysis (`lsp/initialized.rs`) passes the same snapshot to `analyze_loaded_projects`, so startup and document diagnostics always come from one configuration ([`design.md`, *Commands › lsp*](design.md#lsp)). `initialize` stores the projects before it responds, so the snapshot exists before any document arrives.
 
 ### Why the stages are kept apart
 
@@ -60,7 +60,7 @@ Each component has one responsibility, and the "must not" column matters as much
 | Component | Owns | Must not |
 |---|---|---|
 | `dependencies/` | Finding source files, parsing imports (oxc), resolving them to project files, and building `DependencyGraph` (paths relative to the project root). Classifying each resolved import's `SpecifierForm` (`classify_specifier`), and collecting imports that leave the project in `out_of_scope`, never as edges. It has a whole-project entry point and a single-file one that works on in-memory text. | Know about `depend.json`, namespaces, rules or the specifier policy. |
-| `args/` | Parsing the command line (`parse_args`): the command (`Command`), its flags and the default exclusions. A new command is a `Command` variant plus its name in `Command::from_name`; `main.rs` matches on `Command` exhaustively. | Read `depend.json` or analyse anything. |
+| `args/` | Parsing the command line with `clap` (`parse_args`): the command (`Command`), its directory, its flags and the default exclusions, and reporting argument errors. A new command is a variant of the private `CliCommand` plus a `Command` variant; `main.rs` matches on `Command` exhaustively. | Read `depend.json` or analyse anything, or let `clap`'s types leave `args/`. |
 | `config/` | Loading and writing `depend.json`. | Parse the command line, or analyse anything. |
 | `namespaces/` | Mapping paths to namespace memberships (globs), and turning graph edges into namespace edges. Generating a starting configuration from a graph for `init` (`generate_file_declarations`: one file declaration per connected file, and one rule per importing file). | Read or write files, or evaluate rules. |
 | `violations/` | Evaluating rules against namespace edges and describing violations. | Know about the filesystem, the graph or the output format. |
@@ -72,11 +72,20 @@ Each component has one responsibility, and the "must not" column matters as much
 | `api/` | The `/api` router, its shared state (`ApiState`) and error shape (`ApiError`), and one file, or folder, per handler. Response types are prefixed `Api` (`ApiViolation`) so they never shadow domain types. The one exception is `GET /api/config`, which embeds `config::DependConfig` as it is: `depend.json`'s own format is the contract there, so renaming one of its serde fields changes the API too. In test builds, the response types and `DependConfig` also generate the frontend's TypeScript types ([*The frontend's TypeScript types*](#the-frontends-typescript-types)). | Hold analysis or config logic. Handlers are adapters: they call `project/` and `config/` to do the work, and use domain types only to map the results into responses. |
 | `main.rs` | Command dispatch, exit codes ([`design.md`, *Commands*](design.md#commands)), logger setup. | Grow analysis logic. |
 
+## How the command line is parsed
+
+`args/parse_args.rs` describes the command line as private `clap` derive types and converts what `clap` parses into `CliArgs`, the plain struct `main.rs` uses. The command line is specified in [`design.md`, *Commands*](design.md#commands).
+
+- **Why `clap`.** The command line has an optional command (none means `lint`), a directory that is optional for most commands and required for `lsp`, flags every command accepts and one that only the server commands accept. `clap` expresses each of these directly, and it will generate help and version output from the same definitions ([roadmap, 3.b](roadmap.md#3b-help-and-version-output)), so they can't drift from the arguments. Until 3.b, help and version are switched off (`disable_help_flag`, `disable_help_subcommand`, no `version`).
+- **Flags on both sides of the command.** `--verbose` and `--exclude` are a group (`SharedFlags`) declared on the top level and again on each command; `parse` combines the two. `clap`'s `global = true` would be shorter but loses values: an `--exclude` after the command replaces one given before it.
+- **Argument errors stay in `args/`.** `parse_args` prints `clap`'s error itself and returns its exit code, so `main.rs` only returns that code. It returns an `ExitCode` rather than a boxed error because nothing outside `args/` could do anything with it, and so `clap`'s types never leave the component.
+- **The directory.** `parse_directory` checks that a given directory exists and is a directory, and resolves it to its real path, so every command receives one canonical directory. An omitted directory is the current one, checked the same way.
+
 ## How projects are discovered
 
-A project is a directory that contains a `depend.json`, and one `--root` can hold many, nested inside each other. The CLI, the LSP and the API all find them through `project::discover_projects`. It uses `recurse`, a local crate at `~/dev/rust-libs/recurse`, to collect every `depend.json` under the root, and records each project's nested project roots. Read `recurse`'s source before changing how discovery works.
+A project is a directory that contains a `depend.json`, and one command's directory can hold many, nested inside each other. The CLI, the LSP and the API all find them through `project::discover_projects`. It uses `recurse`, a local crate at `~/dev/rust-libs/recurse`, to collect every `depend.json` under the root, and records each project's nested project roots. Read `recurse`'s source before changing how discovery works.
 
-Two changes are planned ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)). The first is an upward search, so that `analyze-rules`, `config` and `config-server` find the project containing the directory they run in. The second is reporting the directories discovery can't read: `recurse` skips them silently today, while the source walk logs a warning.
+Two changes are planned ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)). The first is an upward search, so that `lint`, `config` and `config-server` find the project containing the directory they run in. The second is reporting the directories discovery can't read: `recurse` skips them silently today, while the source walk logs a warning.
 
 There are two directory walkers, and they're separate on purpose because they answer different questions. Discovery asks "where are the projects?" and walks the whole root. The source walk (`dependencies/gather_paths.rs`) asks "which files belong to this one project?". It stops at the project's nested roots, because a nested project owns its subtree ([`design.md`, *Project Boundaries*](design.md#project-boundaries)). They share two behaviours, which must stay in step:
 
@@ -159,7 +168,7 @@ A `Violation` carries both sides' memberships. `/api/analysis` doesn't repeat th
 
 ### Edges and resolution
 
-A relative import that resolves inside the project becomes an edge carrying `ResolvedTarget { path, form }`. `form` is `None` only when the resolution matches no `SpecifierForm`, for example because the resolver followed a symlink. A relative import that doesn't resolve becomes an edge with `target: None` (`DependencyEdge`), unless it's filtered out first: unresolved imports with a non-source extension are dropped, those that point lexically outside the root or into a nested project become scope warnings, and those that point into an excluded path are dropped (`dependencies/resolve_dependencies.rs`).
+A relative import that resolves inside the project becomes an edge carrying `ResolvedTarget { path, form }`, unless it resolves to the importing file itself: a self-import is dropped, with a debug log, because it crosses no boundary ([`design.md`, *Analysed Imports*](design.md#analysed-imports)). The comparison is between real paths, so a self-import through a symlink is dropped too. `form` is `None` only when the resolution matches no `SpecifierForm`, for example because the resolver followed a symlink. A relative import that doesn't resolve becomes an edge with `target: None` (`DependencyEdge`), unless it's filtered out first: unresolved imports with a non-source extension are dropped, those that point lexically outside the root or into a nested project become scope warnings, and those that point into an excluded path are dropped (`dependencies/resolve_dependencies.rs`).
 
 The resolver maps `.js/.jsx/.mjs/.cjs` specifiers to their TypeScript sources through oxc's `extension_alias` ([`design.md`, *Resolution*](design.md#resolution)). The tables it uses, `EXTENSION_ALIASES` and `EXTENSIONS`, are shared with `classify_specifier`, so the resolver and the specifier forms can't disagree. Change them in one place.
 
@@ -196,7 +205,7 @@ A directory can have a folder namespace, but only as presentation data for the f
 
 `depend-vscode` is ESM TypeScript, bundled by esbuild into one file (`dist/extension.js`, with `vscode` external). Because everything is bundled, packaging uses `--no-dependencies`. The split of work between the extension and the language server is a working rule in [`../CLAUDE.md`](../CLAUDE.md#extension-boundary).
 
-**Known issue: `.jsx` and `.tsx` files get no diagnostics on open or save.** The client's `documentSelector` (`depend-vscode/src/lsp/languageClient.ts`) lists only the language ids `javascript` and `typescript`, not `javascriptreact` and `typescriptreact`. VS Code therefore never sends those documents to the server. They get diagnostics from the startup analysis, which reads every source file from disk, but the diagnostics don't update as you edit and save. `design.md` treats `.jsx` and `.tsx` as source files ([*Analysed Imports*](design.md#analysed-imports)) and the language server analyses every opened or saved document ([*Commands › lsp*](design.md#lsp)). Fixing it is [roadmap ticket 1.a](roadmap.md#1a-the-extension-sends-jsx-and-tsx-documents).
+**Which documents the extension sends.** VS Code sends the server only the documents that match the client's `documentSelector` (`depend-vscode/src/lsp/languageClient.ts`). The selector matches `file` documents by VS Code language id: `javascript`, `typescript`, `javascriptreact` and `typescriptreact`. Between them, these ids cover every source extension in [`design.md`, *Analysed Imports*](design.md#analysed-imports). VS Code gives `.js`, `.mjs` and `.cjs` the id `javascript`, `.ts`, `.mts` and `.cts` the id `typescript`, `.jsx` the id `javascriptreact` and `.tsx` the id `typescriptreact`. The server analyses every document it receives ([*Commands › lsp*](design.md#lsp)), so a document missing from the selector keeps the diagnostics from the startup analysis, which don't update as you edit and save. If the list of source extensions changes, check that the selector still covers it.
 
 ## Build and packaging
 
@@ -213,7 +222,7 @@ Keep build logic out of the scripts and the Justfile. Use the recipes rather tha
 |---|---|
 | `just build` | Debug `cargo build` of the Rust executable. Nx `depend:build` runs this. |
 | `just dev-frontend` | Vite dev server with HMR for `depend-frontend` (`pnpm run dev`), proxying `/api` to `dev-api` on the Justfile's `api_port`. It passes the port as `DEPEND_API_PORT`; without that variable, `pnpm run dev` has no proxy and `/api` is unreachable. For development only. |
-| `just dev-api` | Debug `cargo run -- config-server --port <api_port>`, the API behind `dev-frontend`'s proxy. Extra flags pass through (`just dev-api --root example`). For development only. |
+| `just dev-api` | Debug `cargo run -- config-server --port <api_port>`, the API behind `dev-frontend`'s proxy. Extra arguments pass through (`just dev-api example`). For development only. |
 | `just build-frontend` | Production frontend build (`pnpm run build` in `depend-frontend/`). Vite empties `staging/` and writes the build there. |
 | `just build-release` | Release `cargo build --release` of the native Rust executable only. |
 | `just dist` | `build-frontend` and `build-release`, then `scripts/assemble-dist.sh` → `target/dist/<platform>/{depend, frontend/}`. The complete, editor-neutral distribution. |
@@ -223,7 +232,7 @@ Keep build logic out of the scripts and the Justfile. Use the recipes rather tha
 
 The pipeline is `install-extension → package-vscode → build-vscode → dist → build-frontend + build-release`. `build`, `dev-frontend` and `dev-api` are standalone.
 
-**The scripts.** Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They assemble their output in a temporary sibling directory and only then replace the previous output, so a failure while assembling leaves the previous output intact and touches nothing else. **Known issue:** the final replacement isn't atomic. It removes the old directory, then moves the new one into place (`rm -rf` then `mv`, at the end of `assemble-dist.sh` and `package-vscode.sh`), so if the move fails, the old output is already gone and the exit trap deletes the new one. Fixing it is [roadmap ticket 1.b](roadmap.md#1b-atomic-final-replacement-in-the-packaging-scripts).
+**The scripts.** Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They assemble their output in a temporary sibling directory and only then replace the previous output, so a failure while assembling leaves the previous output intact and touches nothing else. The final replacement isn't atomic: it removes the old directory, then moves the new one into place (`rm -rf`, then `mv`, at the end of each script). A run interrupted at that moment, or two runs at once, can leave the output missing or incomplete. Both outputs are built entirely from the release build and `staging/`, so rerunning the recipe recreates them. Making the replacement safer is an idea, not planned work ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#3-smaller-ideas)).
 
 **The distribution layout is the server's lookup.** `target/dist/<platform>/` mirrors `config-server`'s release frontend lookup (`<executable dir>/frontend/`). Change `assemble-dist.sh` and `config_server/resolve_frontend_dir.rs` together. `target/dist/` is inside Cargo's ignored `target/`.
 
@@ -238,7 +247,7 @@ The pipeline is `install-extension → package-vscode → build-vscode → dist 
 
 **Development workflows:**
 
-- Frontend changes: `just dev-frontend` and `just dev-api` side by side, from `depend/`. No production build is needed. Extra flags pass through to the server, for example `just dev-api --root example`.
+- Frontend changes: `just dev-frontend` and `just dev-api` side by side, from `depend/`. No production build is needed. Extra arguments pass through to the server, for example `just dev-api example`.
 - The production bundle against the server: `just build-frontend`, then `cargo run -- config-server`. A debug build finds the bundle in `staging/`, so `dist` isn't needed.
 - The real release layout: `just dist`, then `target/dist/linux-x64/depend config-server`.
 

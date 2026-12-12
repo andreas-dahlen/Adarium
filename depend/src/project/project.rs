@@ -49,19 +49,44 @@ pub fn analyze_project(
     Ok(analyze_project_report(root, exclusions, nested_roots)?.analysis)
 }
 
-/// Analyses each `(root, nested_roots)` project with `analyze_project`: one
-/// directly, several in parallel. The results are in input order, so a
-/// failure belongs to the project at the same index. The CLI and the LSP's
-/// startup analysis both go through here.
+/// Analyses each `(root, nested_roots)` project with `analyze_project`, which
+/// loads its `depend.json`: one directly, several in parallel. The results are
+/// in input order, so a failure belongs to the project at the same index. The
+/// CLI goes through here; the LSP's startup analysis goes through
+/// `analyze_loaded_projects`, which runs the same stages.
 pub fn analyze_projects(
     projects: &[(PathBuf, Vec<PathBuf>)],
     exclusions: &[String],
 ) -> Vec<Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>> {
-    let analyze = |(root, nested_roots): &(PathBuf, Vec<PathBuf>)| {
+    analyze_in_parallel(projects, |(root, nested_roots)| {
         log::debug!("Analyzing project: {:?}", root);
         analyze_project(root, exclusions, nested_roots)
-    };
+    })
+}
 
+/// Like `analyze_projects`, for `(root, nested_roots, config)` projects whose
+/// configuration is already loaded, so `depend.json` is not read again. The
+/// LSP's startup analysis goes through here with the configuration it loaded
+/// at initialisation, the one its document analyses use.
+pub fn analyze_loaded_projects(
+    projects: &[(&Path, &[PathBuf], &DependConfig)],
+    exclusions: &[String],
+) -> Vec<Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>> {
+    analyze_in_parallel(projects, |&(root, nested_roots, config)| {
+        log::debug!("Analyzing project: {:?}", root);
+        let graph = create_dependency_graph(root, exclusions, nested_roots)?;
+        Ok(analyze_graph(&graph, config)?.0)
+    })
+}
+
+/// Runs `analyze` on each project: one directly, several in parallel. The
+/// results are in input order.
+fn analyze_in_parallel<T: Sync>(
+    projects: &[T],
+    analyze: impl Fn(&T) -> Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>
+    + Sync
+    + Send,
+) -> Vec<Result<ProjectAnalysis, Box<dyn std::error::Error + Send + Sync>>> {
     if projects.len() == 1 {
         vec![analyze(&projects[0])]
     } else {
@@ -119,7 +144,27 @@ pub fn analyze_project_report(
     let graph = create_dependency_graph(root, exclusions, nested_roots)?;
 
     let config = load_depend_config(root)?;
-    let namespaces = resolve_namespaces(&config.folders, &config.files, &graph)?;
+    let (analysis, memberships) = analyze_graph(&graph, &config)?;
+
+    Ok(ProjectReport {
+        analysis,
+        graph,
+        memberships,
+        folder_patterns: config.folders,
+    })
+}
+
+/// The namespace, rule and specifier stages over a whole project's graph,
+/// with the file memberships they were computed from. Every whole-project
+/// analysis runs them through here, whoever loaded `config`.
+fn analyze_graph(
+    graph: &DependencyGraph,
+    config: &DependConfig,
+) -> Result<
+    (ProjectAnalysis, HashMap<PathBuf, NamespaceMembership>),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let namespaces = resolve_namespaces(&config.folders, &config.files, graph)?;
 
     let specifier_warnings = evaluate_specifier_policy(config.specifier_policy, &graph.edges);
 
@@ -129,12 +174,7 @@ pub fn analyze_project_report(
         specifier_warnings,
     };
 
-    Ok(ProjectReport {
-        analysis,
-        graph,
-        memberships: namespaces.memberships,
-        folder_patterns: config.folders,
-    })
+    Ok((analysis, namespaces.memberships))
 }
 
 /// The folder namespace of each of `directories` (relative to the project
@@ -207,6 +247,58 @@ mod tests {
             .map(|root| (root.clone(), Vec::new()))
             .collect();
         let results = analyze_projects(&projects, &[]);
+
+        assert_eq!(results.len(), 3);
+        assert_eq!(
+            violation_sources(results[0].as_ref().unwrap()),
+            [PathBuf::from("src/zero.ts")]
+        );
+        assert!(results[1].is_err());
+        assert_eq!(
+            violation_sources(results[2].as_ref().unwrap()),
+            [PathBuf::from("src/two.ts")]
+        );
+    }
+
+    fn parse_config(json: &str) -> DependConfig {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// The configuration passed in is the one used: the project's own
+    /// `depend.json` is never read, so an unparseable file doesn't matter.
+    #[test]
+    fn loaded_projects_use_the_given_config_not_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path(), "only");
+        fs::write(temp.path().join("depend.json"), "not json").unwrap();
+        let config = parse_config("{}");
+
+        let results = analyze_loaded_projects(&[(temp.path(), &[], &config)], &[]);
+
+        assert_eq!(results.len(), 1);
+        let analysis = results[0].as_ref().unwrap();
+        assert_eq!(violation_sources(analysis), [PathBuf::from("src/only.ts")]);
+    }
+
+    /// As with `analyze_projects`: results stay at their project's index,
+    /// and a configuration that fails (an invalid glob) fails only its slot.
+    #[test]
+    fn loaded_results_are_in_input_order_and_failures_stay_in_their_slot() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots = ["zero", "one", "two"].map(|name| temp.path().join(name));
+        write_project(&roots[0], "zero");
+        write_project(&roots[1], "one");
+        write_project(&roots[2], "two");
+        let valid = parse_config("{}");
+        let invalid =
+            parse_config(r#"{ "folders": [{ "namespace": "app", "patterns": ["src/["] }] }"#);
+
+        let projects = [
+            (roots[0].as_path(), &[][..], &valid),
+            (roots[1].as_path(), &[][..], &invalid),
+            (roots[2].as_path(), &[][..], &valid),
+        ];
+        let results = analyze_loaded_projects(&projects, &[]);
 
         assert_eq!(results.len(), 3);
         assert_eq!(

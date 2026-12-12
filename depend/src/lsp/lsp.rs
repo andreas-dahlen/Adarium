@@ -5,7 +5,10 @@ mod initialize;
 mod initialized;
 mod publish_diagnostics;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::io::{stdin, stdout};
 use tower_lsp_server::{
     Client, LanguageServer, LspService, Server,
@@ -22,7 +25,10 @@ struct LoadedProject {
     root: PathBuf,
     /// Roots of nested projects, relative to `root`. They are not part of this project.
     nested_roots: Vec<PathBuf>,
-    config: DependConfig,
+    /// The project's one configuration snapshot, loaded at initialisation and
+    /// used by the startup analysis and every document analysis until the
+    /// server restarts. Shared, never copied.
+    config: Arc<DependConfig>,
 }
 
 struct Backend {

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use tower_lsp_server::{
     jsonrpc::Result,
     ls_types::{
@@ -30,7 +32,7 @@ impl Backend {
                         Ok(config) => projects.push(LoadedProject {
                             root: project.root,
                             nested_roots: project.nested_roots,
-                            config,
+                            config: Arc::new(config),
                         }),
                         Err(error) => {
                             self.client

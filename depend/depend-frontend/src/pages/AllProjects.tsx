@@ -29,7 +29,7 @@ function ProjectList() {
   )
   return (
     <ul>
-      <For each={roots()} fallback={<li>No depend.json found under --root.</li>}>
+      <For each={roots()} fallback={<li>No depend.json found under the server's directory.</li>}>
         {(project) => (
           <ProjectTree project={project} projects={projects()} />
         )}

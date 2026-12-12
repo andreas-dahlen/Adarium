@@ -5,8 +5,10 @@ use tokio::{
 
 #[tokio::test]
 async fn initialize_lsp() {
+    // `lsp` requires its directory: the current one, as before it was required.
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
+        .arg(".")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
@@ -146,7 +148,6 @@ async fn did_save_reanalyses_saved_text() {
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -257,7 +258,6 @@ async fn unresolved_import_produces_undefined_dependency_diagnostic() {
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -339,7 +339,6 @@ async fn diagnostics_for_opened_file(
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -439,7 +438,7 @@ fn summarize(diagnostics: &[serde_json::Value]) -> Vec<(u64, String, String)> {
 
 fn cli_summary_line(root: &std::path::Path) -> String {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args(["analyze-rules", "--root"])
+        .arg("lint")
         .arg(root)
         .output()
         .expect("Failed to run depend");
@@ -535,7 +534,6 @@ async fn startup_analysis_publishes_warnings_without_opening_documents() {
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -607,7 +605,6 @@ async fn failed_startup_analysis_is_shown_as_an_error_message() {
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -657,6 +654,134 @@ async fn failed_startup_analysis_is_shown_as_an_error_message() {
         message.starts_with(&format!("Depend analysis error in {}: ", root.display())),
         "{message}"
     );
+}
+
+/// `depend.json` is loaded once, during `initialize`, and that snapshot is
+/// used by the startup analysis and by later document analyses alike
+/// (`docs/design.md`, *Commands › lsp*). The file is replaced with
+/// `replacement` after the `initialize` response, which is sent only once
+/// the configuration has been loaded, so the test is free of timing races.
+async fn assert_startup_and_documents_use_the_initial_config(replacement: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    // No rule allows `ui` to import `core`.
+    write(
+        root,
+        "depend.json",
+        r#"{
+            "folders": [
+                { "namespace": "ui", "patterns": ["src/ui/**"] },
+                { "namespace": "core", "patterns": ["src/core/**"] }
+            ]
+        }"#,
+    );
+    let view_text = "import { model } from \"../core/model\";\nexport const view = model;";
+    write(root, "src/ui/view.ts", view_text);
+    write(root, "src/core/model.ts", "export const model = 1;");
+
+    let uri = format!("file://{}", root.join("src/ui/view.ts").display());
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .arg("lsp")
+        .arg(root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("Failed to start LSP server");
+
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "processId": null, "capabilities": {}, "rootUri": null }
+        }),
+    )
+    .await;
+    receive(&mut stdout).await;
+
+    write(root, "depend.json", replacement);
+
+    send(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    )
+    .await;
+
+    // The startup analysis must report the violation from the initial
+    // configuration, without an error message about the replaced file.
+    let wait = async {
+        loop {
+            let message = receive(&mut stdout).await;
+
+            assert_ne!(
+                message["method"], "window/showMessage",
+                "unexpected message: {message}"
+            );
+
+            if message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == uri
+            {
+                return message["params"]["diagnostics"].as_array().unwrap().clone();
+            }
+        }
+    };
+    let startup = tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+        .await
+        .expect("timed out waiting for startup diagnostics");
+
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "typescript",
+                    "version": 1,
+                    "text": view_text
+                }
+            }
+        }),
+    )
+    .await;
+    let opened = receive_diagnostics(&mut stdout, &uri).await;
+
+    server.kill().await.unwrap();
+
+    for diagnostics in [&startup, &opened] {
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(
+            diagnostics[0]["message"],
+            "Import violates namespace dependency rules."
+        );
+    }
+}
+
+#[tokio::test]
+async fn startup_analysis_uses_the_initial_config_when_the_file_becomes_unparseable() {
+    assert_startup_and_documents_use_the_initial_config("not json").await;
+}
+
+#[tokio::test]
+async fn startup_analysis_uses_the_initial_config_when_the_rules_change() {
+    assert_startup_and_documents_use_the_initial_config(
+        r#"{
+            "folders": [
+                { "namespace": "ui", "patterns": ["src/ui/**"] },
+                { "namespace": "core", "patterns": ["src/core/**"] }
+            ],
+            "rules": [{ "namespaces": ["ui"], "allowImports": ["core"] }]
+        }"#,
+    )
+    .await;
 }
 
 /// Every file under `src/` is in `app`, and `app` may import `app`.
@@ -715,7 +840,7 @@ fn cli_findings(
     args: &[&str],
 ) -> std::collections::BTreeMap<String, Vec<Finding>> {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args(["analyze-rules", "--root"])
+        .arg("lint")
         .arg(root)
         .args(args)
         .output()
@@ -781,7 +906,6 @@ async fn did_open_findings(
 ) -> std::collections::BTreeMap<String, Vec<Finding>> {
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -969,7 +1093,6 @@ async fn a_document_opened_through_a_symlink_is_analysed_by_its_real_path() {
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg("--root")
         .arg(root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

@@ -22,8 +22,8 @@ build:
 dev-frontend:
     cd depend-frontend && DEPEND_API_PORT={{api_port}} pnpm run dev
 
-# config-server on api_port for the Vite dev server. Extra flags pass through,
-# e.g. `just dev-api --root example`.
+# config-server on api_port for the Vite dev server. Extra arguments pass through,
+# e.g. a directory: `just dev-api example`.
 dev-api *args:
     cargo run -- config-server --port {{api_port}} {{args}}
 

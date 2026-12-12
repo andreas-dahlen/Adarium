@@ -30,7 +30,7 @@ use super::get_projects::get_projects;
 
 /// What every API handler can see, shared through an `Arc`.
 ///
-/// `root` and `exclusions` are the `--root` and `--exclude` arguments. Handlers
+/// `root` and `exclusions` are the directory argument and `--exclude`. Handlers
 /// pass them to `project::` to find projects; they never join client input onto
 /// `root`.
 #[derive(Clone)]

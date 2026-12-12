@@ -8,7 +8,7 @@ fn write(root: &Path, relative: &str, contents: &[u8]) {
 
 fn analyze(root: &Path, args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args(["analyze-rules", "--root"])
+        .arg("lint")
         .arg(root)
         .args(args)
         .output()

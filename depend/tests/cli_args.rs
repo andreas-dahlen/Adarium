@@ -1,9 +1,11 @@
-//! The command line (`docs/design.md`, *Commands*): a leading flag means the
-//! default command, and unknown flags are errors.
+//! The command line (`docs/design.md`, *Commands*), as a user sees it: the
+//! default command, the directory argument, `--verbose` and `--exclude` on
+//! either side of the command, and argument errors. The parsing rules
+//! themselves are unit-tested in `src/args/parse_args.rs`.
 
 use std::{fs, path::Path, process::Command};
 
-/// A project with one rule violation, so `analyze-rules` visibly runs on it.
+/// A project with one rule violation, so `lint` visibly runs on it.
 fn write_project(root: &Path) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("depend.json"), "{}").unwrap();
@@ -11,9 +13,10 @@ fn write_project(root: &Path) {
     fs::write(root.join("src/b.ts"), "export const b = 1;\n").unwrap();
 }
 
-/// Exit code, stdout and stderr of `depend <args>`.
-fn depend(args: &[&str]) -> (Option<i32>, String, String) {
+/// Exit code, stdout and stderr of `depend <args>`, run in `directory`.
+fn depend_in(directory: &Path, args: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .current_dir(directory)
         .args(args)
         .output()
         .expect("Failed to run depend");
@@ -25,64 +28,161 @@ fn depend(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
+/// `depend lint <directory>`, run from somewhere else.
+fn lint_stdout(directory: &Path) -> String {
+    let elsewhere = tempfile::tempdir().unwrap();
+    depend_in(elsewhere.path(), &["lint", directory.to_str().unwrap()]).1
+}
+
+/// `depend` on its own runs `lint` on the current directory.
 #[test]
-fn a_leading_flag_runs_analyze_rules() {
+fn no_arguments_runs_lint_on_the_current_directory() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_str().unwrap();
     write_project(temp.path());
 
-    let (code, stdout, stderr) = depend(&["--root", root]);
+    let (code, stdout, stderr) = depend_in(temp.path(), &[]);
 
     assert_eq!(code, Some(1), "stdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("Found 1 violations."), "{stdout}");
-    assert_eq!(depend(&["analyze-rules", "--root", root]).1, stdout);
+    assert_eq!(lint_stdout(temp.path()), stdout);
 }
 
 #[test]
-fn an_unknown_flag_fails_with_exit_code_2() {
+fn shared_flags_without_a_command_run_lint() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_str().unwrap();
     write_project(temp.path());
 
-    let (code, stdout, stderr) = depend(&["analyze-rules", "--root", root, "--bogus"]);
+    let (code, stdout, stderr) = depend_in(temp.path(), &["--verbose", "--exclude", "dist"]);
 
-    assert_eq!(code, Some(2), "stderr:\n{stderr}");
-    assert_eq!(stdout, "");
-    assert!(
-        stderr.contains("Invalid arguments: unknown flag '--bogus'"),
-        "{stderr}"
-    );
+    assert_eq!(code, Some(1), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(lint_stdout(temp.path()), stdout);
 }
 
+/// A flag before the command belongs to that command; it no longer selects
+/// the default command.
 #[test]
-fn a_misspelled_flag_after_a_leading_flag_fails_with_exit_code_2() {
+fn a_flag_before_the_command_applies_to_that_command() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_str().unwrap();
-    write_project(temp.path());
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(temp.path().join("src/a.ts"), "import { b } from './b';\n").unwrap();
+    fs::write(temp.path().join("src/b.ts"), "export const b = 1;\n").unwrap();
 
-    let (code, stdout, stderr) = depend(&["--root", root, "--verbos"]);
+    let (code, stdout, stderr) = depend_in(temp.path(), &["--verbose", "init"]);
 
-    assert_eq!(code, Some(2), "stderr:\n{stderr}");
-    assert_eq!(stdout, "");
-    assert!(
-        stderr.contains("Invalid arguments: unknown flag '--verbos'"),
-        "{stderr}"
+    assert_eq!(code, Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.starts_with("Created "), "{stdout}");
+    assert!(temp.path().join("depend.json").is_file());
+}
+
+/// `--exclude` before and after the command are combined.
+#[test]
+fn exclude_before_and_after_the_command_both_apply() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("depend.json"), "{}").unwrap();
+
+    for folder in ["first", "second"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("a.ts"), "import { b } from './b';\n").unwrap();
+        fs::write(root.join(folder).join("b.ts"), "export const b = 1;\n").unwrap();
+    }
+
+    let directory = root.to_str().unwrap();
+
+    let (code, stdout, _) = depend_in(root, &["--exclude", "first", "lint", directory]);
+    assert_eq!(code, Some(1), "one folder is still linted:\n{stdout}");
+    assert!(stdout.contains("Found 1 violations."), "{stdout}");
+
+    let (code, stdout, stderr) = depend_in(
+        root,
+        &[
+            "--exclude",
+            "first",
+            "lint",
+            directory,
+            "--exclude",
+            "second",
+        ],
     );
+    assert_eq!(code, Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(stdout, "");
+}
+
+/// Each argument error is reported in `clap`'s format on stderr, exits `2`,
+/// and runs nothing.
+#[test]
+fn argument_errors_exit_2_with_an_error_message() {
+    let temp = tempfile::tempdir().unwrap();
+    write_project(temp.path());
+    let directory = temp.path().to_str().unwrap();
+    let file = temp.path().join("depend.json");
+    let file = file.to_str().unwrap();
+
+    for (args, expected) in [
+        (
+            vec!["lsp"],
+            "the following required arguments were not provided",
+        ),
+        (vec!["src"], "unrecognized subcommand 'src'"),
+        (vec!["lint", directory, directory], "unexpected argument"),
+        (vec!["lint", "no-such-directory"], "no such directory"),
+        (vec!["init", file], "not a directory"),
+        (vec!["lint", "--port", "1"], "unexpected argument '--port'"),
+        (
+            vec!["--port", "1", "config"],
+            "unexpected argument '--port'",
+        ),
+        (
+            vec!["lint", "--root", directory],
+            "unexpected argument '--root'",
+        ),
+        (
+            vec!["config", "--port", "1", "--port", "2"],
+            "cannot be used multiple times",
+        ),
+        (vec!["lint", "--bogus"], "unexpected argument '--bogus'"),
+        (vec!["--verbos"], "unexpected argument '--verbos'"),
+        // Help and version are planned in roadmap 3.b.
+        (vec!["--help"], "unexpected argument '--help'"),
+        (vec!["init", "-h"], "unexpected argument '-h'"),
+    ] {
+        let (code, stdout, stderr) = depend_in(temp.path(), &args);
+
+        assert_eq!(code, Some(2), "{args:?}\nstderr:\n{stderr}");
+        assert_eq!(stdout, "", "{args:?}");
+        assert!(stderr.starts_with("error: "), "{args:?}\n{stderr}");
+        assert!(stderr.contains(expected), "{args:?}\n{stderr}");
+    }
+
+    assert!(!temp.path().join("src/depend.json").exists());
 }
 
 /// `build-graph` was removed; it is now an unknown command like any other.
 #[test]
 fn build_graph_is_an_unknown_command() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_str().unwrap();
-    write_project(temp.path());
 
-    let (code, stdout, stderr) = depend(&["build-graph", "--root", root]);
+    let (code, stdout, stderr) = depend_in(temp.path(), &["build-graph"]);
 
     assert_eq!(code, Some(2), "stderr:\n{stderr}");
     assert_eq!(stdout, "");
     assert!(
-        stderr.contains("Invalid arguments: unknown command 'build-graph'"),
+        stderr.contains("error: unrecognized subcommand 'build-graph'"),
+        "{stderr}"
+    );
+}
+
+/// `analyze-rules` was renamed to `lint`, with no alias.
+#[test]
+fn analyze_rules_is_an_unknown_command() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let (code, stdout, stderr) = depend_in(temp.path(), &["analyze-rules"]);
+
+    assert_eq!(code, Some(2), "stderr:\n{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("error: unrecognized subcommand 'analyze-rules'"),
         "{stderr}"
     );
 }

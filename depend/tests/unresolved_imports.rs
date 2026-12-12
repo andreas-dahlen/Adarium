@@ -8,7 +8,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
 
 fn run(command: &str, root: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args([command, "--root"])
+        .arg(command)
         .arg(root)
         .output()
         .expect("Failed to run depend");
@@ -44,7 +44,7 @@ fn resolves_javascript_specifiers_to_typescript_sources() {
     );
     write(root, "src/getPlatform.ts", "export const getPlatform = 1;");
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(success, "expected no violations, got:\n{stdout}");
 }
@@ -61,7 +61,7 @@ fn reports_unresolved_imports_as_undefined_dependencies() {
         r#"import { missing } from "./missing.js";"#,
     );
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(!success, "expected a violation, got:\n{stdout}");
     assert!(
@@ -82,7 +82,7 @@ fn reports_unresolved_imports_from_unclassified_sources() {
     write_config(root);
     write(root, "main.ts", r#"import { missing } from "./missing";"#);
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(!success, "expected a violation, got:\n{stdout}");
     assert!(
@@ -108,7 +108,7 @@ fn ignores_non_source_and_package_imports_and_warns_about_external_ones() {
         "#,
     );
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(success, "expected no violations, got:\n{stdout}");
     // Only the import leaving the project is reported, as a scope warning.
@@ -140,7 +140,7 @@ fn warns_about_unresolved_imports_into_nested_projects() {
     );
     write(root, "child/src/x.ts", "export const x = 1;");
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(success, "expected no violations, got:\n{stdout}");
     assert_eq!(stdout.matches("depends(").count(), 1, "got:\n{stdout}");
@@ -162,7 +162,7 @@ fn keeps_unresolved_parent_imports_inside_the_project() {
         r#"import { missing } from "../shared/missing.js";"#,
     );
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(!success, "expected a violation, got:\n{stdout}");
     assert!(

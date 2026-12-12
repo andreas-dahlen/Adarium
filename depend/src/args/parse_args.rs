@@ -1,4 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
 
 const DEFAULT_EXCLUDED_FOLDERS: &[&str] = &[
     ".git",
@@ -16,148 +21,172 @@ const DEFAULT_EXCLUDED_FOLDERS: &[&str] = &[
 /// The commands `depend` runs (`docs/design.md`, *Commands*).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    AnalyzeRules,
+    Lint,
     Init,
     Lsp,
     ConfigServer,
     Config,
 }
 
-impl Command {
-    /// The command named `name` on the command line, if there is one.
-    fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "analyze-rules" => Some(Self::AnalyzeRules),
-            "init" => Some(Self::Init),
-            "lsp" => Some(Self::Lsp),
-            "config-server" => Some(Self::ConfigServer),
-            "config" => Some(Self::Config),
-            _ => None,
-        }
-    }
-}
-
 pub struct CliArgs {
     pub command: Command,
+    /// The command's directory: the one given, or the current directory.
+    /// Always an existing directory, resolved to its real path.
     pub root: PathBuf,
     pub exclusions: Vec<String>,
     pub verbose: bool,
-    /// Port for `config-server`. `0` (the default) lets the OS assign one.
+    /// Port for `config-server` and `config`. `0` (the default, and the value
+    /// for every other command) lets the OS assign one.
     pub port: u16,
 }
 
-/// Flags followed by a value, and flags that stand alone. Every other
-/// argument that starts with `--` is an error.
-const VALUE_FLAGS: &[&str] = &["--root", "--exclude", "--port"];
-const SWITCHES: &[&str] = &["--verbose"];
+/// The command line as `clap` parses it. These types stay private: the rest
+/// of depend sees `Command` and `CliArgs`. Help and version are off until
+/// roadmap 3.b specifies them.
+#[derive(Parser, Debug)]
+#[command(
+    name = "depend",
+    disable_help_flag = true,
+    disable_help_subcommand = true
+)]
+struct Cli {
+    /// No command means `lint` on the current directory.
+    #[command(subcommand)]
+    command: Option<CliCommand>,
+    #[command(flatten)]
+    shared: SharedFlags,
+}
 
-pub fn parse_args(args: &[String]) -> Result<CliArgs, Box<dyn std::error::Error>> {
-    // The command is the first argument unless that is a flag: with no
-    // arguments, or a leading flag (`depend --root x`), it is the default.
-    let (command_name, args) = match args.split_first() {
-        Some((first, rest)) if !first.starts_with("--") => (Some(first), rest),
-        _ => (None, args),
+/// The flags every command accepts, before or after the command. They are
+/// declared on the top level and on each command, and `parse` combines the
+/// two. `clap`'s `global = true` would lose values: with it, an `--exclude`
+/// after the command replaces one given before it.
+#[derive(Args, Debug, Default)]
+struct SharedFlags {
+    /// Repeating it changes nothing, so it isn't an error.
+    #[arg(long, overrides_with = "verbose")]
+    verbose: bool,
+    #[arg(long, value_name = "name")]
+    exclude: Vec<String>,
+}
+
+#[derive(Subcommand, Debug)]
+enum CliCommand {
+    Lint {
+        #[arg(value_name = "directory", value_parser = parse_directory)]
+        directory: Option<PathBuf>,
+        #[command(flatten)]
+        shared: SharedFlags,
+    },
+    Init {
+        #[arg(value_name = "directory", value_parser = parse_directory)]
+        directory: Option<PathBuf>,
+        #[command(flatten)]
+        shared: SharedFlags,
+    },
+    /// The editor supplies the directory, so it is required.
+    Lsp {
+        #[arg(value_name = "directory", value_parser = parse_directory)]
+        directory: PathBuf,
+        #[command(flatten)]
+        shared: SharedFlags,
+    },
+    Config(ServerArgs),
+    ConfigServer(ServerArgs),
+}
+
+/// `config` and `config-server` are one server with the same arguments.
+#[derive(Args, Debug)]
+struct ServerArgs {
+    #[arg(value_name = "directory", value_parser = parse_directory)]
+    directory: Option<PathBuf>,
+    #[arg(long, value_name = "port", default_value_t = 0)]
+    port: u16,
+    #[command(flatten)]
+    shared: SharedFlags,
+}
+
+/// Parses `args`, the full command line including the program name. An
+/// argument error is printed here, in `clap`'s format, and its exit code is
+/// returned, so `clap`'s types never leave `args/`.
+pub fn parse_args(args: &[String]) -> Result<CliArgs, ExitCode> {
+    parse(args).map_err(|error| {
+        // Help and version (3.b) go to stdout with exit 0; errors to stderr.
+        let _ = error.print();
+        ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+    })
+}
+
+fn parse(args: &[String]) -> Result<CliArgs, clap::Error> {
+    let cli = Cli::try_parse_from(args)?;
+
+    let (command, directory, command_flags, port) = match cli.command {
+        None => (Command::Lint, None, SharedFlags::default(), 0),
+        Some(CliCommand::Lint { directory, shared }) => (Command::Lint, directory, shared, 0),
+        Some(CliCommand::Init { directory, shared }) => (Command::Init, directory, shared, 0),
+        Some(CliCommand::Lsp { directory, shared }) => (Command::Lsp, Some(directory), shared, 0),
+        Some(CliCommand::Config(server)) => (
+            Command::Config,
+            server.directory,
+            server.shared,
+            server.port,
+        ),
+        Some(CliCommand::ConfigServer(server)) => (
+            Command::ConfigServer,
+            server.directory,
+            server.shared,
+            server.port,
+        ),
     };
 
-    let verbose = args.iter().any(|arg| arg == "--verbose");
-
-    let root = match args.iter().position(|arg| arg == "--root") {
-        Some(index) => {
-            let root = args
-                .get(index + 1)
-                .filter(|value| !value.starts_with("--"))
-                .ok_or("--root requires a directory argument")?;
-
-            Path::new(root).canonicalize()?
-        }
-        None => Path::new(".").canonicalize()?,
+    let root = match directory {
+        Some(directory) => directory,
+        None => parse_directory(".").map_err(|message| {
+            Cli::command().error(
+                ErrorKind::Io,
+                format!("the current directory can't be used: {message}"),
+            )
+        })?,
     };
 
-    let port = match args.iter().position(|arg| arg == "--port") {
-        Some(index) => {
-            let value = args
-                .get(index + 1)
-                .filter(|value| !value.starts_with("--"))
-                .ok_or("--port requires a port number")?;
-
-            value.parse::<u16>().map_err(|_| {
-                format!("--port must be a number between 0 and 65535, got '{value}'")
-            })?
-        }
-        None => 0,
-    };
-
+    // The defaults, then the names given before the command, then those after.
     let mut exclusions: Vec<String> = DEFAULT_EXCLUDED_FOLDERS
         .iter()
         .map(|folder| folder.to_string())
         .collect();
 
-    let mut index = 0;
-
-    while index < args.len() {
-        if args[index] == "--exclude" {
-            let folder = args
-                .get(index + 1)
-                .filter(|value| !value.starts_with("--"))
-                .ok_or("--exclude requires a folder name")?;
-
-            if !exclusions.contains(folder) {
-                exclusions.push(folder.clone());
-            }
-
-            index += 1;
+    for name in cli.shared.exclude.into_iter().chain(command_flags.exclude) {
+        if !exclusions.contains(&name) {
+            exclusions.push(name);
         }
-
-        index += 1;
     }
-
-    // Last, so a known flag's own error (e.g. a missing value) comes first.
-    reject_unknown_flags(args)?;
-
-    // After the flags, so a flag error is reported before an unknown command,
-    // as it was when `main` rejected unknown commands.
-    let command = match command_name {
-        Some(name) => {
-            Command::from_name(name).ok_or_else(|| format!("unknown command '{name}'"))?
-        }
-        None => Command::AnalyzeRules,
-    };
 
     Ok(CliArgs {
         command,
         root,
         exclusions,
-        verbose,
+        verbose: cli.shared.verbose || command_flags.verbose,
         port,
     })
 }
 
-/// Fails on the first argument that starts with `--` and is not a known
-/// flag. A value-taking flag's value is skipped, so `--exclude foo` never
-/// reports `foo`.
-fn reject_unknown_flags(args: &[String]) -> Result<(), String> {
-    let mut index = 0;
-
-    while index < args.len() {
-        let arg = args[index].as_str();
-
-        if VALUE_FLAGS.contains(&arg) {
-            if args
-                .get(index + 1)
-                .is_some_and(|value| !value.starts_with("--"))
-            {
-                index += 1;
-            }
-        } else if arg.starts_with("--") && !SWITCHES.contains(&arg) {
-            return Err(format!(
-                "unknown flag '{arg}' (expected --root, --exclude, --port or --verbose)"
-            ));
+/// A command's directory: it must exist and be a directory. It is resolved
+/// to its real path. A file is rejected for now; whether `lint` will accept
+/// one is undecided (`docs/future-ideas.md`).
+fn parse_directory(value: &str) -> Result<PathBuf, String> {
+    let path = Path::new(value).canonicalize().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "no such directory".to_string()
+        } else {
+            error.to_string()
         }
+    })?;
 
-        index += 1;
+    if !path.is_dir() {
+        return Err("not a directory".to_string());
     }
 
-    Ok(())
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -165,221 +194,363 @@ mod tests {
     use super::*;
 
     fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|arg| arg.to_string()).collect()
+        std::iter::once("depend")
+            .chain(list.iter().copied())
+            .map(str::to_string)
+            .collect()
     }
 
-    fn parse(list: &[&str]) -> CliArgs {
-        match parse_args(&args(list)) {
+    fn parse_ok(list: &[&str]) -> CliArgs {
+        match parse(&args(list)) {
             Ok(config) => config,
             Err(error) => panic!("expected {list:?} to parse, got: {error}"),
         }
     }
 
-    fn parse_error(list: &[&str]) -> String {
-        match parse_args(&args(list)) {
+    fn parse_error(list: &[&str]) -> clap::Error {
+        match parse(&args(list)) {
             Ok(_) => panic!("expected {list:?} to fail"),
-            Err(error) => error.to_string(),
+            Err(error) => error,
         }
     }
 
-    #[test]
-    fn port_defaults_to_zero() {
-        assert_eq!(parse(&["config-server"]).port, 0);
+    fn current_directory() -> PathBuf {
+        Path::new(".").canonicalize().unwrap()
     }
 
-    #[test]
-    fn port_accepts_an_explicit_value() {
-        assert_eq!(parse(&["config-server", "--port", "4173"]).port, 4173);
-    }
+    // The command and the directory.
 
     #[test]
-    fn port_accepts_zero_explicitly() {
-        assert_eq!(parse(&["config-server", "--port", "0"]).port, 0);
-    }
+    fn no_arguments_means_lint_on_the_current_directory() {
+        let config = parse_ok(&[]);
 
-    #[test]
-    fn port_accepts_the_maximum_value() {
-        assert_eq!(parse(&["config-server", "--port", "65535"]).port, 65535);
-    }
-
-    #[test]
-    fn port_without_a_value_is_an_error() {
-        let error = parse_error(&["config-server", "--port"]);
-
-        assert_eq!(error, "--port requires a port number");
-    }
-
-    #[test]
-    fn port_followed_by_another_flag_is_an_error() {
-        let error = parse_error(&["config-server", "--port", "--verbose"]);
-
-        assert_eq!(error, "--port requires a port number");
-    }
-
-    #[test]
-    fn non_numeric_port_is_an_error() {
-        let error = parse_error(&["config-server", "--port", "abc"]);
-
-        assert_eq!(
-            error,
-            "--port must be a number between 0 and 65535, got 'abc'"
-        );
-    }
-
-    #[test]
-    fn out_of_range_port_is_an_error() {
-        let error = parse_error(&["config-server", "--port", "70000"]);
-
-        assert_eq!(
-            error,
-            "--port must be a number between 0 and 65535, got '70000'"
-        );
-    }
-
-    #[test]
-    fn negative_port_is_an_error() {
-        let error = parse_error(&["config-server", "--port", "-1"]);
-
-        assert_eq!(
-            error,
-            "--port must be a number between 0 and 65535, got '-1'"
-        );
-    }
-
-    #[test]
-    fn existing_flags_still_parse_alongside_port() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().to_str().unwrap();
-
-        let config = parse(&[
-            "config-server",
-            "--root",
-            root,
-            "--exclude",
-            "generated",
-            "--verbose",
-            "--port",
-            "4173",
-        ]);
-
-        assert_eq!(config.command, Command::ConfigServer);
-        assert_eq!(config.root, temp.path().canonicalize().unwrap());
-        assert!(config.exclusions.contains(&"generated".to_string()));
-        assert!(config.exclusions.contains(&"node_modules".to_string()));
-        assert!(config.verbose);
-        assert_eq!(config.port, 4173);
-    }
-
-    #[test]
-    fn existing_flags_are_unchanged_without_port() {
-        let config = parse(&["analyze-rules"]);
-
-        assert_eq!(config.command, Command::AnalyzeRules);
-        assert_eq!(config.root, Path::new(".").canonicalize().unwrap());
+        assert_eq!(config.command, Command::Lint);
+        assert_eq!(config.root, current_directory());
         assert_eq!(config.exclusions.len(), DEFAULT_EXCLUDED_FOLDERS.len());
         assert!(!config.verbose);
         assert_eq!(config.port, 0);
     }
 
     #[test]
-    fn a_leading_flag_means_the_default_command() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().to_str().unwrap();
-
-        let config = parse(&["--root", root, "--verbose"]);
-
-        assert_eq!(config.command, Command::AnalyzeRules);
-        assert_eq!(config.root, temp.path().canonicalize().unwrap());
-        assert!(config.verbose);
-    }
-
-    #[test]
-    fn a_leading_switch_means_the_default_command() {
-        let config = parse(&["--verbose"]);
-
-        assert_eq!(config.command, Command::AnalyzeRules);
-        assert!(config.verbose);
-    }
-
-    #[test]
     fn every_command_name_parses() {
-        for (name, command) in [
-            ("analyze-rules", Command::AnalyzeRules),
-            ("init", Command::Init),
-            ("lsp", Command::Lsp),
-            ("config-server", Command::ConfigServer),
-            ("config", Command::Config),
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().to_str().unwrap();
+
+        for (list, command) in [
+            (vec!["lint"], Command::Lint),
+            (vec!["init"], Command::Init),
+            (vec!["lsp", directory], Command::Lsp),
+            (vec!["config-server"], Command::ConfigServer),
+            (vec!["config"], Command::Config),
         ] {
-            assert_eq!(parse(&[name, "--verbose"]).command, command, "{name}");
+            assert_eq!(parse_ok(&list).command, command, "{list:?}");
         }
     }
 
     #[test]
-    fn an_unknown_command_is_an_error() {
-        assert_eq!(parse_error(&["bogus"]), "unknown command 'bogus'");
+    fn an_omitted_directory_is_the_current_directory() {
+        for command in ["lint", "init", "config", "config-server"] {
+            assert_eq!(parse_ok(&[command]).root, current_directory(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_directory_is_resolved_to_its_real_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().canonicalize().unwrap();
+        let directory = temp.path().to_str().unwrap();
+
+        for command in ["lint", "init", "lsp", "config", "config-server"] {
+            assert_eq!(parse_ok(&[command, directory]).root, real, "{command}");
+        }
+    }
+
+    #[test]
+    fn lsp_requires_a_directory() {
         assert_eq!(
-            parse_error(&["build-graph"]),
-            "unknown command 'build-graph'"
+            parse_error(&["lsp"]).kind(),
+            ErrorKind::MissingRequiredArgument
         );
     }
 
-    /// As before the enum: flag errors win over an unknown command.
     #[test]
-    fn flag_errors_are_reported_before_an_unknown_command() {
-        assert!(
-            parse_error(&["bogus", "--bad"]).starts_with("unknown flag '--bad'"),
-            "unknown flag first"
-        );
+    fn a_directory_that_does_not_exist_is_an_error() {
+        let error = parse_error(&["init", "no/such/directory"]);
+
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
+        assert!(error.to_string().contains("no such directory"), "{error}");
+    }
+
+    #[test]
+    fn a_file_is_not_a_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("depend.json");
+        std::fs::write(&file, "{}").unwrap();
+        let file = file.to_str().unwrap();
+
+        for command in ["init", "lsp", "config", "config-server"] {
+            let error = parse_error(&[command, file]);
+
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{command}");
+            assert!(error.to_string().contains("not a directory"), "{error}");
+        }
+    }
+
+    /// Current behaviour only: whether `lint` will accept a file, to lint just
+    /// that file, is undecided (`docs/future-ideas.md`). Until then a file is
+    /// rejected like any other non-directory.
+    #[test]
+    fn lint_rejects_a_file_for_now() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("a.ts");
+        std::fs::write(&file, "").unwrap();
+
+        let error = parse_error(&["lint", file.to_str().unwrap()]);
+
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
+        assert!(error.to_string().contains("not a directory"), "{error}");
+    }
+
+    #[test]
+    fn more_than_one_directory_is_an_error() {
         assert_eq!(
-            parse_error(&["bogus", "--port"]),
-            "--port requires a port number"
+            parse_error(&["lint", ".", "."]).kind(),
+            ErrorKind::UnknownArgument
+        );
+    }
+
+    #[test]
+    fn depend_without_a_command_takes_no_directory() {
+        assert_eq!(parse_error(&["src"]).kind(), ErrorKind::InvalidSubcommand);
+    }
+
+    #[test]
+    fn a_directory_starting_with_a_dash_goes_after_double_dash() {
+        // Taken as the directory, so it is checked like one.
+        let error = parse_error(&["lint", "--", "-no-such-directory"]);
+
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    }
+
+    #[test]
+    fn an_unknown_command_is_an_error() {
+        for name in ["bogus", "build-graph", "analyze-rules"] {
+            assert_eq!(
+                parse_error(&[name]).kind(),
+                ErrorKind::InvalidSubcommand,
+                "{name}"
+            );
+        }
+    }
+
+    // `--verbose` and `--exclude`, before or after the command.
+
+    #[test]
+    fn shared_flags_may_come_before_or_after_the_command() {
+        let before = parse_ok(&["--verbose", "--exclude", "generated", "init"]);
+        let after = parse_ok(&["init", "--verbose", "--exclude", "generated"]);
+
+        for config in [before, after] {
+            assert_eq!(config.command, Command::Init);
+            assert!(config.verbose);
+            assert!(config.exclusions.contains(&"generated".to_string()));
+        }
+    }
+
+    #[test]
+    fn shared_flags_without_a_command_mean_lint() {
+        let config = parse_ok(&["--verbose", "--exclude", "generated"]);
+
+        assert_eq!(config.command, Command::Lint);
+        assert!(config.verbose);
+        assert!(config.exclusions.contains(&"generated".to_string()));
+    }
+
+    #[test]
+    fn exclusions_from_both_sides_are_combined() {
+        let config = parse_ok(&[
+            "--exclude",
+            "a",
+            "--exclude",
+            "node_modules",
+            "lint",
+            "--exclude",
+            "b",
+            "--exclude",
+            "a",
+        ]);
+
+        let added = &config.exclusions[DEFAULT_EXCLUDED_FOLDERS.len()..];
+        assert_eq!(added, ["a", "b"]);
+    }
+
+    #[test]
+    fn verbose_may_be_repeated() {
+        for list in [
+            vec!["--verbose", "--verbose"],
+            vec!["lint", "--verbose", "--verbose"],
+            vec!["--verbose", "lint", "--verbose"],
+        ] {
+            assert!(parse_ok(&list).verbose, "{list:?}");
+        }
+    }
+
+    #[test]
+    fn a_flag_value_may_be_written_with_equals() {
+        let config = parse_ok(&["config-server", "--exclude=generated", "--port=4173"]);
+
+        assert!(config.exclusions.contains(&"generated".to_string()));
+        assert_eq!(config.port, 4173);
+    }
+
+    #[test]
+    fn a_value_starting_with_a_dash_needs_equals() {
+        assert_eq!(
+            parse_error(&["lint", "--exclude", "-weird-"]).kind(),
+            ErrorKind::UnknownArgument
+        );
+
+        let config = parse_ok(&["lint", "--exclude=-weird-"]);
+        assert!(config.exclusions.contains(&"-weird-".to_string()));
+    }
+
+    #[test]
+    fn exclude_without_a_value_is_an_error() {
+        assert_eq!(
+            parse_error(&["lint", "--exclude", "--verbose"]).kind(),
+            ErrorKind::InvalidValue
+        );
+    }
+
+    // `--port`.
+
+    #[test]
+    fn port_defaults_to_zero() {
+        assert_eq!(parse_ok(&["config-server"]).port, 0);
+        assert_eq!(parse_ok(&["config"]).port, 0);
+    }
+
+    #[test]
+    fn port_accepts_an_explicit_value() {
+        assert_eq!(parse_ok(&["config-server", "--port", "4173"]).port, 4173);
+        assert_eq!(parse_ok(&["config", "--port", "4173"]).port, 4173);
+    }
+
+    #[test]
+    fn port_accepts_the_bounds() {
+        assert_eq!(parse_ok(&["config-server", "--port", "0"]).port, 0);
+        assert_eq!(parse_ok(&["config-server", "--port", "65535"]).port, 65535);
+    }
+
+    #[test]
+    fn port_and_directory_may_come_in_either_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().canonicalize().unwrap();
+        let directory = temp.path().to_str().unwrap();
+
+        for list in [
+            ["config", directory, "--port", "4173"],
+            ["config", "--port", "4173", directory],
+        ] {
+            let config = parse_ok(&list);
+            assert_eq!(config.root, real);
+            assert_eq!(config.port, 4173);
+        }
+    }
+
+    #[test]
+    fn port_without_a_value_is_an_error() {
+        assert_eq!(
+            parse_error(&["config-server", "--port"]).kind(),
+            ErrorKind::InvalidValue
+        );
+    }
+
+    #[test]
+    fn an_invalid_port_is_an_error() {
+        for value in ["abc", "70000", "-1"] {
+            let error = parse_error(&["config-server", &format!("--port={value}")]);
+
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{value}");
+            assert!(error.to_string().contains("for '--port <port>'"), "{error}");
+        }
+    }
+
+    #[test]
+    fn port_is_only_accepted_after_a_server_command() {
+        for list in [
+            vec!["lint", "--port", "1"],
+            vec!["init", "--port", "1"],
+            vec!["--port", "1"],
+            vec!["--port", "1", "config"],
+        ] {
+            assert_eq!(
+                parse_error(&list).kind(),
+                ErrorKind::UnknownArgument,
+                "{list:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_port_is_an_error() {
+        assert_eq!(
+            parse_error(&["config", "--port", "1", "--port", "2"]).kind(),
+            ErrorKind::ArgumentConflict
+        );
+    }
+
+    // Unknown arguments.
+
+    #[test]
+    fn root_is_no_longer_a_flag() {
+        assert_eq!(
+            parse_error(&["lint", "--root", "."]).kind(),
+            ErrorKind::UnknownArgument
         );
     }
 
     #[test]
     fn an_unknown_flag_is_an_error() {
-        let error = parse_error(&["analyze-rules", "--bogus"]);
+        for list in [
+            vec!["lint", "--bogus"],
+            vec!["lint", "--exlude", "generated"],
+            vec!["--bogus"],
+        ] {
+            assert_eq!(
+                parse_error(&list).kind(),
+                ErrorKind::UnknownArgument,
+                "{list:?}"
+            );
+        }
+    }
 
+    #[test]
+    fn a_single_dash_argument_is_an_error() {
         assert_eq!(
-            error,
-            "unknown flag '--bogus' (expected --root, --exclude, --port or --verbose)"
+            parse_error(&["init", "-x"]).kind(),
+            ErrorKind::UnknownArgument
         );
     }
 
+    /// Help and version are planned in roadmap 3.b. Until then they are
+    /// argument errors like any other.
     #[test]
-    fn a_misspelled_flag_is_an_error() {
-        let error = parse_error(&["analyze-rules", "--exlude", "generated"]);
+    fn help_and_version_are_not_available_yet() {
+        for list in [
+            vec!["--help"],
+            vec!["-h"],
+            vec!["lint", "--help"],
+            vec!["--version"],
+            vec!["-V"],
+        ] {
+            assert_eq!(
+                parse_error(&list).kind(),
+                ErrorKind::UnknownArgument,
+                "{list:?}"
+            );
+        }
 
-        assert!(error.starts_with("unknown flag '--exlude'"), "{error}");
-    }
-
-    #[test]
-    fn an_unknown_leading_flag_is_an_error() {
-        let error = parse_error(&["--bogus"]);
-
-        assert!(error.starts_with("unknown flag '--bogus'"), "{error}");
-    }
-
-    /// `--root=x` isn't supported; it used to be ignored silently, which
-    /// analysed the current directory instead.
-    #[test]
-    fn an_inline_flag_value_is_an_error() {
-        let error = parse_error(&["analyze-rules", "--root=src"]);
-
-        assert!(error.starts_with("unknown flag '--root=src'"), "{error}");
-    }
-
-    #[test]
-    fn flag_values_are_not_taken_for_flags() {
-        let config = parse(&["analyze-rules", "--exclude", "-weird-", "--verbose"]);
-
-        assert!(config.exclusions.contains(&"-weird-".to_string()));
-    }
-
-    #[test]
-    fn a_missing_value_is_reported_before_an_unknown_flag() {
-        let error = parse_error(&["analyze-rules", "--exclude", "--bogus"]);
-
-        assert_eq!(error, "--exclude requires a folder name");
+        assert_eq!(parse_error(&["help"]).kind(), ErrorKind::InvalidSubcommand);
     }
 }

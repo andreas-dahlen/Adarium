@@ -13,6 +13,6 @@ parentId: string | null,
  */
 namespace: string | null, } | { "kind": "file", id: string, name: string, parentId: string, namespaces: NamespaceMembership | null, } | { "kind": "project", id: string, name: string, parentId: string, 
 /**
- * Relative to `--root`, unlike `id`.
+ * Relative to the server's directory, unlike `id`.
  */
 projectId: string, };

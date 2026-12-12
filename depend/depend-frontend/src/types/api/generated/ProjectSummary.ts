@@ -2,14 +2,14 @@
 
 export type ProjectSummary = { 
 /**
- * The project root relative to `--root`, `/`-separated; `.` for the
+ * The project root relative to the server's directory, `/`-separated; `.` for the
  * root itself. An identifier: other endpoints match it against the
  * discovered projects and never join it onto a path.
  */
 id: string, 
 /**
  * For display: the project directory's name (for `.`, the name of the
- * `--root` directory). Not unique and not an identifier.
+ * server's directory). Not unique and not an identifier.
  */
 name: string, 
 /**

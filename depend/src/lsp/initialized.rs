@@ -1,34 +1,49 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use tower_lsp_server::ls_types::{InitializedParams, MessageType, Uri};
 
 use crate::{
+    config::DependConfig,
     lsp::{Backend, publish_diagnostics::publish_diagnostics},
-    project::{ProjectAnalysis, analyze_projects},
+    project::{ProjectAnalysis, analyze_loaded_projects},
 };
 
 impl Backend {
     pub(super) async fn handle_initialized(&self, _: InitializedParams) {
-        // Snapshot the roots so the lock is not held while analysis runs.
-        let project_roots: Vec<(PathBuf, Vec<PathBuf>)> = self
+        // Take the projects out of the lock so it is not held while analysis
+        // runs. Each config is the snapshot loaded at initialisation, shared
+        // with the document analyses, never read again.
+        let projects: Vec<(PathBuf, Vec<PathBuf>, Arc<DependConfig>)> = self
             .projects
             .read()
             .await
             .iter()
-            .map(|project| (project.root.clone(), project.nested_roots.clone()))
+            .map(|project| {
+                (
+                    project.root.clone(),
+                    project.nested_roots.clone(),
+                    Arc::clone(&project.config),
+                )
+            })
             .collect();
 
         let exclusions = self.exclusions.clone();
 
         // Whole-project analysis is blocking filesystem and CPU work, so it runs
-        // off the async runtime (`analyze_projects` runs projects in parallel).
+        // off the async runtime (`analyze_loaded_projects` runs projects in parallel).
         let results = tokio::task::spawn_blocking(move || {
-            let results = analyze_projects(&project_roots, &exclusions);
+            let loaded: Vec<_> = projects
+                .iter()
+                .map(|(root, nested_roots, config)| {
+                    (root.as_path(), nested_roots.as_slice(), config.as_ref())
+                })
+                .collect();
+            let results = analyze_loaded_projects(&loaded, &exclusions);
 
             // Results are in input order: pair each with its project root.
-            project_roots
+            projects
                 .into_iter()
-                .map(|(project_root, _)| project_root)
+                .map(|(project_root, _, _)| project_root)
                 .zip(results)
                 .collect::<Vec<_>>()
         })

@@ -127,6 +127,12 @@ Only imports between supported source files are analysed: JavaScript and TypeScr
 
 A project's source files are found by walking its directory. The walk does not follow symlinks: a symlinked file or directory is not part of the project's files, even when its target is inside the project. The target is analysed under its real path, so a file reachable through a symlink is analysed once. Imports through a symlink are still resolved to their real target (see *Scope Diagnostics*).
 
+An import that resolves to the importing file itself, a self-import, is not analysed. It is not an edge, and it produces no violation, scope warning or specifier warning, because it crosses no boundary between namespaces. Whether a self-import is a mistake is a question for other tools, such as a general linter. The comparison is made after resolution, by real path, so every way of naming the file counts. For example, these are all self-imports:
+
+- `./main`, `./main.ts` and `../src/main.js` in `src/main.ts`;
+- `.` and `./index` in `src/lib/index.ts`;
+- `./alias.ts` in `src/main.ts`, when `src/alias.ts` is a symlink to `src/main.ts`.
+
 Only static `import` and `export … from` statements are recognised; CommonJS `require()` calls are not.
 
 Only relative specifiers (those starting with `.`) are analysed. Package (bare) imports are ignored: they are not edges, and they produce no violation or warning.
@@ -202,7 +208,7 @@ A nested project owns its entire subtree. An enclosing project does not traverse
 
 Imports that resolve into a nested project are not analysed by the enclosing project, in the same way as imports that resolve outside the project root. Likewise, imports from a nested project into its enclosing project resolve outside the nested root and are not analysed. Both are reported as scope warnings.
 
-**Planned** ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)): `analyze-rules`, `config` and `config-server` will also search upward. They will start from their directory (`--root`, by default the current directory) and find the nearest directory at or above it that contains a `depend.json`, then work from that project. If there is none up to the filesystem root, they will fail with a clear error rather than discover projects below. The boundaries described above don't change. `init` and `lsp` keep their current behaviour.
+**Planned** ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)): `lint`, `config` and `config-server` will also search upward. They will start from their directory (by default the current directory) and find the nearest directory at or above it that contains a `depend.json`, then work from that project. If there is none up to the filesystem root, they will fail with a clear error rather than discover projects below. The boundaries described above don't change. `init` and `lsp` keep their current behaviour.
 
 ## Scope Diagnostics
 
@@ -310,25 +316,57 @@ Initialisation adds no namespace or rule semantics; the generated file is an ord
 
 ## Commands
 
+`depend` has five commands: `lint`, `init`, `lsp`, `config-server` and `config`. Each one works on one directory and takes flags. This section describes the command line, what each command does with its directory, and the flags and errors every command shares. Each command's behaviour follows in its own section.
+
+**The command line.**
+
 ```text
-depend [<command>] [--root <dir>] [--exclude <name>]... [--verbose] [--port <0-65535>]
+depend [--verbose] [--exclude <name>]...                          same as depend lint
+depend lint          [<directory>] [--verbose] [--exclude <name>]...
+depend init          [<directory>] [--verbose] [--exclude <name>]...
+depend lsp            <directory>  [--verbose] [--exclude <name>]...
+depend config        [<directory>] [--verbose] [--exclude <name>]... [--port <0-65535>]
+depend config-server [<directory>] [--verbose] [--exclude <name>]... [--port <0-65535>]
 ```
 
-The command is the first argument. Without any arguments, or when the first argument is a flag (it starts with `--`), the command is `analyze-rules` and every argument is parsed as a flag: `depend --root x` is `depend analyze-rules --root x`. Flags are parsed for every command, and a command ignores the known flags it doesn't use. An unknown flag, including a misspelled one or the unsupported `--flag=value` form, is an invalid argument: `Invalid arguments: unknown flag '<flag>' …`, exit `2`. A flag's own error, such as a missing value, is reported first. The commands are `analyze-rules`, `init`, `lsp`, `config-server` and `config`; any other is an invalid argument too: `Invalid arguments: unknown command '<command>'`, exit `2`, reported after any flag error.
+- **The command.** `depend` without a command runs `lint` on the current directory. It takes no directory: `depend src` is an unknown command, so a directory named like a command is never ambiguous.
+- **The directory.** It is at most one positional argument. Omitted, it is the current directory; `lsp` requires one, because the editor supplies it. A directory whose name starts with `-` is given after `--`: `depend lint -- -dir`.
+- **Which flags each command accepts.** Every command, and `depend` on its own, accepts `--verbose` and `--exclude`. Only `config-server` and `config` accept `--port`. Any other flag, a single-dash one included, is an argument error.
+- **Where flags go.** `--verbose` and `--exclude` may come before or after the command, and both places count: `depend --verbose init` runs `init` with debug logging, and `depend --exclude a lint --exclude b` excludes both names. `--port` comes after its command: `depend --port 4173 config` is an argument error.
+- **Repeated flags.** `--exclude` adds a name each time. `--verbose` may be repeated, which changes nothing. `--port` given twice is an argument error.
+- **Flag values.** A value may follow its flag or be joined to it with `=`: `--port 4173` or `--port=4173`. A value that starts with `-` must use `=`: `--exclude=-weird-`.
+
+**Planned** ([roadmap, 3.b](roadmap.md#3b-help-and-version-output)): help (`depend --help`, `depend <command> --help`) and `depend --version`. Until then `-h`, `--help`, `-V`, `--version` and `depend help` are argument errors like any other.
+
+**The directory.** Every command works on one directory, by default the current directory. A directory given on the command line must exist and be a directory, for every command; `init` creates `depend.json`, never the directory itself. It is resolved to its real path when the arguments are parsed. What a command does with its directory:
+
+| Command | Its directory |
+|---|---|
+| `lint` | The root to discover projects below. Every `depend.json` at or below it makes a project (see *Project Boundaries*); it needn't contain one itself. |
+| `init` | The directory to write `depend.json` in. Projects below it are nested and left out (see *Initialisation*). |
+| `lsp` | The root to discover projects below, as for `lint`. |
+| `config-server`, `config` | The root the API discovers projects below. Project ids are relative to it ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). |
+
+A file given as the directory is an argument error (`not a directory`). For `lint` this is current behaviour only: whether `lint` will accept a file, to lint just that file, is undecided ([future ideas](future-ideas.md#3-smaller-ideas)).
+
+[Roadmap feature 4](roadmap.md#4-project-discovery-for-cli-commands) changes what the directory means for `lint`, `config-server` and `config`: see the **Planned** notes in *Project Boundaries* and under each command.
+
+**Flags.**
 
 | Flag | Meaning |
 |---|---|
-| `--root <dir>` | The directory to work on. Default: the current directory. It must exist. |
 | `--exclude <name>` | A name to exclude (see *Exclusions*). Repeatable. It is added to the defaults: `.git`, `.vitest`, `.vite`, `node_modules`, `target`, `dist`, `build`, `coverage`, `.next`, `.nuxt`. |
 | `--verbose` | Log at debug level. Logging goes to stderr. Without it only errors are logged; `RUST_LOG` overrides both. |
-| `--port <n>` | `config-server` and `config` only (see below). |
+| `--port <0-65535>` | `config-server` and `config` only (see below). |
 
 Errors common to every command:
 
 | Situation | Output on stderr | Exit code |
 |---|---|---|
-| Invalid arguments (an unknown command or flag, a missing or invalid flag value, a `--root` that doesn't exist) | `Invalid arguments: …` | `2` |
+| An argument error: an unknown command or flag, a flag the command doesn't accept or in the wrong place, a missing or invalid value, a repeated `--port`, more than one directory, or a directory that doesn't exist or isn't a directory | `error: …`, with a `Usage:` line for most errors | `2` |
 | Any other failure that stops the command | `Application failed: …` | `2` |
+
+An argument error stops `depend` before the command runs. The message names the argument, for example `error: invalid value 'src/a.ts' for '[directory]': not a directory`; when standard error is a terminal, it is coloured.
 
 **Configuration errors.** A project's `depend.json` can fail at two different moments:
 
@@ -337,27 +375,25 @@ Errors common to every command:
 
 Each interface reports a failure where it meets it, so the same problem is classified differently:
 
-| Failure | `analyze-rules` | `lsp` | `config-server` API |
+| Failure | `lint` | `lsp` | `config-server` API |
 |---|---|---|---|
 | When loading | The project's analysis fails: `Failed to analyze project …` is logged as an error, exit `1` | `Depend configuration error: …` at startup; the project then gets no diagnostics | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
 | During analysis | The same as when loading | `Depend analysis error in <root>: …` after the startup analysis | `GET /api/config` succeeds; `GET /api/analysis` reports `failed` |
 
 Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is [roadmap ticket 6.a](roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
 
-**Planned** ([roadmap, feature 3](roadmap.md#3-cli-argument-handling-and-help)): `depend --help`, help for each command (`depend <command> --help`) and `depend --version`. The rules for stray arguments, flags placed before the command and flags a command doesn't use are still to be decided ([roadmap, 3.c](roadmap.md#3c-predictable-argument-parsing)).
+### `lint`
 
-### `analyze-rules`
-
-Discovers every project under `--root` (see *Project Boundaries*), analyses each one, and prints the diagnostics (see *Diagnostics Output*).
+Discovers every project under its directory (see *The directory* and *Project Boundaries*), analyses each one, and prints the diagnostics (see *Diagnostics Output*).
 
 - Exit `1` when there is at least one rule violation, or when the analysis of any project failed (for example because its `depend.json` is invalid; the failure is logged as an error).
 - Exit `0` otherwise. Warnings never affect the exit code.
 
-**Planned** ([roadmap, 4.c](roadmap.md#4c-analyze-rules-from-a-subdirectory)): run from a directory inside a project, `analyze-rules` will use the configuration of the project that owns that directory, meaning the nearest `depend.json` at or above it, the directory itself included. It will report only the findings that belong to that directory and its descendants. Imports are still resolved and judged against the owning project as a whole, and nested projects keep their boundaries. Projects nested below the directory are still analysed, as today, each with its own configuration, and also report only within the directory. When no `depend.json` exists at or above the directory, the command fails with a clear error instead of discovering projects below it. A directory that holds several projects but no `depend.json` of its own, such as a monorepo root, can then no longer be analysed in one run from there.
+**Planned** ([roadmap, 4.c](roadmap.md#4c-lint-from-a-subdirectory)): run from a directory inside a project, `lint` will use the configuration of the project that owns that directory, meaning the nearest `depend.json` at or above it, the directory itself included. It will report only the findings that belong to that directory and its descendants. Imports are still resolved and judged against the owning project as a whole, and nested projects keep their boundaries. Projects nested below the directory are still analysed, as today, each with its own configuration, and also report only within the directory. When no `depend.json` exists at or above the directory, the command fails with a clear error instead of discovering projects below it. A directory that holds several projects but no `depend.json` of its own, such as a monorepo root, can then no longer be analysed in one run from there.
 
 ### `init`
 
-Writes a starting `depend.json` at `--root`: see *Initialisation*, including its exit codes. The LSP and the editor extension don't use it.
+Writes a starting `depend.json` in its directory: see *Initialisation*, including its exit codes. The LSP and the editor extension don't use it.
 
 **Planned** ([roadmap, 4.d](roadmap.md#4d-init-mentions-an-enclosing-project)): `init` may also say when the directory is inside an existing project. It will still initialise exactly the directory it is given, nested inside an existing project if that is where it is, and will never overwrite a `depend.json`.
 
@@ -365,22 +401,17 @@ Writes a starting `depend.json` at `--root`: see *Initialisation*, including its
 
 Runs the language server over stdio, for an editor. stdout carries only the JSON-RPC protocol.
 
-- At startup it discovers the projects under `--root` and loads each `depend.json`. Discovery and configuration errors are shown to the user as messages.
+- At startup it discovers the projects under its directory and loads each `depend.json` once. That snapshot is the project's configuration until the server restarts: the startup analysis and every later document analysis use it. Discovery and configuration errors are shown to the user as messages, and a project whose configuration can't be loaded isn't analysed.
 - It then analyses every project and publishes diagnostics for each file that has any. A project whose analysis fails (for example because a glob pattern in its `depend.json` is invalid; patterns are compiled only during analysis) is shown to the user as an error message, and its files get no diagnostics.
 - When a document is opened or saved, it analyses that document's text as the editor sends it, not the file on disk. A document opened through a symlink is analysed as its real file, the one the CLI analyses (see *Analysed Imports*): its real path decides its project, its namespaces and how its imports resolve, and its diagnostics are published to the document the editor opened. A path that cannot be resolved, for example because the file is no longer on disk, is used as it is. A document belongs to the one project that owns its path (see *Project Boundaries*). An excluded document gets no diagnostics. If a document's analysis fails, it gets no new diagnostics and the failure is only logged: the cause is its project's configuration, which was already reported at startup.
 - Diagnostics are described under *Diagnostics Output*.
 - **Known limitation:** each `depend.json` is read only at startup. A changed configuration takes effect only after the language server restarts.
-- **Known inconsistency:** at startup each `depend.json` is read twice: once at initialisation, where the copy used for later document analyses is kept, and again inside the startup analysis of every project. If the file changes between the two reads, the startup diagnostics and the later document analyses use different configurations, and a configuration error can be reported for one and not the other. The intended behaviour is one startup snapshot per project, used by both. Fixing it is [roadmap ticket 1.c](roadmap.md#1c-the-language-server-keeps-one-configuration-snapshot-per-project).
 
 ### `config-server`
 
-```text
-depend config-server [--root <dir>] [--exclude <name>]... [--port <0-65535>] [--verbose]
-```
+Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. Its directory and `--exclude` define which projects the API discovers. The HTTP routes are specified in `docs/config-server-api.md`: `/api` in §1–§5, everything else in §6.
 
-Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. `--root` and `--exclude` define which projects the API discovers. The HTTP routes are specified in `docs/config-server-api.md`: `/api` in §1–§5, everything else in §6.
-
-**Planned** ([roadmap, 4.e](roadmap.md#4e-config-and-config-server-find-their-root-upward)): the root the API discovers projects from will be the directory of the nearest `depend.json` at or above `--root` (by default the current directory), so that `config` works from any subdirectory of a project. Every project beneath that root will be listed, as today, not only those under the starting directory. When there is no `depend.json` at or above `--root`, the server will fail to start with a clear error. `config` is the same server and behaves the same.
+**Planned** ([roadmap, 4.e](roadmap.md#4e-config-and-config-server-find-their-root-upward)): the root the API discovers projects from will be the directory of the nearest `depend.json` at or above its directory (by default the current directory), so that `config` works from any subdirectory of a project. Every project beneath that root will be listed, as today, not only those under the starting directory. When there is no `depend.json` at or above its directory, the server will fail to start with a clear error. `config` is the same server and behaves the same.
 
 - **Address:** it binds `127.0.0.1` only; this is not configurable.
 - **Port:** `--port` defaults to `0`, which lets the operating system pick a free port, so several instances never collide. An explicit port is bound exactly.
@@ -389,7 +420,7 @@ Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it 
 - **Exit codes:**
   - `0` after a graceful shutdown;
   - `2` if the port is taken or not permitted, with `Application failed: could not bind 127.0.0.1:<port>: …`;
-  - `2` for an invalid `--port` value, with `Invalid arguments: …`.
+  - `2` for an invalid `--port` value, with `error: invalid value …` (see *Commands*).
 - **Frontend lookup:** the frontend directory is chosen once, at startup. It is the first of these that contains `index.html`:
   1. `<executable directory>/frontend/`, the distribution layout. On Linux a symlinked executable resolves to its real location.
   2. `staging/` in the crate directory (`CARGO_MANIFEST_DIR`), the Vite output directory, in debug builds only.
@@ -398,10 +429,6 @@ Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it 
 - **No frontend:** the server still starts and serves the API. Frontend requests get `503` with an explanation (§6 of the API contract). A warning lists the directories checked; it is shown with `--verbose` or `RUST_LOG`.
 
 ### `config`
-
-```text
-depend config [--root <dir>] [--exclude <name>]... [--port <0-65535>] [--verbose]
-```
 
 The interactive variant of `config-server`: the same server, with the same flags, readiness line, signals, shutdown, routes and exit codes. In addition, once the readiness line has been printed, it opens the announced URL in the default browser (`xdg-open`).
 

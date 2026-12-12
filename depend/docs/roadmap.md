@@ -73,7 +73,7 @@ The frontend roadmap is a working document with its own format, written before t
 
 | Feature | Status |
 |---|---|
-| [1. Resolve documented known issues](#1-resolve-documented-known-issues) | Ready |
+| [1. Resolve documented known issues](#1-resolve-documented-known-issues) | Done |
 | [2. Development workflow](#2-development-workflow) | Ready |
 | [3. CLI argument handling and help](#3-cli-argument-handling-and-help) | Ready |
 | [4. Project discovery for CLI commands](#4-project-discovery-for-cli-commands) | Ready |
@@ -90,41 +90,18 @@ The documentation already records these problems. Each can be fixed on its own: 
 
 | Id | Step | Status | Depends on |
 |---|---|---|---|
-| 1.a | The extension sends `.jsx` and `.tsx` documents | Ready | none |
-| 1.b | Atomic final replacement in the packaging scripts | Ready | none |
-| 1.c | The language server keeps one configuration snapshot per project | Ready | none |
-| 1.d | Decide and specify how self-imports are treated | Ready | none |
+| 1.a | The extension sends `.jsx` and `.tsx` documents | Done | none |
+| 1.c | The language server keeps one configuration snapshot per project | Done | none |
+| 1.d | Decide and specify how self-imports are treated | Done | none |
 
 ### 1.a The extension sends `.jsx` and `.tsx` documents
-- **Outcome:** the extension sends `.jsx` and `.tsx` documents to the language server when they are opened and saved, so their diagnostics update like those of `.js` and `.ts` files.
-- **References:**
-  - [`architecture.md`, *The extension*](architecture.md#the-extension) records the issue and its cause: the client's `documentSelector` in `depend-vscode/src/lsp/languageClient.ts`.
-  - The intended behaviour is in [`design.md`, *Analysed Imports*](design.md#analysed-imports) and [*lsp*](design.md#lsp).
-- **To investigate:** whether the extension's tests (`depend-vscode/src/test/`) can cover it.
-
-### 1.b Atomic final replacement in the packaging scripts
-- **Outcome:** when `assemble-dist.sh` and `package-vscode.sh` replace their previous output, a failure part-way leaves the old output in place.
-- **References:** [`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging), *The scripts*, which records the issue.
-- **To investigate:** a replacement that keeps the old directory until the new one is in place, within the rule that the scripts only assemble and copy.
+Done: see [`architecture.md`, *The extension*](architecture.md#the-extension).
 
 ### 1.c The language server keeps one configuration snapshot per project
-- **Outcome:** each `depend.json` is read once at startup, and the startup analysis and the later document analyses use that same configuration.
-- **References:**
-  - [`design.md`, *lsp*](design.md#lsp), *Known inconsistency*, which states the intended behaviour.
-  - [`architecture.md`, *How the analysis pipeline works*](architecture.md#how-the-analysis-pipeline-works).
-  - The doc comment of `handle_initialize` (`src/lsp/initialize.rs`) already claims a single load.
-- **To investigate:** how the startup analysis can take the configuration loaded at initialisation while keeping the analysis path through `project/` that it shares with the CLI ([`CLAUDE.md`, critical reminder 3](../CLAUDE.md#critical-reminders)).
-- **Related:** [6.a](#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api), configuration states. Neither depends on the other.
+Done: see [`design.md`, *lsp*](design.md#lsp) and [`architecture.md`, *How the analysis pipeline works*](architecture.md#how-the-analysis-pipeline-works).
 
 ### 1.d Decide and specify how self-imports are treated
-- **Outcome:** `design.md` says what happens to an import that resolves to its own file, and the code, the specification and the frontend agree.
-- **References:**
-  - The backend drops such imports (`src/dependencies/resolve_dependencies.rs`, test `ignores_self_imports`), but [`design.md`, *Analysed Imports*](design.md#analysed-imports) doesn't say so.
-  - The mismatch is recorded in the frontend roadmap's [*Documentation mismatches found*](../depend-frontend/docs/architecture-editor-roadmap.md#documentation-mismatches-found).
-- **Open decision:** whether self-imports stay dropped, and are specified that way, or become edges that are classified and judged like any other import. The first deliverable is a decision proposal.
-- **Needed by:**
-  - the frontend's self-loop drawing (`selfLoop` in `depend-frontend/src/workspace/imports/routeDependencies.ts`);
-  - the editor plan's selection model, which defines a self-import's pair as `(a, a)` ([plan, *Imports: pairs and groups*](../depend-frontend/docs/architecture-editor-plan.md#imports-pairs-and-groups)).
+Done: self-imports stay dropped. See [`design.md`, *Analysed Imports*](design.md#analysed-imports) and the contract's [edge invariants](config-server-api.md#invariants).
 
 ## 2. Development workflow
 
@@ -136,7 +113,7 @@ Two Justfile recipes, for running the CLI and the Rust checks. Neither changes a
 | 2.b | A recipe that runs the Rust checks | Ready | none |
 
 ### 2.a A recipe that runs the dev build from the current directory
-- **Outcome:** `just run <args>` runs depend's dev build in the directory `just` was invoked from, not in `depend/`. So the default `--root`, and a relative one, mean what they will mean for an installed `depend`.
+- **Outcome:** `just run <args>` runs depend's dev build in the directory `just` was invoked from, not in `depend/`. So the default directory, and a relative one, mean what they will mean for an installed `depend`.
 - **References:** [`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging): the recipes and their rules.
 - **To investigate:**
   - Just's `[no-cd]` attribute together with `cargo run --manifest-path`;
@@ -155,51 +132,71 @@ Two Justfile recipes, for running the CLI and the Rust checks. Neither changes a
 The CLI is hard to discover:
 
 - it has no help and no version output;
-- `--root` means something different for each command;
+- the directory a command works on is given with a `--root` flag, which means something different for each command;
 - some arguments are silently ignored.
 
-This feature documents the commands as they are, adds help and version output, and makes parsing predictable. Where [feature 4](#4-project-discovery-for-cli-commands) later changes what `--root` means for a command, its step updates that command's help.
+This feature renames `analyze-rules` to `lint` and specifies a command interface in which the directory is a positional argument. It then builds that interface with predictable parsing, and adds help and version output.
+
+These steps change how arguments are given, not what a command does with its directory. That stays today's behaviour, which [feature 4](#4-project-discovery-for-cli-commands) changes for some commands. Where feature 4 changes a command's behaviour, its step updates that command's help.
 
 | Id | Step | Status | Depends on |
 |---|---|---|---|
-| 3.a | Document each command's arguments, and what `--root` means for it | Ready | none |
-| 3.b | Help and version output | Ready | 3.a |
-| 3.c | Predictable argument parsing | Ready | none |
+| 3.d | Rename `analyze-rules` to `lint` | Done | none |
+| 3.a | Specify the command interface | Done | 3.d |
+| 3.c | Predictable argument parsing | Done | 3.a |
+| 3.b | Help and version output | Ready | 3.c |
 
-### 3.a Document each command's arguments, and what `--root` means for it
-- **Outcome:** `design.md`'s *Commands* describes every argument and its default as the code behaves today, and says exactly what `--root` does for each command. Today it gives one generic definition: "The directory to work on".
-- **References:**
-  - [`design.md`, *Commands*](design.md#commands);
-  - the evidence: `src/args/parse_args.rs`, `src/main.rs` and the command implementations.
+### 3.d Rename `analyze-rules` to `lint`
+Done: see [`design.md`, *Commands*](design.md#commands) and [*lint*](design.md#lint).
 
-  `--root` defaults to the current directory; `--root .` names that same directory explicitly.
-- **To investigate:** the current meanings, which differ. For `analyze-rules`, `lsp` and the config server it is the root to discover projects below. For `init` it is the directory to write `depend.json` in.
-
-### 3.b Help and version output
-- **Outcome:** `depend --help`, `depend <command> --help` for each command, and `depend --version`, specified in `design.md` and covered by tests.
-- **References:**
-  - the **Planned** note in [`design.md`, *Commands*](design.md#commands);
-  - `tests/cli_args.rs` and the unit tests in `src/args/parse_args.rs`.
-- **Open decisions,** for the plan to propose:
-  - Keep the hand-written parser or adopt `clap`, decided from the actual needs. `clap` would be a new dependency, which `CLAUDE.md` asks to justify.
-  - How each command's help is kept in step with the arguments it accepts.
-  - How `--help` combines with other arguments and with errors.
+### 3.a Specify the command interface
+Done: see [`design.md`, *Commands*](design.md#commands).
 
 ### 3.c Predictable argument parsing
-- **Outcome:** parsing rules a user can predict, specified in `design.md` and covered by tests of valid and invalid combinations.
-- **References:** [`design.md`, *Commands*](design.md#commands), which specifies today's rules.
-- **Open decisions,** for the plan to propose. Each one changes the CLI contract ([`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules), *Contracts are explicit*):
-  - stray positional and single-dash arguments, ignored today: `depend init -h` runs `init`;
-  - flags before the command: `depend --verbose init` runs `analyze-rules` today, because a leading flag means the default command;
-  - flags a command doesn't use, ignored today (`depend init --port 99`);
-  - repeated flags: today the first `--root` wins, and later ones aren't checked;
-  - error messages, such as a missing `--root` directory reported without naming the flag.
+Done: see [`design.md`, *Commands*](design.md#commands) and [`architecture.md`, *How the command line is parsed*](architecture.md#how-the-command-line-is-parsed). Whether `lint` will accept a file is open: see [`future-ideas.md`](future-ideas.md#3-smaller-ideas).
+
+### 3.b Help and version output
+- **Outcome:** `depend` explains itself on the command line.
+  - **Help** for the top level (`depend --help`) and for each command (`depend <command> --help`). `clap` generates it from the parser's definitions, so it can't drift from the arguments. The top-level help says what each command is for, and that `depend` without a command runs `lint` on the current directory.
+  - **Version output** (`depend --version`).
+  - **Both go to stdout and exit `0`.** Argument errors keep going to stderr with exit `2`.
+
+  Help and version describe `depend`; they don't change what any command does. `design.md`'s **Planned** note becomes current behaviour, and tests cover help, version and how they combine with other arguments.
+- **Already decided** (by [3.c](#3c-predictable-argument-parsing) and earlier):
+  - **The parser:** `clap` with derive, its types private to `args/`. `parse_args` already prints whatever `clap` returns and passes on its exit code, so help and version need no new way of reporting ([`architecture.md`, *How the command line is parsed*](architecture.md#how-the-command-line-is-parsed)).
+  - **The command line itself** is settled in [`design.md`, *Commands*](design.md#commands): the commands, the directory argument, which flags each command accepts and where they go. This step describes it; it doesn't change it.
+  - **What 3.c switched off:** `disable_help_flag`, `disable_help_subcommand` and no `version`. Until this step, `-h`, `--help`, `-V`, `--version` and `depend help` are argument errors.
+- **References:**
+  - the **Planned** note in [`design.md`, *Commands*](design.md#commands);
+  - [`architecture.md`, *How the command line is parsed*](architecture.md#how-the-command-line-is-parsed), whose note that help is off changes with this step;
+  - `src/args/parse_args.rs`: the settings above, and the doc comments on its private `clap` types. With help on, `clap` turns those doc comments into help text, and today they are written for maintainers, for example "Repeating it changes nothing, so it isn't an error.";
+  - the tests that check help and version are errors, which this step changes: `help_and_version_are_not_available_yet` in `src/args/parse_args.rs`, and the `--help` and `init -h` cases of `argument_errors_exit_2_with_an_error_message` in `tests/cli_args.rs`.
+- **Open questions,** for the investigation and plan. Each one changes the CLI contract ([`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules), *Contracts are explicit*):
+  - **Short forms.** `-h` and `-V` beside `--help` and `--version`, which are `clap`'s defaults and what an earlier proposal leaned towards, or the long forms only. Whether `-v` means anything: today it is an error, and `--verbose` has no short form.
+  - **`depend help [<command>]`.** Switch on `clap`'s help subcommand, or keep `help` an unknown command.
+  - **Short and long help.** Whether `-h` and `--help` show the same text, or `--help` gives more detail (`clap` distinguishes `about` from `long_about`).
+  - **The version.** What `--version` prints and where the number comes from. `Cargo.toml` says `0.1.0`, the extension `0.0.1` and the frontend `0.0.0`. How it relates to installation ([feature 8](#8-global-installation-and-distribution)).
+  - **Version on a command.** Whether `depend lint --version` works too (`clap`'s `propagate_version`), or only `depend --version`.
+  - **Combinations.** How help and version combine with other arguments, for example:
+    - `depend --help lint` beside `depend lint --help`;
+    - `depend lsp --help`, without the directory `lsp` requires;
+    - help together with an argument error, such as `depend lint --bogus --help` or `depend lint no-such-directory --help`: which wins, and whether order matters. The directory is checked as it is parsed;
+    - `--help` with `--version`, or with `--verbose` and `--exclude`.
+  - **Where help text comes from.** Rewrite the private types' doc comments as user-facing help, or give the help text through attributes and keep the doc comments for maintainers.
+  - **How `lsp` and `config-server` appear.** Both are for editors and tools rather than people. Listed and described as such, which an earlier proposal leaned towards, or hidden.
+  - **What `design.md` specifies, and what the tests check.** The structure and key content of the help (the commands listed, how the tool-facing commands are described, the default command) or its exact text. Likewise, whether tests check key lines or the whole output.
+- **Updates with it:**
+  - `design.md`, *Commands*: the **Planned** note becomes current, and help and version leave the list of argument errors;
+  - `architecture.md`, *How the command line is parsed*;
+  - the tests above.
+
+  The extension is unaffected: it only starts `lsp`.
 
 ## 4. Project discovery for CLI commands
 
-Today every command searches *downward* from `--root`, by default the current directory, for `depend.json` files. Run from a subdirectory of a project, `analyze-rules` finds nothing and exits `0`.
+Today every command searches *downward* for `depend.json` files from the directory it is given, by default the current directory. Run from a subdirectory of a project, `depend lint` finds nothing and exits `0`.
 
-This feature makes `analyze-rules`, `config` and `config-server` find the project that contains the directory they run in, by searching upward. The agreed behaviour is in `design.md` as **Planned** notes, in [*Project Boundaries*](design.md#project-boundaries) and under each command in [*Commands*](design.md#commands). The steps below deliver it.
+This feature makes `lint`, `config` and `config-server` find the project that contains the directory they run in, by searching upward. The agreed behaviour is in `design.md` as **Planned** notes, in [*Project Boundaries*](design.md#project-boundaries) and under each command in [*Commands*](design.md#commands). The steps below deliver it.
 
 - **`lsp` is deliberately unchanged:** the editor supplies its root ([*lsp*](design.md#lsp)).
 - **`init` already behaves as agreed**, apart from an optional message.
@@ -208,7 +205,7 @@ This feature makes `analyze-rules`, `config` and `config-server` find the projec
 |---|---|---|---|
 | 4.a | An upward search in `recurse` | Ready | none |
 | 4.b | Find the project that owns a directory | Ready | 4.a |
-| 4.c | `analyze-rules` from a subdirectory | Ready | 4.b |
+| 4.c | `lint` from a subdirectory | Ready | 4.b |
 | 4.d | `init` mentions an enclosing project | Ready | 4.a |
 | 4.e | `config` and `config-server` find their root upward | Ready | 4.b |
 | 4.f | Report directories that discovery can't read | Ready | none |
@@ -237,19 +234,19 @@ This feature makes `analyze-rules`, `config` and `config-server` find the projec
   - Discovery downward from the owning project is still needed, because dependency resolution needs all of its nested roots.
   - A starting directory inside a directory the project excludes, such as `dist/`.
 
-### 4.c `analyze-rules` from a subdirectory
-- **Outcome:** `analyze-rules` reports findings only for the files at or below the directory it runs in, and judges each file by the project that owns it:
+### 4.c `lint` from a subdirectory
+- **Outcome:** `lint` reports findings only for the files at or below the directory it runs in, and judges each file by the project that owns it:
   - the files of the project that owns the directory, which is the nearest `depend.json` at or above it, with that project's configuration;
   - every project nested below the directory with its own configuration, as today.
 
   Dependency resolution stays against each owning project, and nested project boundaries are respected. When no `depend.json` exists at or above the directory, it gives a clear error instead of falling back to downward discovery.
 
-  For example, `depend analyze-rules` run from `my-project/src`:
+  For example, `depend lint` run from `my-project/src`, or `depend lint src` run from `my-project`:
   - analyses `my-project`'s files under `src` with `my-project/depend.json`;
   - analyses each project nested below `src` with its own `depend.json`;
   - reports nothing for files outside `src`.
 - **References:**
-  - the **Planned** note in [`design.md`, *analyze-rules*](design.md#analyze-rules);
+  - the **Planned** note in [`design.md`, *lint*](design.md#lint);
   - [`architecture.md`, *How the analysis pipeline works*](architecture.md#how-the-analysis-pipeline-works).
 - **To investigate:**
   - How to limit the reported findings without breaking dependency resolution against the owning project, and without producing false unresolved-import or scope warnings. The graph's root is its scope boundary, so it has to stay the owning project's root. Filtering after a full analysis is one option, not a decision.
@@ -266,11 +263,11 @@ This feature makes `analyze-rules`, `config` and `config-server` find the projec
 - **To investigate:** whether "inside an existing project" should take excluded directories into account. `project::owns_path` doesn't.
 
 ### 4.e `config` and `config-server` find their root upward
-- **Outcome:** both commands use the directory of the nearest `depend.json` at or above `--root` as the root they discover projects from. They keep listing every project beneath it, as today, rather than narrowing the UI to the starting directory, and give a clear error when there is no such `depend.json`.
+- **Outcome:** both commands use the directory of the nearest `depend.json` at or above the directory they are given as the root they discover projects from. They keep listing every project beneath it, as today, rather than narrowing the UI to the starting directory, and give a clear error when there is no such `depend.json`.
 - **References:**
   - the **Planned** note in [`design.md`, *config-server*](design.md#config-server);
   - [`architecture.md`, *How the config server starts*](architecture.md#how-the-config-server-starts): one startup path for both commands;
-  - [`config-server-api.md`, *Project ids*](config-server-api.md#project-ids), whose wording, "relative to the server's `--root`", changes with this step.
+  - [`config-server-api.md`, *Project ids*](config-server-api.md#project-ids), whose wording about what project ids are relative to changes with this step.
 - **To investigate:**
   - The fixtures in `tests/config_server.rs`, which may not all have a `depend.json` at their root.
   - `just dev-api` runs from `depend/`, which has one.
@@ -345,7 +342,7 @@ This feature gives "when is a configuration usable" one backend definition, whic
   - **parsed but invalid:** today that means invalid patterns, each identified;
   - **valid.**
 - **References:**
-  - [`design.md`, *lsp*](design.md#lsp) and [*analyze-rules*](design.md#analyze-rules) for how failures are reported today;
+  - [`design.md`, *lsp*](design.md#lsp) and [*lint*](design.md#lint) for how failures are reported today;
   - [`config-server-api.md`, *Project failures*](config-server-api.md#project-failures);
   - how each interface classifies a failure today, in [`design.md`, *Commands*](design.md#commands) (*Configuration errors*);
   - the deduction that a typed failure could make a configuration repairable, in the mutation design's [*What the analysis tells a client today*](config-server-mutation-design.md#what-the-analysis-tells-a-client-today).
@@ -482,11 +479,9 @@ These frontend roadmap steps wait for tickets here. Their status and order are t
 | [Step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope): where the visual and form editors fit | [7.a](#7a-decide-the-first-versions-operations) |
 | [Step 8](../depend-frontend/docs/architecture-editor-roadmap.md#step-8-edit-in-the-workspace): editing in the workspace | [7.b](#7b-auth-a-per-launch-token-and-a-host-check) and [7.e](#7e-the-operation-api-and-the-operations-in-scope), and through 7.e also [7.c](#7c-safe-writing) and [7.d](#7d-validation) |
 | Step 8's decisions: namespace drafts; undo for classifications; whether a Disallow shows its consequences first | Namespace drafts wait on [7.d](#7d-validation) (D8: pairs naming namespaces with no classifications). Undo for classifications waits on [7.a](#7a-decide-the-first-versions-operations)'s scope. Consequences bring in `permittedBy` or previews ([*Built when a feature needs them*](#built-when-a-feature-needs-them)) |
-| The self-loop drawing and the plan's `(a, a)` pair | [1.d](#1d-decide-and-specify-how-self-imports-are-treated) |
-
 ## 8. Global installation and distribution
 
-The goal is a `depend` that can be installed once and run from any project directory, as in `depend init`, `depend analyze-rules` and `depend config`, without the depend repository or `cargo run`. Today there is a distribution for VS Code and a local one ([`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging)), but no way to install `depend` on its own.
+The goal is a `depend` that can be installed once and run from any project directory, as in `depend init`, `depend lint` and `depend config`, without the depend repository or `cargo run`. Today there is a distribution for VS Code and a local one ([`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging)), but no way to install `depend` on its own.
 
 | Id | Step | Status | Depends on |
 |---|---|---|---|

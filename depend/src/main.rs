@@ -35,14 +35,12 @@ use crate::project::{
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().collect();
 
+    // `args/` has already printed an argument error; only its code is left.
     let config = match parse_args(&args) {
         Ok(config) => config,
-        Err(error) => {
-            eprintln!("Invalid arguments: {error}");
-            return ExitCode::from(2);
-        }
+        Err(exit_code) => return exit_code,
     };
 
     let log_level = if config.verbose { "debug" } else { "error" };
@@ -78,7 +76,7 @@ async fn main() -> std::process::ExitCode {
                     Ok(std::process::ExitCode::FAILURE)
                 }
             },
-            Command::AnalyzeRules => {
+            Command::Lint => {
                 let projects: Vec<(PathBuf, Vec<PathBuf>)> = discover_projects(&root, &exclusions)?
                     .into_iter()
                     .map(|project| (project.root, project.nested_roots))

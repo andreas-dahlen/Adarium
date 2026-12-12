@@ -3,7 +3,7 @@ import type { ProjectList } from '@generated/ProjectList.ts'
 import type { ProjectSummary } from '@generated/ProjectSummary.ts'
 
 /**
-`GET /api/projects`: the projects the backend discovered under `--root`, as a
+`GET /api/projects`: the projects the backend discovered under its directory, as a
 flat list where every parent comes before its children.
 
 The path is absolute, so it reaches the server's `/api` from any client

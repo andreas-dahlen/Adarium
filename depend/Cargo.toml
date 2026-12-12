@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 recurse = { path = "../../dev/rust-libs/recurse" }
+clap = { version = "4.6.7", features = ["derive"] }
 env_logger = "0.11.11"
 globset = "0.4.21"
 log = "0.4.35"

@@ -75,7 +75,7 @@ enum ApiTreeNode {
         id: String,
         name: String,
         parent_id: String,
-        /// Relative to `--root`, unlike `id`.
+        /// Relative to the server's directory, unlike `id`.
         project_id: String,
     },
 }
@@ -194,7 +194,7 @@ enum ApiScopeTarget {
 
 /// `GET /api/analysis?project=<id>`: one project's tree, dependency edges and
 /// diagnostics (`docs/config-server-api.md` §4.2). The project is analysed
-/// like `depend analyze-rules` analyses it.
+/// like `depend lint` analyses it.
 pub(super) async fn get_analysis(
     State(state): State<Arc<ApiState>>,
     query: Result<Query<ApiProjectQuery>, QueryRejection>,
@@ -689,7 +689,7 @@ mod tests {
     }
 
     /// Only the outermost nested projects are nodes, as leaves; their ids
-    /// are relative to the analysed project and `projectId` to `--root`.
+    /// are relative to the analysed project and `projectId` to the server's directory.
     #[tokio::test]
     async fn nested_projects_are_leaf_project_nodes() {
         let temp = tempfile::tempdir().unwrap();

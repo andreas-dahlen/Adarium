@@ -8,7 +8,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
 
 fn run(command: &str, root: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args([command, "--root"])
+        .arg(command)
         .arg(root)
         .output()
         .expect("Failed to run depend");
@@ -34,7 +34,7 @@ fn declared(config: &serde_json::Value) -> Vec<&str> {
 }
 
 #[test]
-fn generates_config_that_analyze_rules_accepts() {
+fn generates_config_that_lint_accepts() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
 
@@ -84,7 +84,7 @@ fn generates_config_that_analyze_rules_accepts() {
         })
     );
 
-    let (success, output) = run("analyze-rules", root);
+    let (success, output) = run("lint", root);
     assert!(success, "expected no violations after init, got:\n{output}");
 }
 
@@ -143,7 +143,7 @@ fn excludes_nested_projects() {
         child_config
     );
 
-    let (success, output) = run("analyze-rules", root);
+    let (success, output) = run("lint", root);
     assert!(success, "expected no violations after init, got:\n{output}");
 }
 
@@ -166,7 +166,7 @@ fn does_not_declare_excluded_files() {
     write(root, "src/dist/bundle.ts", "export const d = 1;");
 
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args(["init", "--root"])
+        .arg("init")
         .arg(root)
         .args(["--exclude", "generated"])
         .output()

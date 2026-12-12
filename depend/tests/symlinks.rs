@@ -13,7 +13,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
 
 fn analyze(root: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args(["analyze-rules", "--root"])
+        .arg("lint")
         .arg(root)
         .output()
         .expect("Failed to run depend");

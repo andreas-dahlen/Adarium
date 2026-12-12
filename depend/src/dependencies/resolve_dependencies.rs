@@ -231,7 +231,19 @@ fn resolve_dependencies_for_file(
 
                 let resolved_path = relative_path.to_path_buf();
 
-                if resolved_path == source_path || !absolute_path.is_file() {
+                // A self-import crosses no boundary, so it is not analysed
+                // (`docs/design.md`, *Analysed Imports*). Both paths are real
+                // paths, so a self-import through a symlink is caught too.
+                if resolved_path == source_path {
+                    log::debug!(
+                        "Ignoring import '{}' from '{}': it resolves to the importing file itself",
+                        dependency.specifier,
+                        source_path.display()
+                    );
+                    continue;
+                }
+
+                if !absolute_path.is_file() {
                     continue;
                 }
 
@@ -824,6 +836,41 @@ mod tests {
             &["./main.ts", "./main", "../src/main.js"],
             &[],
         );
+
+        assert!(resolution.edges.is_empty());
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    /// `.` and `./index` from an `index.ts` resolve to that same file.
+    #[test]
+    fn ignores_self_imports_through_the_directory_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+        std::fs::write(root.join("src/utils/index.ts"), "").unwrap();
+
+        let resolution = resolve(
+            root,
+            "src/utils/index.ts",
+            &[".", "./index", "../utils"],
+            &[],
+        );
+
+        assert!(resolution.edges.is_empty());
+        assert!(resolution.out_of_scope.is_empty());
+    }
+
+    /// The resolver follows the symlink to its real target, which is the
+    /// importing file itself.
+    #[cfg(unix)]
+    #[test]
+    fn ignores_self_imports_through_a_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_project_source_data(root);
+        std::os::unix::fs::symlink("main.ts", root.join("src/alias.ts")).unwrap();
+
+        let resolution = resolve(root, "src/main.ts", &["./alias.ts", "./alias"], &[]);
 
         assert!(resolution.edges.is_empty());
         assert!(resolution.out_of_scope.is_empty());

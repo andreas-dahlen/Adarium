@@ -8,7 +8,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
 
 fn run(command: &str, root: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_depend"))
-        .args([command, "--root"])
+        .arg(command)
         .arg(root)
         .output()
         .expect("Failed to run depend");
@@ -38,7 +38,7 @@ fn unknown_rule_names_allow_nothing() {
     write(root, "src/main.ts", r#"import { b } from "./b";"#);
     write(root, "src/b.ts", "export const b = 1;");
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(!success, "expected a violation, got:\n{stdout}");
     assert!(
@@ -71,7 +71,7 @@ fn a_namespace_in_both_slots_is_evaluated_once() {
     );
     write(root, "src/ui/other.ts", "export const other = 1;");
 
-    let (success, stdout) = run("analyze-rules", root);
+    let (success, stdout) = run("lint", root);
 
     assert!(success, "expected no violations, got:\n{stdout}");
 }

@@ -8,7 +8,7 @@ This README is a guide to that web app's API, for working on the frontend (`depe
 
 | Endpoint | What it returns | Status |
 |---|---|---|
-| [`GET /api/projects`](#get-apiprojects) | Every project under the server's `--root` | Implemented |
+| [`GET /api/projects`](#get-apiprojects) | Every project under the server's directory | Implemented |
 | [`GET /api/analysis?project=<id>`](#get-apianalysisprojectid) | One project's file tree, imports and diagnostics | Implemented |
 | [`GET /api/config?project=<id>`](#get-apiconfigprojectid) | One project's `depend.json`, as the backend reads it | Implemented |
 | [Changing `depend.json`](#not-yet-implemented-changing-dependjson) | Writes, such as setting a policy or deleting a namespace | Not yet implemented |
@@ -27,10 +27,10 @@ The frontend always calls relative paths such as `/api/projects`. In development
 
 ### Projects are named by id
 
-A **project** is a directory that contains a `depend.json`. Its **id** is its path relative to the server's `--root`, with `/` separators. The root itself is `"."`.
+A **project** is a directory that contains a `depend.json`. Its **id** is its path relative to the server's directory (`depend config-server /work/repo`), with `/` separators. The root itself is `"."`.
 
 ```text
---root /work/repo         →  "."
+/work/repo                →  "."
 /work/repo/packages/core  →  "packages/core"
 ```
 
@@ -80,7 +80,7 @@ Keys are `camelCase` and enumerated values are `kebab-case` (`"disallowed-import
 
 ## `GET /api/projects`
 
-Lists every project under `--root`, without analysing any of them. Use it to fill a project picker.
+Lists every project under the server's directory, without analysing any of them. Use it to fill a project picker.
 
 ```json
 {
@@ -100,7 +100,7 @@ Frontend client: `getProjects()` in `src/api/getProjects.ts`.
 
 ## `GET /api/analysis?project=<id>`
 
-Analyses one project, exactly as `depend analyze-rules` does, and returns everything needed to draw it: a file tree, the imports between files, and the problems found. This is the main endpoint for a tree or graph view.
+Analyses one project, exactly as `depend lint` does, and returns everything needed to draw it: a file tree, the imports between files, and the problems found. This is the main endpoint for a tree or graph view.
 
 A successful response has five lists:
 
@@ -117,7 +117,7 @@ A successful response has five lists:
 The three relationships are kept apart, and that is the key to rendering the response:
 
 - **The tree** is only `parentId` on each node. The root `"."` has `parentId: null`.
-- **The imports** are only `edges`: `sourceId` → `targetId`. Both are node ids. `targetId` is `null` when the import didn't resolve, so there is nothing to draw a line to.
+- **The imports** are only `edges`: `sourceId` → `targetId`. Both are node ids. `targetId` is `null` when the import didn't resolve, so there is nothing to draw a line to. It is never the same as `sourceId`: a file that imports itself has no edge for it.
 - **The diagnostics** point at edges by `edgeId`. A `scopeWarning` carries its own `sourceId` and `targetId` instead, because it isn't an edge.
 
 So to show the problems on a file, collect the violations and specifier warnings whose edge has that file as `sourceId`, plus the scope warnings with that `sourceId`. A folder's problems are its descendants' problems; the frontend adds them up. One edge can have both a violation and a specifier warning.

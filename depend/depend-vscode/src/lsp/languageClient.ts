@@ -9,13 +9,15 @@ export function createLanguageClient(
 ): LanguageClient {
   const serverOptions = {
     command: serverPath,
-    args: ['lsp', '--root', projectRoot, '--verbose'],
+    args: ['lsp', projectRoot, '--verbose'],
   }
 
   const clientOptions = {
     documentSelector: [
       { scheme: 'file', language: 'javascript' },
       { scheme: 'file', language: 'typescript' },
+      { scheme: 'file', language: 'javascriptreact' },
+      { scheme: 'file', language: 'typescriptreact' },
     ],
     outputChannelName: 'Depend Language Server',
   }
