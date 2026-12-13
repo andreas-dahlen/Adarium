@@ -44,6 +44,16 @@ pub(super) struct ApiAnalysis {
     violations: Vec<ApiViolation>,
     scope_warnings: Vec<ApiScopeWarning>,
     specifier_warnings: Vec<ApiSpecifierWarning>,
+    allowed_pairs: Vec<ApiAllowedPair>,
+}
+
+/// `violations::AllowedPair`: namespace `source` may import namespace
+/// `target`. Names, not ids.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AllowedPair"))]
+struct ApiAllowedPair {
+    source: String,
+    target: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -304,6 +314,14 @@ fn build_analysis(
             },
         ),
         scope_warnings: map_scope_warnings(&report.analysis.scope_warnings, &node_index),
+        allowed_pairs: report
+            .allowed_pairs
+            .iter()
+            .map(|pair| ApiAllowedPair {
+                source: pair.source.clone(),
+                target: pair.target.clone(),
+            })
+            .collect(),
         project_id,
     })
 }
@@ -425,6 +443,91 @@ mod tests {
         assert_eq!(body["status"], "failed");
         assert_eq!(body["projectId"], "packages/a");
         assert!(!body["error"].as_str().unwrap().is_empty());
+        assert!(body.get("allowedPairs").is_none(), "{body}");
+    }
+
+    /// Every pair the rules define, sorted and unique: unused pairs, a
+    /// namespace's pair with itself and names no file has are included. The
+    /// violations are evaluated with the same pairs.
+    #[tokio::test]
+    async fn allowed_pairs_are_the_rules_expanded() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{
+                "folders": [
+                    { "namespace": "ui", "patterns": ["src/ui/**"] },
+                    { "namespace": "domain", "patterns": ["src/domain/**"] },
+                    { "namespace": "shared", "patterns": ["src/shared/**"] }
+                ],
+                "rules": [
+                    { "namespaces": ["ui"], "allowImports": ["domain", "shared", "ui"] },
+                    { "namespaces": ["ui"], "allowImports": ["domain"] },
+                    { "namespaces": ["domain"], "allowImports": ["shraed"] },
+                    { "namespaces": ["shared"], "allowImports": [] }
+                ]
+            }"#,
+        );
+        write(
+            root,
+            "src/ui/view.ts",
+            "import { user } from '../domain/user';\n",
+        );
+        write(
+            root,
+            "src/domain/user.ts",
+            "import { format } from '../shared/format';\n",
+        );
+        write(root, "src/shared/format.ts", "");
+
+        let body = analysis(root, &[], "?project=.").await;
+
+        assert_eq!(
+            body["allowedPairs"],
+            json!([
+                { "source": "domain", "target": "shraed" },
+                { "source": "ui", "target": "domain" },
+                { "source": "ui", "target": "shared" },
+                { "source": "ui", "target": "ui" },
+            ])
+        );
+        assert_eq!(body["edges"][0]["sourceId"], "src/domain/user.ts");
+        assert_eq!(
+            body["violations"],
+            json!([{ "edgeId": "e1", "kind": "disallowed-import" }])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_project_without_rules_has_no_allowed_pairs() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(temp.path(), ".", "{}");
+        write(temp.path(), "src/main.ts", "");
+
+        let body = analysis(temp.path(), &[], "?project=.").await;
+
+        assert_eq!(body["allowedPairs"], json!([]));
+    }
+
+    /// The pairs come from the configuration, not from the files.
+    #[tokio::test]
+    async fn allowed_pairs_need_no_source_files() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(
+            temp.path(),
+            ".",
+            r#"{ "rules": [{ "namespaces": ["app"], "allowImports": ["ui"] }] }"#,
+        );
+
+        let body = analysis(temp.path(), &[], "?project=.").await;
+
+        assert_eq!(node_ids(&body), ["."]);
+        assert_eq!(
+            body["allowedPairs"],
+            json!([{ "source": "app", "target": "ui" }])
+        );
     }
 
     /// Files (with or without imports) and their ancestor folders are nodes,

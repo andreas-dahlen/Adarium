@@ -27,7 +27,7 @@ Throughout, statements are marked by kind where it matters:
 | D3 | [Classification operations](#d3-classification-operations) | Agreed, one detail open | Classify, Unclassify, Replace pattern text, Move level; succeed without change when the end state holds, refuse when it can't be determined |
 | D4 | [Allowed-pair operations](#d4-allowed-pair-operations) | Agreed | Allow and Disallow (A, B) on the set of allowed pairs |
 | D4b | [Namespace operations](#d4b-namespace-operations) | Agreed | Rename (refused if the new name is in use) and Delete; no Merge |
-| D5 | [Read model](#5-open-decisions) | Open | The read-only part (the allowed pairs) is planned with the workspace's relationship layer; the editing part waits for D11 |
+| D5 | [Read model](#5-open-decisions) | Open, read-only part delivered | The read-only part (memberships and the allowed pairs) is in `/api/analysis`; the editing part waits for D11 |
 | D11 | [First-version scope](#5-open-decisions) | Open | |
 | D6 | [Staleness and concurrency](#5-open-decisions) | Open | |
 | D7 | [Encoding into the file](#5-open-decisions) | Open | |
@@ -106,37 +106,25 @@ Constraints that apply to any mutation endpoint:
 
 ### What the analysis tells a client today
 
-These findings come from an investigation of the backend for the frontend's architecture editor (2026-12-10, reassessed the same day). They were rechecked against the code on 2026-12-12. They are the inputs to [D5](#5-open-decisions) and to the roadmap's [feature 5](roadmap.md#5-backend-support-for-the-read-only-workspace).
+These findings come from an investigation of the backend for the frontend's architecture editor (2026-12-10, reassessed the same day). They were rechecked against the code on 2026-12-12. They are inputs to the open decisions: D5's editing part, [D6, D8 and D10](#5-open-decisions), and `permittedBy` under the roadmap's [*Built when a feature needs them*](roadmap.md#built-when-a-feature-needs-them).
 
-**Fact (code): `/api/analysis` carries the backend's resolved view of a project, from one load of `depend.json`.** `api/get_analysis` calls `project::analyze_project_report` once. The response contains:
+**Fact (code): `/api/analysis` describes a project from one load of `depend.json`.** What it carries is defined by the contract ([`config-server-api.md`, *`GET /api/analysis`*](config-server-api.md#42-get-apianalysisprojectid)): each file's memberships in both slots, each folder's presentation-only label, the imports, at most one violation per import, the warnings and the allowed pairs. Two facts beyond the contract matter for editing:
 
-- each file's memberships in both slots (`FileNode.namespaces`). These are exactly the memberships its imports were evaluated with, because `namespaces::resolve_namespaces` builds the memberships and the namespace edges from one map;
-- each folder's own label (`FolderNode.namespace`), which is presentation only;
-- the imports (`edges`);
-- at most one violation per import, whose `kind` says why. An import without a violation is allowed (`architecture.md`, [*Rules and violations*](architecture.md#rules-and-violations));
-- the warnings.
+- A file's memberships (`FileNode.namespaces`) are exactly the memberships its imports were evaluated with (`architecture.md`, [*Rules and violations*](architecture.md#rules-and-violations)).
+- An import without a violation is allowed. That holds in the code and follows from `design.md`'s *Rule Evaluation*, but the contract doesn't say so. Whether it should is *Explicit verdicts* under [*Built when a feature needs them*](roadmap.md#built-when-a-feature-needs-them).
 
-The domain `Violation` also carries both sides' memberships; the API leaves them out because they are the nodes'.
-
-The contract doesn't promise the single load, or that an edge without a violation is allowed. Both hold in the code, and both follow from `design.md`'s *Rule Evaluation*. Whether the contract should state them is open: see roadmap [5.a](roadmap.md#5a-the-allowed-pairs-in-apianalysis) and *Explicit verdicts* under [*Built when a feature needs them*](roadmap.md#built-when-a-feature-needs-them).
+The contract promises the single load, so reading needs no version token: the frontend never combines two versions of the file. Whether writes need one is D6 ([The version token](#the-version-token)).
 
 **Fact (code): some things nothing computes.**
 
-- **The allowed pairs.** The rules reach the frontend only through `/api/config`, in grouped form and from a separate load. The analysis can't stand in for them. A permitted import from a file in `ui` and `forms` (one per slot) to a file in `domain` shows only that `ui → domain` *or* `forms → domain` is allowed, and a pair that no import uses leaves no trace.
 - **Which pairs permit an import (`permittedBy`).** `find_violations` stops at the first permitting combination and records only failures.
 - **The level view, provenance and a list of the project's namespaces.** `last_match` finds the winning declaration and discards it (see [How configuration is read today](#how-configuration-is-read-today)).
-
-**Deduction: the relationship data rests on specified semantics only.**
-
-- The allowed pairs follow from `design.md`'s [*Rule Evaluation*](design.md#rule-evaluation). [D4](#d4-allowed-pair-operations) adds operations on them; it doesn't define them.
-- A read-only slice containing only the pairs needs no compiled globs, level view, provenance or `permittedBy`.
-- If the pairs come from the same load as the analysis, the frontend never combines two versions of the file, so reading needs no version token. D6 decides separately whether writes need one ([The version token](#the-version-token)).
 
 **Deduction: a list of namespaces depends on its definition.**
 
 - A list defined by D4b's "in use" set needs one part of [the level view](#the-level-view), dropping dead copies of patterns, and counts classifications that match no current file, which the analysis doesn't show.
-- A list of the names observed in the analysis, from the memberships and later the pairs, needs nothing new. The read-only workspace uses that one (D5).
-- Nothing in the read-only workspace needs the level view. It becomes an API question only if editing offers precedence, or a form that lists classifications in order (roadmap [7.a](roadmap.md#7a-decide-the-first-versions-operations)).
+- A list of the names observed in the analysis, from the memberships and the pairs, needs nothing new. The read-only workspace uses that one (D5).
+- Nothing in the read-only workspace needs the level view. It becomes an API question only if editing offers precedence, or a form that lists classifications in order (roadmap [2.a](roadmap.md#2a-decide-the-first-versions-operations)).
 
 **Deduction: how much of a verdict the existing data explains depends on the verdict.** Each side of an import has at most two namespaces, one per slot, so there are at most four combinations of a source namespace and a target namespace.
 
@@ -147,7 +135,7 @@ The contract doesn't promise the single load, or that an edge without a violatio
   - When either side has two, only `permittedBy` says which one permitted the import without repeating `find_violations` in the frontend.
   - Explaining a permission would change only the output of `violations/`: each import's memberships, with their slots, already reach it.
 
-**Deduction: a typed failure could make a broken configuration repairable.** A failure that names an invalid pattern by slot, namespace and pattern text may be enough to repair it later through [Replace pattern text](#replace-pattern-text-slot-old-new), without partial results. That is an input to [D8](#5-open-decisions) and to roadmap [6.a](roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
+**Deduction: a typed failure could make a broken configuration repairable.** A failure that names an invalid pattern by slot, namespace and pattern text may be enough to repair it later through [Replace pattern text](#replace-pattern-text-slot-old-new), without partial results. That is an input to [D8](#5-open-decisions) and to roadmap [1.a](roadmap.md#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
 
 **Fact (docs):** because graph construction never sees the configuration, the backend can evaluate a hypothetical configuration against the same graph (`architecture.md`, [*Why the stages are kept apart*](architecture.md#why-the-stages-are-kept-apart)). That keeps consequences and previews cheap and exact in the backend.
 
@@ -434,7 +422,7 @@ Whether a response reports "nothing changed" is [D9](#5-open-decisions).
 
 **Agreed.** Two operations: **Allow (A, B)** and **Disallow (A, B)**.
 
-- **Rules mean a set of pairs.** An import is allowed when any rule has a source namespace in `namespaces` and a target namespace in `allowImports` (`violations/find_violations.rs`). Order doesn't matter, duplicates add nothing, and grouping is a compact notation: `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` means the four pairs `ui → shared`, `ui → db`, `api → shared` and `api → db`.
+- **Rules mean a set of pairs.** An import is allowed when any rule has a source namespace in `namespaces` and a target namespace in `allowImports`. The set is defined in `design.md`, *Rule Evaluation*, and `/api/analysis` shows it as `allowedPairs`. Order doesn't matter, duplicates add nothing, and grouping is a compact notation: `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` means the four pairs `ui → shared`, `ui → db`, `api → shared` and `api → db`.
 - **Both succeed without change** when the pair is already in the requested state. Neither refers to anything that could be missing, so neither is ever refused because a client is stale.
 - **Disallow removes exactly the named pair and no other.** Disallowing `ui → db` in the example keeps the other three pairs; in the file that means splitting the grouped rule. The splitting is [D7](#5-open-decisions).
 - A namespace's pair with itself (`ui → ui`) is an ordinary rule pair.
@@ -478,12 +466,12 @@ Not planned. If it were added, its meaning would be: substitute the name, keep t
 
 ## 5. Open decisions
 
-**Nothing in this section is decided.** It lists the remaining decisions in the order they are planned to be taken, with what each covers and the inputs already in this document. The first-version scope (D11) comes before the write-path decisions (D6–D9), so that those need deciding only for what is in scope. That order is owned by the root [roadmap](roadmap.md#7-configuration-editing-api): its ticket 7.a decides the operations part of the scope, and tickets 7.b–7.e build the write path. The editor part of D11 is the frontend roadmap's [step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope).
+**Nothing in this section is decided.** It lists the remaining decisions in the order they are planned to be taken, with what each covers and the inputs already in this document. The first-version scope (D11) comes before the write-path decisions (D6–D9), so that those need deciding only for what is in scope. That order is owned by the root [roadmap](roadmap.md#2-configuration-editing-api): its ticket 2.a decides the operations part of the scope, and tickets 2.b–2.e build the write path. The editor part of D11 is the frontend roadmap's [step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope).
 
 | # | Decision | Covers | Depends on | Inputs |
 |---|---|---|---|---|
-| D5 | Read model | What the frontend reads in order to show the configuration and issue the operations, and how this relates to `GET /api/config` and `/api/analysis`. In three parts: **already delivered:** effective memberships (`FileNode.namespaces` in `/api/analysis`); **read-only relationship data:** the allowed pairs, planned in `/api/analysis` from the same load when the workspace's relationship layer is built (*Agreed (2026-12-10):* the pairs only, with no list of namespaces, computed from one definition shared with `find_violations`; the facts and deductions behind it are in [What the analysis tells a client today](#what-the-analysis-tells-a-client-today)) (root roadmap [5.a](roadmap.md#5a-the-allowed-pairs-in-apianalysis)); **editing:** each slot's level view, the names in use (D4b) and which classification gives each file its namespace (provenance), decided as far as D11's scope needs them | D2–D4b; the editing part also D11 | Provenance isn't computed today: `last_match` discards the winning declaration ([How configuration is read today](#how-configuration-is-read-today)). `/api/analysis` loads the configuration separately from `/api/config` ([Who else reads `depend.json`](#who-else-reads-dependjson)). The read-only namespace selector lists the names observed in memberships and allowed pairs, not D4b's "in use" (root roadmap, [*Built when a feature needs them*](roadmap.md#built-when-a-feature-needs-them)) |
-| D11 | First-version scope | Which operations and which editor experiences (visual, form) belong to the first version, so that D3's open detail and D6–D9 are decided only as far as that scope needs them | D1–D4b; informed by D5's first slice and by experience with the read-only workspace | The questions listed in root roadmap [7.a](roadmap.md#7a-decide-the-first-versions-operations) (operations) and the frontend roadmap's [step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope) (editor experiences); [`future-ideas.md` §2](future-ideas.md#2-editing-dependjson-from-the-frontend) for proposals |
+| D5 | Read model | What the frontend reads in order to show the configuration and issue the operations, and how this relates to `GET /api/config` and `/api/analysis`. In three parts: **already delivered:** effective memberships (`FileNode.namespaces` in `/api/analysis`); **read-only relationship data, delivered:** the allowed pairs (`allowedPairs` in `/api/analysis`, [contract §4.2](config-server-api.md#allowed-pairs)), with no list of namespaces; **editing:** each slot's level view, the names in use (D4b) and which classification gives each file its namespace (provenance), decided as far as D11's scope needs them | D2–D4b; the editing part also D11 | Provenance isn't computed today: `last_match` discards the winning declaration ([How configuration is read today](#how-configuration-is-read-today)). `/api/analysis` loads the configuration separately from `/api/config` ([Who else reads `depend.json`](#who-else-reads-dependjson)). The read-only namespace selector lists the names observed in memberships and allowed pairs, not D4b's "in use" (root roadmap, [*Built when a feature needs them*](roadmap.md#built-when-a-feature-needs-them)) |
+| D11 | First-version scope | Which operations and which editor experiences (visual, form) belong to the first version, so that D3's open detail and D6–D9 are decided only as far as that scope needs them | D1–D4b; informed by D5's first slice and by experience with the read-only workspace | The questions listed in root roadmap [2.a](roadmap.md#2a-decide-the-first-versions-operations) (operations) and the frontend roadmap's [step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope) (editor experiences); [`future-ideas.md` §2](future-ideas.md#2-editing-dependjson-from-the-frontend) for proposals |
 | D3 (detail) | Directory patterns that already disagree | What Classify does with a directory subject when `D` and `D/**` already exist with different namespaces or at different levels | D3; only if D11 puts classification operations in scope | [D3: Classify](#classify-slot-subject-namespace-placement) |
 | D6 | Staleness and concurrency | Whether a version guard is still needed now that operations reference content; serialising writes in the server; atomic writes | D3–D5, D11 | [Version tokens](#version-tokens), [The version token](#the-version-token), [Safe writing](#safe-writing) |
 | D7 | Encoding into the file | Where Classify's edits land among declarations; how Disallow splits grouped rules; whether meaningless mentions (empty or dead declarations, rules with no pairs) are tidied away; unknown keys; formatting | D3–D4b, D11 (only the operations in scope) | [Unknown keys and formatting](#unknown-keys-and-formatting), [the `preserve_order` finding](#a-finding-about-serde_jsons-preserve_order-feature), [How configuration is written today](#how-configuration-is-written-today) |

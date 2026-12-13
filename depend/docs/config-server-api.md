@@ -75,7 +75,7 @@ Every per-project response echoes `projectId`.
 | Method | Path | Parameters | Response | Backed by |
 |---|---|---|---|---|
 | `GET` | `/api/projects` | — | `ProjectList` | `project::discover_projects` |
-| `GET` | `/api/analysis` | `project` (id) | `AnalysisResult` | `project::analyze_project_report` (the CLI's per-project analysis, plus its graph and memberships) |
+| `GET` | `/api/analysis` | `project` (id) | `AnalysisResult` | `project::analyze_project_report` (the CLI's per-project analysis, plus its graph, memberships and allowed pairs) |
 | `GET` | `/api/config` | `project` (id) | `ConfigResult` | `config::load_depend_config` |
 
 Queries have no side effects and always read the current state from disk. `HEAD` is accepted wherever `GET` is.
@@ -117,7 +117,9 @@ The response lists every project (a directory with a `depend.json`) under the se
 
 ### 4.2 `GET /api/analysis?project=<id>`
 
-The project is analysed the way `depend lint` analyses it: with the server's `--exclude`, and without the projects nested inside it. One response carries everything the frontend needs to render the project as a file tree with dependency connectors and diagnostics.
+The project is analysed the way `depend lint` analyses it: with the server's `--exclude`, and without the projects nested inside it. One response carries everything the frontend needs to render the project as a file tree with dependency connectors and diagnostics, and what its configuration permits.
+
+**One reading of `depend.json`.** Everything in one response that comes from the configuration was taken from a single reading of the file: the file nodes' `namespaces`, the folder nodes' `namespace`, the `allowedPairs` and the `violations`. They always describe the same version of it, so they can be combined. A response from `GET /api/config` is a separate reading and may describe another version.
 
 #### Three separate relationships
 
@@ -130,6 +132,8 @@ The project is analysed the way `depend lint` analyses it: with the server's `--
 - A violation or specifier warning belongs to the source node of its edge and references that edge. A resolved edge can also be drawn as a connector; an unresolved edge has no connector.
 - A scope warning belongs to its source node. A `nested-project` scope warning can also be drawn as a connector to its project node; an `outside-root` one has no target.
 - A folder's diagnostics are the ones on its descendants, found through `parentId`. The frontend aggregates them.
+
+What the configuration permits is separate again: `allowedPairs` relate namespaces to namespaces, not nodes to nodes. They reach the nodes only through namespace names, in the file nodes' `namespaces`, never through `edges` or `parentId` (see [*Allowed pairs*](#allowed-pairs)).
 
 #### Nodes
 
@@ -170,6 +174,18 @@ Edges are ordered by source node (in node order), then by position.
 
 Edges and scope warnings say where their import is written. `sourceId` is the file node it is written in, and `specifier` the specifier as written. `location` covers the specifier's string literal, quotes included, and its `end` is exclusive. `excerpt` holds the import's `line` and the lines `before` and `after` it. `before` or `after` is `null` when there is no such line, at the start or end of the file; `""` is an existing empty line.
 
+#### Allowed pairs
+
+`allowedPairs` is what the project's `rules` permit, expanded from their grouped form into pairs: `{ "source": "ui", "target": "domain" }` means namespace `ui` may import namespace `domain`. The expansion is defined in [`design.md`, *Rule Evaluation*](design.md#rule-evaluation), and `violations` are evaluated with the same pairs. The frontend uses the pairs as they are; it never expands `rules` itself.
+
+- **The complete configured set.** It includes pairs that no import uses, a namespace's pair with itself (`ui → ui`), and pairs naming a namespace that no file node has, such as a misspelt name in a rule. Such a pair allows no import, because no file matches it.
+- **Only pairs.** A rule with an empty `namespaces` or `allowImports` contributes nothing, and there is no separate list of namespaces.
+- **Names, not ids.** `source` and `target` are namespace names, compared exactly and case-sensitively, as in `FileNode.namespaces`.
+- **Order.** Each pair appears once, sorted by `source`, then by `target`, by Unicode code point.
+- **What the pairs don't say.** Which pair permits a particular import, and whether a pair is used by any import, aren't part of the response.
+
+A namespace's members on each side of a pair are the file nodes whose `namespaces` contain its name in either slot.
+
 #### Invariants
 
 - Every `parentId` (other than the root's `null`) names a folder node.
@@ -179,6 +195,7 @@ Edges and scope warnings say where their import is written. `sourceId` is the fi
 - A `nested-project` scope warning's `targetId` names a project node. Its target is the outermost nested project containing the import's target: when the root imports from `packages/a/inner`, the target is `packages/a`, the node visible in the root's tree.
 - An `outside-root` scope warning's `targetId` is `null`.
 - Every `edgeId` names an edge in the same response. One edge can have both a violation and a specifier warning.
+- `allowedPairs` has no duplicates, and is sorted by `source`, then `target`.
 
 #### Example
 
@@ -255,6 +272,9 @@ import { x } from './missing'
   "specifierWarnings": [
     { "edgeId": "e1", "form": "inferred" },
     { "edgeId": "e2", "form": "inferred" }
+  ],
+  "allowedPairs": [
+    { "source": "app", "target": "ui" }
   ]
 }
 ```
@@ -266,6 +286,7 @@ Reading the example:
 - `e3` didn't resolve: it has no connector, and its violation is shown on `src/main.ts`.
 - The scope warning is drawn from `src/main.ts` to the project node `packages/a`. Nothing inside `packages/a` is listed.
 - Every folder's `namespace` is `null`: `src/ui/**` and `src/db/**` match the folders below `src/ui` and `src/db` (there are none here), not the folders themselves. Their files are still in `ui` and `db`.
+- The one rule gives one allowed pair, `app → ui`. It is what permits `e2`. `db` has files, but nothing may import it, which is why `e1` is a violation.
 
 #### Backing data
 
@@ -280,6 +301,7 @@ The response is a view of the existing analysis output; it introduces no graph m
 | `FolderNode.namespace` | `project::resolve_folder_memberships` over the folder nodes except the root, with `ProjectReport.folder_patterns` (the `folders` declarations the analysis used) |
 | `edges` | `DependencyGraph.edges`; `targetId` is `ResolvedTarget.path` |
 | `violations` | `violations::Violation` |
+| `allowedPairs` | `ProjectReport.allowed_pairs`: `violations::allowed_pairs` over the `rules` the analysis used |
 | `specifierWarnings` | `specifiers::SpecifierWarning` |
 | `scopeWarnings` | `DependencyGraph.out_of_scope` (`OutOfScopeImport`); `OutsideRoot` → `outside-root`, `ExcludedPath(path)` → `nested-project` with `targetId: path` |
 
@@ -369,7 +391,7 @@ The operations are being designed in [`config-server-mutation-design.md`](config
 - **Which file paths a request may name.** "Any path the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file.
 - **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys (see §4.3) and reformat the file. The options are compared in the mutation design, [*Unknown keys and formatting*](config-server-mutation-design.md#unknown-keys-and-formatting) (D7).
 
-Implementing them is planned in the [roadmap](roadmap.md#7-configuration-editing-api), feature 7. Proposals for auth, a config writer and a first mutation are in `docs/future-ideas.md` §2. None of this is part of the contract until the operations are specified here.
+Implementing them is planned in the [roadmap](roadmap.md#2-configuration-editing-api), feature 2. Proposals for auth, a config writer and a first mutation are in `docs/future-ideas.md` §2. None of this is part of the contract until the operations are specified here.
 
 ## 6. Routes outside `/api`
 

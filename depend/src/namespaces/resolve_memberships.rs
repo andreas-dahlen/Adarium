@@ -14,6 +14,15 @@ pub struct NamespaceMembership {
 }
 
 impl NamespaceMembership {
+    /// A membership with the given slots, for tests in other components.
+    #[cfg(test)]
+    pub(crate) fn new(file: Option<&str>, folder: Option<&str>) -> Self {
+        Self {
+            file: file.map(str::to_owned),
+            folder: folder.map(str::to_owned),
+        }
+    }
+
     pub fn is_none(&self) -> bool {
         self.file.is_none() && self.folder.is_none()
     }

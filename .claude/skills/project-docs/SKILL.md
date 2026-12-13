@@ -1,28 +1,91 @@
 ---
 name: project-docs
-description: "How to write, restructure and maintain project documentation in ~/dev: READMEs, design and architecture documents, guides, API contracts, roadmaps and their tickets, plans, audits, investigations and project CLAUDE.md files. Use when creating or substantially editing a document, deciding where information belongs, adding, updating or completing roadmap tickets, or wrapping up a plan or investigation."
+description: "How to write, restructure and maintain project documentation in ~/dev: CLAUDE.md files, authoritative documents (specifications, design, architecture, API contracts, guides), roadmaps and their tickets, ideas documents, and working documents such as plans, audits and investigations. Use when creating or substantially editing a document, deciding where information belongs, adding, changing or completing roadmap tickets, adding or removing ideas, or wrapping up a plan or investigation."
 ---
 
 # Writing project documentation
 
-Documentation belongs to each project, and each project decides its own files and folders. This skill is the shared method. It builds on the principle in the root `CLAUDE.md`: every durable piece of information has one authoritative home.
+Documentation belongs to each project, and each project decides its own files, names and folders. This skill is the shared method. It builds on the principle in the root `CLAUDE.md`: every durable piece of information has one authoritative home.
 
-## Find the home before writing
-Read the project's existing documentation first; its `CLAUDE.md` should list it. If the information already has an authoritative home, update it there. When something defined elsewhere is relevant, summarise it in a sentence or two so the reader can follow, and link to the source rather than repeating its details. If a new durable document seems necessary, explain what it would be for and what it would own before creating it.
+## Document roles
+Every document plays one of five roles. A project can have several documents in a role, or very few: a small project may have one authoritative document and no roadmap at all.
 
-## Know what kind of statement you're making
-Each statement in a project's documentation is one of five kinds, and each kind has its own home. Keeping them apart is what stops a reader from taking a plan for a fact.
+| Role | What it holds | Lifecycle |
+|---|---|---|
+| **Project instructions** (`CLAUDE.md`) | What Claude needs across tasks, because it is always loaded: instructions, constraints, invariants, essential context, conventions, verification, and a map of the documentation | Kept current. See [references/claude-md.md](references/claude-md.md) |
+| **Authoritative documents** | Lasting knowledge about the project: what it does and promises (specifications, design, API contracts), how it is built and why (architecture), and any other subject that needs a lasting home. Behaviour that is agreed but not built yet is marked **Planned** | Kept true as the code changes. The code and its tests are the evidence of current behaviour |
+| **The roadmap** | Unfinished work the project intends to implement | A ticket leaves when its work is done. See [references/roadmaps.md](references/roadmaps.md) |
+| **The ideas document** | Possibilities nobody has committed to | An idea stays, becomes a ticket, or is removed (see [*Ideas*](#ideas)) |
+| **Working documents** | Plans, audits, investigations, reviews and designs under discussion | Temporary: what lasts moves to its home, then the document goes (see [*Working documents*](#working-documents)) |
 
-- **Current behaviour.** What the system does now, in specifications, API contracts, architecture documents and READMEs. These are kept true as the code changes, and the code and its tests are the evidence.
-- **Intended design.** Behaviour that has been agreed but isn't built yet. It goes in the document that will own it once it's built, marked **Planned** with a link to the roadmap ticket that delivers it, so it is never mistaken for current behaviour. A design whose decisions are still open is working material until it is agreed.
-- **Planned implementation.** Work that has been committed to: what will be done, in what order, how ready each piece is and what it depends on. It goes in a roadmap (see *Roadmaps*).
-- **Uncommitted ideas.** Possibilities nobody has chosen to build. A project keeps them in its ideas document, marked as not approved. An idea becomes planned work when it is added to a roadmap.
-- **Working material.** Plans, audits, investigations, reviews and designs under discussion. Create them when asked, without a separate design discussion, and say at the top what they are, their date and their status. They don't become permanent documentation by default: when the work is done, move the findings and decisions that still matter into their authoritative homes, then propose removing the working document, saying what moved where. Don't delete anything without agreement.
+No role is a history. Git holds the history of the implementation. When the reasoning behind a decision still matters, it lives with the decision in its authoritative document, not in a record of how the work went.
+
+Keeping the roles apart is what stops a reader from taking a plan for a fact. A statement is current behaviour, **Planned** behaviour, intended work, a possibility, or a discussion. Write it where that kind of statement lives, and mark anything that isn't current, or isn't current yet, as such.
+
+## Choosing a home
+Before writing, read the project's documentation map, usually in its `CLAUDE.md`. Then ask, in order:
+
+1. **Does whoever changes the project need it on most tasks:** an instruction, a constraint, an invariant, a convention? Put it in `CLAUDE.md`, briefly, with a link to the authoritative explanation.
+2. **Is it true of the system, or agreed for it, and will it matter to whoever maintains or extends the project?** Put it in the authoritative document for its subject. If it is agreed but not built, mark it **Planned**.
+3. **Is it work the project intends to do?** Add it to the roadmap.
+4. **Is it a possibility nobody has committed to?** Add it to the ideas document.
+5. **Is it under discussion, or the record of one investigation?** Write a working document.
+6. **None of these?** It may not need documenting: it is clear from the code, or it only records that work happened.
+
+When a subject already has a suitable home, update that document rather than starting another. Split authoritative documents by domain where a meaningful boundary makes them easier to navigate and maintain: a contract that other teams consume, say, apart from the internal architecture. Avoid both one enormous document and fragments that only make sense read together. If a new durable document seems necessary, explain what it would own before creating it. Projects name these documents as they like; some use a `doc.<subject>.md` pattern, such as `doc.design.md` or `doc.api.md`.
+
+[references/examples.md](references/examples.md) shows these choices on concrete cases.
+
+## How information moves between documents
+- **A working document's** lasting findings and decisions go to their authoritative homes, and its unfinished work to the roadmap. Then the document is proposed for removal.
+- **An idea** that the project commits to becomes a roadmap ticket, and leaves the ideas document.
+- **A ticket's** outcome goes to an authoritative document when it deserves to, and the ticket leaves the roadmap ([*Completing a ticket*](references/roadmaps.md#completing-a-ticket)).
+- **A Planned note** becomes current text when its work ships.
+- **A dropped ticket** that is still a possibility returns to the ideas document.
+
+Whenever something is moved, split, merged or removed, check what refers to it (see [*Keep it true*](#keep-it-true)).
+
+## Avoiding duplication
+- **One home.** If the information already has an authoritative home, update it there.
+- **Summarise and link.** When something defined elsewhere is relevant, summarise it in a sentence or two so the reader can follow, and link to the source rather than repeating its details.
+- **Reminders are intentional.** A `CLAUDE.md` reminder that states a rule briefly and links to its explanation is not duplication. Copying the explanation would be.
+- **Guides defer.** A README or guide summarises the authoritative documents and links to them. Where they differ, the authoritative document wins.
+- **Plans link to definitions.** A roadmap ticket links to the behaviour and decisions it rests on rather than holding them.
+- **Work is described once.** An idea and a ticket never both describe the same work, and a ticket lives in one roadmap.
+- **Working documents don't become second homes.** Once their findings have moved, they go.
+
+## What deserves documenting
+Document lasting knowledge that people maintaining or extending the project need: behaviour and contracts, design decisions and the reasons for them, constraints, and the reasoning behind the architecture. Don't document implementation details that are clear from the code, and don't write documentation to record that work happened or to give a ticket somewhere to point. Completing work means *considering* whether the documentation should change, not changing it every time. The aim is documentation that is neither bloated nor missing what matters.
+
+## Permanent ids
+Roadmap tickets have permanent ids. So do ideas and decisions that need to be referenced. One project-wide namespace covers all of them, across all of a project's roadmaps.
+
+- An id identifies work, not its place. It survives reordering, relabelling and moves between roadmaps.
+- It is unique across the project, and never reassigned to other work.
+- It can still be searched after the work is done.
+
+The project states its id prefix once: at the top of its roadmap, the main one if it has several, or in its `CLAUDE.md` if it has no roadmap. The rules for ids are in [*Permanent ids*](references/roadmaps.md#permanent-ids).
+
+## Ideas
+The ideas document is deliberately informal.
+
+- **No ids by default.** An idea gets an id only when something elsewhere needs to refer to it.
+- **Becoming work.** When the project commits to an idea, create a roadmap ticket with its own id, and remove the idea.
+- **Removal.** An idea that is no longer interesting or relevant is simply removed. When the decision against it has lasting value, record the reasoning in the authoritative document it concerns, with an id if it will be referenced, and update what referred to the idea.
+- **No graveyard.** The ideas document doesn't keep rejected possibilities or a status system for ideas. Mark it clearly as not approved.
+
+## Working documents
+Create one when asked, without a separate design discussion. Say at the top what it is, its date and its status. A working document is temporary:
+
+- lasting findings and decisions move to their authoritative homes, with their reasoning where it still matters, and not as a historical copy;
+- unfinished implementation work moves to the roadmap;
+- references to the document are updated or removed;
+- when it no longer serves a purpose, propose removing it, saying what moved where. Don't delete anything without agreement.
 
 ## Roadmaps
-A roadmap is a project's backlog of planned work. It orders the work, gives each ticket a status and its dependencies, and links to the documents that define the behaviour, the designs and the decisions. It doesn't hold those definitions itself, so a ticket stays short and each decision keeps one home. A ticket that is Ready is ready to be investigated and planned, never an instruction to implement: implementation starts only after its plan has been reviewed and approved.
+A roadmap is a project's backlog of unfinished work it intends to implement: what is planned, in what order, how ready each piece is and what depends on what. It doesn't hold the definitions the work rests on, so a ticket stays short and each decision keeps one home. Completed tickets leave it. There are no completed entries, pointers or change logs. Tickets have permanent ids, while their visible labels (`1`, `1.a`) only organise the roadmap and may change. A Ready ticket is ready to be investigated and planned, never an instruction to implement: implementation starts only after its plan has been reviewed and approved.
 
-A project can keep more than one roadmap when parts of it are worked on separately. Each then has a strict scope, and work that crosses a boundary is linked, never tracked twice. Read [references/roadmaps.md](references/roadmaps.md) before creating a roadmap or changing one: it holds the structure, the statuses, and how to add, split, reorder and complete tickets.
+A project can keep more than one roadmap when parts of it are worked on separately. Each then has a strict scope, and work that crosses a boundary is linked, never tracked twice. Read [references/roadmaps.md](references/roadmaps.md) before creating, changing or completing anything in a roadmap.
 
 ## Write for a person reading in order
 - Open with the problem and the purpose: what the document is about, why it exists, and where related information lives. When a section's purpose isn't clear from its heading, say it in a sentence.
@@ -33,9 +96,11 @@ A project can keep more than one roadmap when parts of it are worked on separate
 - Mark clearly anything that is no longer current, or not yet current: superseded behaviour, an idea, a decision not yet implemented.
 
 ## Keep it true
-Treat the code and its tests as the evidence of current behaviour. If documentation and implementation disagree, explain the discrepancy and ask which one is intended; don't silently choose. When a change alters documented behaviour, update its authoritative document in the same piece of work, and check that links and references elsewhere still hold. When planned work ships, its **Planned** notes become current text and its roadmap ticket is marked done in that same piece of work.
+- **The code is the evidence** of current behaviour. If documentation and implementation disagree, explain the discrepancy and ask which one is intended; don't silently choose.
+- **Update in the same piece of work.** When a change alters documented behaviour, update its authoritative document as part of that change. When planned work ships, its **Planned** notes become current text and its ticket leaves the roadmap, as described in [*Completing a ticket*](references/roadmaps.md#completing-a-ticket).
+- **Check references.** Whenever a ticket, idea, working document or heading is removed, split, merged, moved or renamed, search for what refers to it: its id, its name, links to its heading. Point the references that still matter at the right place, and remove the ones that only tracked progress. Never leave a dangling dependency, and don't keep obsolete references for completeness.
 
 ## References
-- [references/roadmaps.md](references/roadmaps.md): the roadmap model: features and steps, statuses, ticket format, working through tickets, changing the roadmap, and several roadmaps side by side. Read before creating or changing a roadmap.
-- [references/examples.md](references/examples.md): before-and-after rewrites from `depend`'s documentation. Read when you want to see a principle applied.
+- [references/roadmaps.md](references/roadmaps.md): the roadmap model: labels and permanent ids, statuses, the ticket format, working through and completing tickets, splitting, merging, moving and dropping them, dependencies, and several roadmaps side by side. Read before creating or changing a roadmap.
 - [references/claude-md.md](references/claude-md.md): what belongs in a project `CLAUDE.md`. Read when creating or editing one.
+- [references/examples.md](references/examples.md): before-and-after examples of the principles: writing, choosing a home, completing a ticket, keeping a decision. Read when you want to see a principle applied.

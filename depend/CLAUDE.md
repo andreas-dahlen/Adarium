@@ -20,6 +20,8 @@ The analysis is a pipeline of stages that pass owned structs along: `dependencie
 | [`depend-frontend/CLAUDE.md`](depend-frontend/CLAUDE.md) | The frontend's working rules, critical reminders and checks | Before working in `depend-frontend/` (loaded automatically there) |
 | [`depend-frontend/README.md`](depend-frontend/README.md) | The frontend package and its scripts | When a frontend script's behaviour matters |
 
+**Exception to the workspace's project-docs convention:** completed tickets are removed from `docs/roadmap.md` once their outcomes are recorded in the documents that own them. They don't stay as one-line pointers ([*What this roadmap owns*](docs/roadmap.md#what-this-roadmap-owns)).
+
 ## Working rules
 
 **Change the owner.** Find the component that owns the change ([*Who owns what*](docs/architecture.md#who-owns-what)) and make it there. If it seems to belong in two places, stop and ask; don't duplicate it. If you find logic already duplicated across components, flag it; don't add a third copy.

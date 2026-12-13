@@ -59,5 +59,13 @@ export function analysisOf(
   edges: DependencyEdge[],
   violations: Violation[] = [],
 ): Analysis {
-  return { projectId: 'fixture', nodes, edges, violations, scopeWarnings: [], specifierWarnings: [] }
+  return {
+    projectId: 'fixture',
+    nodes,
+    edges,
+    violations,
+    scopeWarnings: [],
+    specifierWarnings: [],
+    allowedPairs: [],
+  }
 }

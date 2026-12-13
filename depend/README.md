@@ -100,9 +100,9 @@ Frontend client: `getProjects()` in `src/api/getProjects.ts`.
 
 ## `GET /api/analysis?project=<id>`
 
-Analyses one project, exactly as `depend lint` does, and returns everything needed to draw it: a file tree, the imports between files, and the problems found. This is the main endpoint for a tree or graph view.
+Analyses one project, exactly as `depend lint` does, and returns everything needed to draw it: a file tree, the imports between files, the problems found, and what the configuration permits. This is the main endpoint for a tree or graph view.
 
-A successful response has five lists:
+A successful response has six lists:
 
 | Field | What it holds |
 |---|---|
@@ -111,6 +111,7 @@ A successful response has five lists:
 | `violations` | Imports the project's rules don't allow, each pointing at an edge |
 | `specifierWarnings` | Imports written in a form the project's `specifierPolicy` rejects, each pointing at an edge |
 | `scopeWarnings` | Imports that leave the project (outside its root, or into a nested project). These are not edges. |
+| `allowedPairs` | What the project's rules permit: which namespace may import which, whether or not any import does |
 
 ### How the lists relate
 
@@ -119,6 +120,7 @@ The three relationships are kept apart, and that is the key to rendering the res
 - **The tree** is only `parentId` on each node. The root `"."` has `parentId: null`.
 - **The imports** are only `edges`: `sourceId` → `targetId`. Both are node ids. `targetId` is `null` when the import didn't resolve, so there is nothing to draw a line to. It is never the same as `sourceId`: a file that imports itself has no edge for it.
 - **The diagnostics** point at edges by `edgeId`. A `scopeWarning` carries its own `sourceId` and `targetId` instead, because it isn't an edge.
+- **The permissions** are `allowedPairs`: `{ "source": "app", "target": "ui" }` means files in `app` may import files in `ui`. They relate namespaces, not nodes, so they never point at nodes or edges. A namespace's files are the file nodes with that name in either slot of their `namespaces`.
 
 So to show the problems on a file, collect the violations and specifier warnings whose edge has that file as `sourceId`, plus the scope warnings with that `sourceId`. A folder's problems are its descendants' problems; the frontend adds them up. One edge can have both a violation and a specifier warning.
 
@@ -151,11 +153,12 @@ Take a project whose `depend.json` puts `src/main.ts` in the namespace `app` and
   ],
   "violations": [{ "edgeId": "e2", "kind": "undefined-dependency-namespace" }],
   "specifierWarnings": [],
-  "scopeWarnings": []
+  "scopeWarnings": [],
+  "allowedPairs": [{ "source": "app", "target": "ui" }]
 }
 ```
 
-`e1` is drawn as a line from `src/main.ts` to `src/ui/view.ts`. `e2` has no target, so it has no line, and its violation is shown on `src/main.ts`: the import points at nothing, so its target has no namespace.
+`e1` is drawn as a line from `src/main.ts` to `src/ui/view.ts`. `e2` has no target, so it has no line, and its violation is shown on `src/main.ts`: the import points at nothing, so its target has no namespace. The one rule appears as the one allowed pair, `app → ui`.
 
 The full example in the contract, with a nested project, a scope warning and specifier warnings, is [*Example*](docs/config-server-api.md#example).
 
@@ -165,6 +168,7 @@ The full example in the contract, with a nested project, a scope warning and spe
 - **Which files appear.** Only what depend analyses: source files (`.js`, `.ts`, `.jsx`, `.tsx` and their variants) and the folders above them. Empty folders, other files, `--exclude`d paths and the inside of nested projects are left out.
 - **Order.** Nodes come depth-first, each before its children. Within a folder, folders and projects come first, then files, each group by name. You can build the tree in one pass.
 - **Namespaces.** A file's `namespaces` says which namespace its own path is in, from the `files` declarations and from the `folders` declarations, or is `null` if neither matches. A folder's `namespace` is only a label for the folder's own path. It says nothing about the files inside, and rules never use it.
+- **Allowed pairs.** They are the rules expanded, each pair once and sorted, so use them as they are. Never expand `rules` from `GET /api/config` yourself: that response comes from a separate reading of `depend.json`. The pairs include pairs no import uses, a namespace's pair with itself, and pairs naming a namespace that no file has, for example a misspelt name in a rule. Which pair permits a particular import isn't in the response.
 - **Positions.** `location` covers the specifier's string literal, quotes included. Lines and columns are 1-based, and columns count UTF-16 code units, the same as JavaScript string indices, so you can use them directly. `end` is exclusive.
 - **Excerpt.** `before`, `line` and `after` are the source lines around the import, for showing it in context. `before` or `after` is `null` at the start or end of the file; `""` is an existing empty line.
 - **No message text.** Responses carry codes, not sentences. The frontend writes its own wording for each `kind`, `form` and `reason`:
@@ -216,7 +220,7 @@ Nothing in the API can write yet. What exists is a set of agreed conventions for
 - Extra errors: `401`/`403` (missing token or untrusted `Host`), `409` (the file changed in the meantime: re-fetch), `422` (refused, for example because the result would be invalid).
 - No write endpoint will exist until each request carries a per-launch token and the server checks the `Host` header. Whether read requests will need the token as well is still open; if they do, every client function will have to send it.
 
-**Under discussion, not approved.** How the operations themselves will work is being designed in [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md), a working document that is not part of the contract. Its direction is that writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace) rather than on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. Building the write path is planned in the [roadmap](docs/roadmap.md#7-configuration-editing-api), feature 7, and proposals for it (auth, a config writer, a first mutation) are in [`docs/future-ideas.md`](docs/future-ideas.md#2-editing-dependjson-from-the-frontend).
+**Under discussion, not approved.** How the operations themselves will work is being designed in [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md), a working document that is not part of the contract. Its direction is that writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace) rather than on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. Building the write path is planned in the [roadmap](docs/roadmap.md#2-configuration-editing-api), feature 2, and proposals for it (auth, a config writer, a first mutation) are in [`docs/future-ideas.md`](docs/future-ideas.md#2-editing-dependjson-from-the-frontend).
 
 ## How this guide was checked against the code
 

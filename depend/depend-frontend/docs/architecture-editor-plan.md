@@ -1,6 +1,6 @@
 # Architecture editor: intermediary plan
 
-**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Revised once more when step 2d's spike tried a separate hit surface for connectors and recorded its finding, and again when the review adopted that approach (marked *Decided (step 2d)*, in [*Pointing at a connector*](#pointing-at-a-connector)). Revised later on 2026-12-10, when step 3's design review decided how folders collapse and how imports are lifted (marked *Decided (step 3)*, in [*Collapsible folders and scale*](#collapsible-folders-and-scale)). That design was implemented later the same day. Nothing in this plan beyond [Where things stand today](#where-things-stand-today), the step 2d spike and step 3 is implemented, and no contract has changed. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
+**Working document: a plan, not a specification.** Written on 2026-12-10 from an investigation of the code and a design discussion held on 2026-12-09 and 2026-12-10. The direction marked *Agreed* below was agreed in that discussion. Revised later on 2026-12-10 after a discussion of the roadmap's step 2, which agreed the direction for workspace state, selection identity and vocabulary (marked *Agreed (step 2 discussion)*). Revised again later the same day, when step 2b decided the selection identity model (marked *Decided (step 2b)*), and when step 2c confirmed the vocabulary without changing any term (marked *Decided (step 2c)*). Revised once more when step 2d's spike tried a separate hit surface for connectors and recorded its finding, and again when the review adopted that approach (marked *Decided (step 2d)*, in [*Pointing at a connector*](#pointing-at-a-connector)). Revised later on 2026-12-10, when step 3's design review decided how folders collapse and how imports are lifted (marked *Decided (step 3)*, in [*Collapsible folders and scale*](#collapsible-folders-and-scale)). That design was implemented later the same day. Nothing in this plan beyond [Where things stand today](#where-things-stand-today), the step 2d spike, step 3 and the allowed pairs is implemented. The allowed pairs were the plan's one contract change: `allowedPairs` in `/api/analysis`, delivered on 2026-12-13. When a step of the [roadmap](architecture-editor-roadmap.md) is done, the findings and decisions that still matter move into their authoritative homes (see [When this plan has served its purpose](#when-this-plan-has-served-its-purpose)).
 
 This plan keeps the vision, the concepts and the design rationale. The order of frontend work is in the [working roadmap](architecture-editor-roadmap.md), and backend and API work is in depend's root [roadmap](../../docs/roadmap.md). The working roadmap says which step comes next, what each step depends on, when it can start, and when each open question has to be decided (see [Order of work and open decisions](#order-of-work-and-open-decisions)).
 
@@ -81,14 +81,14 @@ The import is a fact about the code. Whether it is permitted is the backend's ve
 - The frontend, the backend, the CLI and the LSP use one vocabulary. The frontend introduces no terms of its own that differ from the rest of the application.
 - Changing a term is a broader decision that covers every surface it appears on: `design.md`, the CLI's codes and messages, the LSP's messages, the API's `kind` values and the generated types. Violation codes and wording are contracts ([`CLAUDE.md`, *Extension boundary*](../../CLAUDE.md#extension-boundary)).
 
-**Fact (code and docs), 2026-12-10.** The terms in use for imports and the configuration:
+**Fact (code and docs), 2026-12-10; the last row updated 2026-12-13.** The terms in use for imports and the configuration:
 
 | What it describes | `design.md` | CLI | LSP | API | Frontend code |
 |---|---|---|---|---|---|
 | An import with no violation | "allowed" | not reported | not reported | no violation on the edge | status `allowed` |
 | Both sides classified, no rule allows the import | "disallowed", kind `disallowed-import` | code `disallowed-import`: "Source … cannot import dependency …" | "Import violates namespace dependency rules." | `kind: "disallowed-import"` | status `disallowed` |
 | A side has no namespace | "unclassified", kinds `undefined-*` | codes `undefined-*`; messages say "has no namespace", and use "unassigned source" and "unassigned dependency" as fallback labels | "has no namespace defined" | `kind: "undefined-…"` | status `unclassified` |
-| Namespace A may import namespace B | a rule, `allowImports` | — | — | `NamespaceRule`, from `/api/config` | — |
+| Namespace A may import namespace B | a rule, `allowImports`; expanded, an "allowed pair" | — | — | `allowedPairs` (`AllowedPair`), from `/api/analysis`; `NamespaceRule`, from `/api/config` | — |
 
 What the comparison shows:
 
@@ -96,7 +96,7 @@ What the comparison shows:
 - The backend's surfaces differ among themselves in places:
   - a missing namespace is "unclassified" in `design.md`'s prose, `undefined-*` in the codes, and "unassigned" in the CLI's messages, which use "unassigned source" and "unassigned dependency" as fallback labels for a side with no namespace in three of the four violation messages (all but `undefined-both-namespaces`, in `src/violations/describe_violation.rs`);
   - `design.md` uses "disallowed" for both kinds ("Dependencies involving unclassified files are disallowed"), while `disallowed-import` is only one of them;
-  - the relationship in the configuration is a "rule" in `design.md`, an "allowed pair" in the mutation design ([D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations)), and an "allowed relationship" in this plan.
+  - the relationship in the configuration is a "rule" in `design.md`, an "allowed pair" in the mutation design ([D4](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations)), and an "allowed relationship" in this plan. Since 2026-12-13, `design.md` and the API also say "allowed pair" for a rule's expansion (see *What it means for step 4* below).
 - "Allowed" is used both for an import and for what rules allow. That overload is in `design.md` itself, not only in the frontend.
 
 **Proposal, superseded as a frontend change.** An earlier form of this plan proposed reserving **allowed relationship** for the configuration, and naming import verdicts **permitted**, **forbidden** and **unclassified**. *Permitted* and *forbidden* appear on no other surface, so under the agreed principle they could only be adopted as a change on every surface, not in the frontend alone. This plan and the roadmap still use *permitted*, *forbidden* and *allowed relationship* in their prose, and the roadmap names a capability `permittedBy`. Those words weren't changed in this revision: read *permitted* as "no violation" and *forbidden* as `disallowed-import`. They aren't adopted terms.
@@ -109,7 +109,7 @@ What the comparison shows:
 
 The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../../CLAUDE.md#working-rules), so that it applies to every surface, not only this plan.
 
-**What it means for step 4.** The allowed pairs' field (root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis), needed by the roadmap's [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)) adds a term to the API contract, so its name falls under this principle: it is chosen as a term of the whole application, not of the frontend. The comparison shows the names already used for that concept: a "rule" in `design.md`, an "allowed pair" in the mutation design and an "allowed relationship" in this plan. This decision doesn't choose between them. The name is decided with the field, and is a dependency of the field only. It blocks nothing else in step 4.
+**What it means for step 4.** The allowed pairs' field, which the roadmap's [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships) needs, added a term to the API contract, so its name fell under this principle: it was chosen as a term of the whole application, not of the frontend. This decision didn't choose between the names already in use; the name was decided with the field. The term is **allowed pair**: `allowedPairs` in `/api/analysis` ([contract, *Allowed pairs*](../../docs/config-server-api.md#allowed-pairs)), defined in `design.md`'s [*Rule Evaluation*](../../docs/design.md#rule-evaluation). This plan's "allowed relationship" is prose for the same thing.
 
 ## Where things stand today
 
@@ -125,7 +125,7 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
   - `workspace/imports/DependencyLayer.tsx` renders them. Since step 2d, a separate, invisible hit surface takes the pointer. Its only behaviour is experimental hover feedback ([*Pointing at a connector*](#pointing-at-a-connector)).
 - `workspace/layout/observeLayout.ts` is the shared redraw trigger, and `workspace/layout/measureBox.ts` the shared way a box is measured.
 - Namespace data is in the analysis (each file's `namespaces: { file, folder }`, each folder's `namespace`) but **is not displayed**.
-- `api/getConfig.ts` exists but **nothing calls it**, so the frontend never sees the rules.
+- `api/getConfig.ts` exists but **nothing calls it**, so the frontend never sees the rules in their grouped form.
 
 **The backend**, in summary. The detailed findings, and what follows from them, are in the mutation design's [*What the analysis tells a client today*](../../docs/config-server-mutation-design.md#what-the-analysis-tells-a-client-today). The roadmap's [*What the backend investigation established*](architecture-editor-roadmap.md#what-the-backend-investigation-established) says where the rest went.
 
@@ -133,7 +133,7 @@ The principle is a working rule in depend's [`CLAUDE.md`, *Working rules*](../..
 - **Nothing can write.** No endpoint may write until a per-launch token and a `Host` check exist.
 - `/api/analysis` carries the backend's resolved view of a project, including each file's memberships and each folder's label. `/api/config` returns `depend.json` as parsed, with rules in their grouped form.
 - **The analysis already explains each import's verdict.** It gives every file's memberships in both slots, which are exactly what its imports are evaluated with, and a verdict for every import (no violation means permitted).
-- **The allowed pairs are missing.** The analysis can't stand in for them, and `/api/config` has them only as grouped rules, from a separate load of the file.
+- **The allowed pairs** were missing on 2026-12-10: the analysis can't stand in for them, and `/api/config` has them only as grouped rules, from a separate load of the file. Since 2026-12-13, `/api/analysis` carries them as `allowedPairs`, from the same load as the memberships ([contract, *Allowed pairs*](../../docs/config-server-api.md#allowed-pairs)).
 - **Nothing else is computed either:** which relationships permit a particular import (`permittedBy`), per-file provenance, and the namespaces in use.
 
 **Worth keeping:**
@@ -215,7 +215,7 @@ These switches are not the import layer's modes above. Those, the presets and th
 **Left for later**, each recorded where it is decided:
 
 - pointer priority where a hit area covers a box, the visual priority of selection and hover over severity, the final hit tolerance, and keyboard and screen-reader access, all in the roadmap's [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions);
-- self-imports, decided by root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated): the backend never reports one, so the self-loop goes ([roadmap, *Remove the self-loop*](architecture-editor-roadmap.md#remove-the-self-loop)).
+- self-imports: the backend never reports one ([`design.md`, *Analysed Imports*](../../docs/design.md#analysed-imports)), so the self-loop goes ([roadmap, *Remove the self-loop*](architecture-editor-roadmap.md#remove-the-self-loop)).
 
 The finding that led to the decision follows. Its results and limitations stand as recorded.
 
@@ -240,7 +240,7 @@ The finding that led to the decision follows. Its results and limitations stand 
 
 - **The hit area covers boxes.** Within 6px of a curve, a box no longer gets the pointer. Today boxes have no handlers, so the only change is the cursor and where text selection can start. Once boxes are interactive, the interaction design has to decide who wins near a box, for example by trimming the hit path where it crosses its own ends' boxes.
 - **Ends are flat.** A hit stroke stops at the box border, so its area ends square there; the arrowhead lies on the path and is covered. Count labels sit on the curve and are covered too.
-- **Self-loops can't be tested on real data.** The backend never reports a self-import, which root roadmap [1.d](../../docs/roadmap.md#1d-decide-and-specify-how-self-imports-are-treated) has since made the specified behaviour. So a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
+- **Self-loops can't be tested on real data.** The backend never reports a self-import, which `design.md` has since specified ([*Analysed Imports*](../../docs/design.md#analysed-imports)). So a self-loop was added to an analysis response in the test browser. It is hit within 5.5px, and a point on the inside of its tight bend can be near both sides at once, which still picks the same loop.
 - **Keyboard and screen-reader access** were not attempted. The layer is still `aria-hidden`, and access is a question for the [interaction design](architecture-editor-roadmap.md#design-the-workspace-interactions).
 
 **Scale.** On the synthetic project with 1,600 connectors, the hit surface costs about 8–18ms more per layer mount (63ms without it) and roughly 5–25ms more main-thread time per resize; hit-testing itself is no slower. Two things showed up only at that size:
@@ -279,7 +279,7 @@ The selection-only form is a natural first step, with the lane explored next. Ne
 
 ### What the frontend needs from the backend
 
-**Proposal.** The set of allowed pairs comes from the backend, in the analysis, computed from the same load of `depend.json` as the memberships. It is the read-only part of the read model ([mutation design, *Open decisions*, D5](../../docs/config-server-mutation-design.md#5-open-decisions)), and it is built with the relationship layer (roadmap, [step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)).
+**Delivered (2026-12-13).** The set of allowed pairs comes from the backend, in the analysis (`allowedPairs`, [contract, *Allowed pairs*](../../docs/config-server-api.md#allowed-pairs)), computed from the same load of `depend.json` as the memberships. It is the read-only part of the read model ([mutation design, *Open decisions*, D5](../../docs/config-server-mutation-design.md#5-open-decisions)).
 
 Grouped rules are a compact notation for a set of pairs: `{ "namespaces": ["ui", "api"], "allowImports": ["shared"] }` means two pairs ([mutation design, *D4*](../../docs/config-server-mutation-design.md#d4-allowed-pair-operations)). The pairs still come from the backend, for three reasons:
 
@@ -296,8 +296,7 @@ How relationships connect to imports in the workspace:
 
 **Open:**
 
-- the lane's design and whether it is adopted;
-- the allowed pairs' field name, which follows the [vocabulary decision](#vocabulary), and how the field enters the contract (root roadmap [5.a](../../docs/roadmap.md#5a-the-allowed-pairs-in-apianalysis)).
+- the lane's design and whether it is adopted.
 
 An interim expansion of raw rules in the frontend, before the backend provides the pairs, was considered and dropped. It would combine two loads of the file, and put a second definition of the rules beside `find_violations`. Those are the reasons above (roadmap, [*How this roadmap has changed*](architecture-editor-roadmap.md#how-this-roadmap-has-changed)).
 
@@ -487,7 +486,7 @@ backend: read model + analysis ────────────────�
 frontend: queries → derived display data → workspace ─ user actions
 ```
 
-**Proposal: one load, not a version token, for reading.** An earlier form of this plan put a version on every read, so that the data shown together describes one version of the file. The roadmap's investigation found that the read-only workspace doesn't need one if the allowed pairs are computed from the same load as the analysis ([roadmap, step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)). Whether writes need a version guard, to detect a file changed in the meantime, is a separate open question: the mutation design's [D6](../../docs/config-server-mutation-design.md#5-open-decisions).
+**Proposal: one load, not a version token, for reading.** An earlier form of this plan put a version on every read, so that the data shown together describes one version of the file. The roadmap's investigation found that the read-only workspace doesn't need one if the allowed pairs are computed from the same load as the analysis ([roadmap, step 4](architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships)). They are, and the contract promises it. Whether writes need a version guard, to detect a file changed in the meantime, is a separate open question: the mutation design's [D6](../../docs/config-server-mutation-design.md#5-open-decisions).
 
 **Identity: *Decided (step 2b)*.** The rows for namespaces, relationships and classifications record decisions of the mutation design.
 

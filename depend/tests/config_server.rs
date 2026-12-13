@@ -458,6 +458,7 @@ async fn analyses_a_project_under_the_root() {
         body["violations"][0],
         serde_json::json!({ "edgeId": "e1", "kind": "undefined-both-namespaces" })
     );
+    assert_eq!(body["allowedPairs"], serde_json::json!([]));
 
     // A project created after startup is found too.
     std::fs::create_dir_all(server.root().join("packages/a")).unwrap();

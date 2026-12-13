@@ -18,7 +18,7 @@ use crate::{
     dependencies::{DependencyGraph, OutOfScopeImport, create_dependency_graph, create_file_graph},
     namespaces::{self, NamespaceMembership, resolve_file_namespaces, resolve_namespaces},
     specifiers::{SpecifierWarning, evaluate_specifier_policy},
-    violations::{Violation, find_violations},
+    violations::{AllowedPair, Violation, allowed_pairs, find_violations},
 };
 
 /// Everything one analysis reports. Only `violations` are rule violations;
@@ -143,11 +143,18 @@ pub fn analyze_document(
 /// One project's analysis together with the graph and the file memberships
 /// it was computed from. For callers that present the whole project (the
 /// config server); the CLI and LSP only need `analysis`.
+///
+/// Everything taken from `depend.json` here comes from the one load that the
+/// analysis used, so it all describes one version of the file.
 pub struct ProjectReport {
     pub analysis: ProjectAnalysis,
     pub graph: DependencyGraph,
     /// Every file that has a namespace. Files without one are absent.
     pub memberships: HashMap<PathBuf, NamespaceMembership>,
+    /// What the `rules` this analysis used allow (`violations::allowed_pairs`,
+    /// the definition its violations were evaluated with), whether or not
+    /// any import or file uses them.
+    pub allowed_pairs: Vec<AllowedPair>,
     /// The `folders` declarations this analysis used, for
     /// `resolve_folder_memberships`. Kept so a caller never has to read
     /// `depend.json` again, which might have changed since.
@@ -170,6 +177,7 @@ pub fn analyze_project_report(
         analysis,
         graph,
         memberships,
+        allowed_pairs: allowed_pairs(&config.rules),
         folder_patterns: config.folders,
     })
 }

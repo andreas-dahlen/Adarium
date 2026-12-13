@@ -16,7 +16,9 @@ It owns which work is planned, its order, each ticket's status and its dependenc
 | The design for editing `depend.json` through the API, and its open decisions D5–D11 | [`config-server-mutation-design.md`](config-server-mutation-design.md) |
 | Ideas nobody has chosen to build | [`future-ideas.md`](future-ideas.md) |
 
-An idea becomes work here only when it is chosen for implementation and added as a ticket. When a ticket is done, its outcome is recorded in those documents and the ticket shrinks to one line saying where.
+An idea becomes work here only when it is chosen for implementation and added as a ticket. Work nobody currently means to do goes back to the ideas.
+
+**The roadmap holds only active work.** When a ticket is done, its outcome is recorded in the documents that own it, and the ticket is removed. A completed step of an unfinished feature is removed too, and other tickets stop naming it under *Depends on*. A feature goes when its last step does. This is depend's exception to the workspace's project-docs convention, which keeps a one-line pointer ([`CLAUDE.md`, *Documentation*](../CLAUDE.md#documentation)).
 
 ## How to use it
 
@@ -25,11 +27,16 @@ An idea becomes work here only when it is chosen for implementation and added as
 1. read its references;
 2. investigate the code;
 3. write a plan, or for a decision ticket a decision proposal;
-4. implement only after the plan has been reviewed and approved.
+4. implement only after the plan has been reviewed and approved;
+5. record the outcome in its homes, and remove the ticket.
 
 **Order.** Features and steps are in the recommended order of work, generally smaller and simpler first, within their dependencies. Steps of different features can be interleaved, and tickets move when other work should come first.
 
-**Ids** such as `4.c` are permanent: a ticket that moves keeps its id, and an id is never reused.
+**Ids.** A ticket keeps its id, such as `2.c`, while it is in this roadmap, including when it moves within the order, so links to it keep working.
+
+- When completed work is removed, its ids are retired. A new feature takes the next number after the highest assigned since the last renumbering, even if that feature has since been removed.
+- A deliberate reorganisation of the backlog may renumber the remaining features consecutively from 1. It updates every reference to them in the same change.
+- Ids in dated or historical text, such as a change log, refer to the numbering of their time.
 
 **Statuses:**
 
@@ -38,12 +45,11 @@ An idea becomes work here only when it is chosen for implementation and added as
 | **Ready** | Enough information exists to begin a meaningful investigation or discussion and produce a concrete proposal: an implementation plan or, for a ticket whose purpose is a decision, a decision proposal. Open questions that the ticket's own planning can propose answers to don't stop it being Ready. |
 | **Needs decisions** | Missing information, or an unresolved prerequisite decision, prevents that. The ticket says what is missing. |
 | **Blocked** | Something genuinely prevents progress: an external dependency, or a prerequisite that has to exist before anything useful can be done. The ticket names it. |
-| **Done** | Completed, with its outcome recorded in its authoritative homes. |
 
 Two rules apply to statuses:
 
 - A dependency on another ticket is listed under *Depends on*. It changes the status only when it really stops the work.
-- A feature's status is Done when all its steps are Done, and otherwise the status of its first unfinished step.
+- A feature's status is the status of its first remaining step.
 
 Each feature has a table of its steps. That table is the only place a step's status and dependencies are written. Below it, each step has a short entry with:
 
@@ -52,7 +58,7 @@ Each feature has a table of its steps. That table is the only place a step's sta
 - **Open decisions** or **To investigate:** what its planning has to settle or find out;
 - **Needed by:** frontend work that waits for it.
 
-These conventions are the workspace's, in the `project-docs` skill ([`roadmaps.md`](../../.claude/skills/project-docs/references/roadmaps.md)).
+Apart from removing completed tickets, these conventions are the workspace's, in the `project-docs` skill ([`roadmaps.md`](../../.claude/skills/project-docs/references/roadmaps.md)).
 
 ## This roadmap and the frontend's
 
@@ -73,124 +79,13 @@ The frontend roadmap is a working document with its own format, written before t
 
 | Feature | Status |
 |---|---|
-| [1. Resolve documented known issues](#1-resolve-documented-known-issues) | Done |
-| [2. Development workflow](#2-development-workflow) | Ready |
-| [3. CLI argument handling and help](#3-cli-argument-handling-and-help) | Done |
-| [4. Project discovery for CLI commands](#4-project-discovery-for-cli-commands) | Done |
-| [5. Backend support for the read-only workspace](#5-backend-support-for-the-read-only-workspace) | Ready |
-| [6. One meaning for configuration failures](#6-one-meaning-for-configuration-failures) | Ready |
-| [7. Configuration editing API](#7-configuration-editing-api) | Ready |
-| [8. Global installation and distribution](#8-global-installation-and-distribution) | Ready |
+| [1. One meaning for configuration failures](#1-one-meaning-for-configuration-failures) | Ready |
+| [2. Configuration editing API](#2-configuration-editing-api) | Ready |
+| [3. Global installation and distribution](#3-global-installation-and-distribution) | Ready |
 
 Two sections follow the features: backend capabilities that are [built when a feature needs them](#built-when-a-feature-needs-them), and the [frontend work that depends on this roadmap](#frontend-work-that-depends-on-this-roadmap).
 
-## 1. Resolve documented known issues
-
-The documentation already records these problems. Each can be fixed on its own: the steps are independent, and can be done in any order or between the steps of other features.
-
-| Id | Step | Status | Depends on |
-|---|---|---|---|
-| 1.a | The extension sends `.jsx` and `.tsx` documents | Done | none |
-| 1.c | The language server keeps one configuration snapshot per project | Done | none |
-| 1.d | Decide and specify how self-imports are treated | Done | none |
-
-### 1.a The extension sends `.jsx` and `.tsx` documents
-Done: see [`architecture.md`, *The extension*](architecture.md#the-extension).
-
-### 1.c The language server keeps one configuration snapshot per project
-Done: see [`design.md`, *lsp*](design.md#lsp) and [`architecture.md`, *How the analysis pipeline works*](architecture.md#how-the-analysis-pipeline-works).
-
-### 1.d Decide and specify how self-imports are treated
-Done: self-imports stay dropped. See [`design.md`, *Analysed Imports*](design.md#analysed-imports) and the contract's [edge invariants](config-server-api.md#invariants).
-
-## 2. Development workflow
-
-Two Justfile recipes, for running the CLI and the Rust checks. Neither changes a command or a contract. The first also makes the subdirectory behaviour of [feature 4](#4-project-discovery-for-cli-commands) easy to try.
-
-| Id | Step | Status | Depends on |
-|---|---|---|---|
-| 2.a | A recipe that runs the dev build from the current directory | Ready | none |
-| 2.b | A recipe that runs the Rust checks | Ready | none |
-
-### 2.a A recipe that runs the dev build from the current directory
-- **Outcome:** `just run <args>` runs depend's dev build in the directory `just` was invoked from, not in `depend/`. So the default directory, and a relative one, mean what they will mean for an installed `depend`.
-- **References:** [`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging): the recipes and their rules.
-- **To investigate:**
-  - Just's `[no-cd]` attribute together with `cargo run --manifest-path`;
-  - that Cargo doesn't load `depend/.cargo/config.toml` when run from another directory, which matters only for `cargo test`;
-  - how to reach the recipe from outside `depend/`.
-
-### 2.b A recipe that runs the Rust checks
-- **Outcome:** `just check` runs `cargo fmt --check`, `cargo clippy` and `cargo test`, and `CLAUDE.md` names it under *Verifying a change*.
-- **References:**
-  - [`CLAUDE.md`, *Verifying a change*](../CLAUDE.md#verifying-a-change), which notes that no such recipe exists;
-  - [`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging): the Justfile only orchestrates.
-- **To investigate:** whether the frontend's and the extension's checks belong in it, or stay with their own packages.
-
-## 3. CLI argument handling and help
-
-This feature renamed `analyze-rules` to `lint`, specified a command interface in which the directory is a positional argument, built it with predictable parsing, and added help and version output. The command line is specified in [`design.md`, *Commands*](design.md#commands). It changed how arguments are given, not what a command does with its directory: [feature 4](#4-project-discovery-for-cli-commands) changes that for some commands.
-
-| Id | Step | Status | Depends on |
-|---|---|---|---|
-| 3.d | Rename `analyze-rules` to `lint` | Done | none |
-| 3.a | Specify the command interface | Done | 3.d |
-| 3.c | Predictable argument parsing | Done | 3.a |
-| 3.b | Help and version output | Done | 3.c |
-
-### 3.d Rename `analyze-rules` to `lint`
-Done: see [`design.md`, *Commands*](design.md#commands) and [*lint*](design.md#lint).
-
-### 3.a Specify the command interface
-Done: see [`design.md`, *Commands*](design.md#commands).
-
-### 3.c Predictable argument parsing
-Done: see [`design.md`, *Commands*](design.md#commands) and [`architecture.md`, *How the command line is parsed*](architecture.md#how-the-command-line-is-parsed). Whether `lint` will accept a file is open: see [`future-ideas.md`](future-ideas.md#3-smaller-ideas).
-
-### 3.b Help and version output
-Done: see [`design.md`, *Commands*](design.md#commands), *Help and version*, and [`architecture.md`, *How the command line is parsed*](architecture.md#how-the-command-line-is-parsed). How the versions of the CLI, the extension and the frontend should relate is open: see [`future-ideas.md`](future-ideas.md#3-smaller-ideas).
-
-## 4. Project discovery for CLI commands
-
-Done: `lint`, `config` and `config-server` find the project that owns their directory by searching upward, `init` names an enclosing project, and discovery reports the directories it can't read. See [`design.md`, *Project Boundaries*](design.md#project-boundaries) and [*Commands*](design.md#commands), and [`architecture.md`, *How projects are discovered*](architecture.md#how-projects-are-discovered).
-
-## 5. Backend support for the read-only workspace
-
-The frontend's read-only workspace draws memberships, imports and diagnostics from today's `/api/analysis`. The one piece of backend data it lacks is the **allowed relationships**: which namespace may import which, including pairs no import uses.
-
-This can't be read off the analysis:
-
-- **A permitted import is ambiguous.** It doesn't say which pair allowed it. For example, an import from a file in `ui` and `forms` to one in `domain` shows only that `ui → domain` *or* `forms → domain` is allowed.
-- **An unused pair leaves no trace at all.**
-
-| Id | Step | Status | Depends on |
-|---|---|---|---|
-| 5.a | The allowed pairs in `/api/analysis` | Ready | none |
-
-### 5.a The allowed pairs in `/api/analysis`
-- **Outcome:** `/api/analysis` carries the project's allowed namespace pairs.
-  - They come from the same load of `depend.json` as the memberships, so the frontend never combines two versions of the file.
-  - They are computed from one definition of what the rules allow, shared with `find_violations`, so the two can't drift apart.
-  - The pairs only: no list of namespaces.
-- **Proposal:** compute them in `violations/`, which owns rule evaluation, through `project/`. Carry them as a field on `ProjectReport`, as `folder_patterns` already is.
-- **References:**
-  - the semantics are already specified in [`design.md`, *Rule Evaluation*](design.md#rule-evaluation);
-  - the read model is [D5 in the mutation design](config-server-mutation-design.md#5-open-decisions);
-  - [`architecture.md`, *Who owns what*](architecture.md#who-owns-what) and [*Adding an API endpoint*](architecture.md#adding-an-api-endpoint);
-  - the editor plan's [*Allowed relationships in the workspace*](../depend-frontend/docs/architecture-editor-plan.md#allowed-relationships-in-the-workspace);
-  - the facts and deductions behind this ticket, in the mutation design's [*What the analysis tells a client today*](config-server-mutation-design.md#what-the-analysis-tells-a-client-today).
-- **Open decisions,** for the plan to propose:
-  - **The field's name.** It adds a term to the contract, so it is chosen as a term of the whole application ([`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules), *One vocabulary across surfaces*). Today `design.md` speaks of rules, and the mutation design of allowed pairs.
-  - **How the field enters the contract before D5 is approved.** The options:
-    - an ordinary addition, described in `design.md`'s terms;
-    - a provisional marker;
-    - waiting for D5;
-    - approving this part of D5 on its own.
-  - **Whether the contract promises the single load.** That is, that one response's memberships, pairs and violations come from one load of `depend.json`. The code does this today, but the contract doesn't say so.
-- **When done:** record the field in the contract and `README.md`, in `architecture.md`, and against D5 in the mutation design. Regenerate the frontend's types with `cargo test`.
-- **Needed by:** the frontend roadmap's [step 4](../depend-frontend/docs/architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships), whose relationship layer draws the pairs and whose namespace selector adds the names they contain.
-
-## 6. One meaning for configuration failures
+## 1. One meaning for configuration failures
 
 Configuration validity is split in two today:
 
@@ -203,9 +98,9 @@ This feature gives "when is a configuration usable" one backend definition, whic
 
 | Id | Step | Status | Depends on |
 |---|---|---|---|
-| 6.a | One classification of configuration states for the CLI, the LSP and the API | Ready | none |
+| 1.a | One classification of configuration states for the CLI, the LSP and the API | Ready | none |
 
-### 6.a One classification of configuration states for the CLI, the LSP and the API
+### 1.a One classification of configuration states for the CLI, the LSP and the API
 - **Outcome:** one backend function decides each project's configuration state. The CLI, the LSP and the API present the same states, and an API failure is typed, so it can name an invalid pattern by slot, namespace and pattern text.
 - **Proposal:** three states:
   - **unparseable:** no configuration exists, and only a text editor can repair it;
@@ -220,12 +115,11 @@ This feature gives "when is a configuration usable" one backend definition, whic
   - whether to unify failure semantics as proposed;
   - how each interface presents each state;
   - accepting the contract changes that follow: the LSP's messages and their timing, the API's failure shape and the CLI's messages ([`CLAUDE.md`, *Working rules*](../CLAUDE.md#working-rules), *Contracts are explicit*).
-- **Related:** [1.c](#1c-the-language-server-keeps-one-configuration-snapshot-per-project), the language server's single snapshot. It used to be part of this work in the frontend roadmap. It doesn't depend on this ticket, and this ticket doesn't depend on it.
 - **Needed by:**
-  - [7.d](#7d-validation), because writing has to know what a broken configuration is;
+  - [2.d](#2d-validation), because writing has to know what a broken configuration is;
   - the frontend roadmap's [step 5](../depend-frontend/docs/architecture-editor-roadmap.md#step-5-give-configuration-failures-one-meaning-across-the-cli-the-lsp-and-the-api), which shows the states in the workspace.
 
-## 7. Configuration editing API
+## 2. Configuration editing API
 
 This feature lets the config server change `depend.json` through operations that express intent, never by receiving a rewritten file.
 
@@ -236,14 +130,14 @@ The first-version scope comes first, so that the write-path decisions only have 
 
 | Id | Step | Status | Depends on |
 |---|---|---|---|
-| 7.a | Decide the first version's operations | Ready | none |
-| 7.b | Auth: a per-launch token and a `Host` check | Ready | none |
-| 7.c | Safe writing | Needs decisions | 7.a |
-| 7.d | Validation | Needs decisions | 7.a, 6.a |
-| 7.e | The operation API and the operations in scope | Needs decisions | 7.a, 7.b, 7.c, 7.d |
+| 2.a | Decide the first version's operations | Ready | none |
+| 2.b | Auth: a per-launch token and a `Host` check | Ready | none |
+| 2.c | Safe writing | Needs decisions | 2.a |
+| 2.d | Validation | Needs decisions | 2.a, 1.a |
+| 2.e | The operation API and the operations in scope | Needs decisions | 2.a, 2.b, 2.c, 2.d |
 
-### 7.a Decide the first version's operations
-- **Outcome:** the operations part of [D11](config-server-mutation-design.md#5-open-decisions), recorded in the mutation design. It fixes the scope of 7.c–7.e and of the frontend's editing.
+### 2.a Decide the first version's operations
+- **Outcome:** the operations part of [D11](config-server-mutation-design.md#5-open-decisions), recorded in the mutation design. It fixes the scope of 2.c–2.e and of the frontend's editing.
 - **To decide:**
   - **The first operations:** relationships only (Allow, Disallow), or classifications and namespaces too. The editor plan proposes relationships first, because they are idempotent and exactly undoable, while classification operations involve precedence.
   - **The operation that builds the write path first:** the specifier policy ([`future-ideas.md`, *A first mutation*](future-ideas.md#23-a-first-mutation-set-the-specifier-policy)) or Allow and Disallow.
@@ -256,11 +150,11 @@ The first-version scope comes first, so that the write-path decisions only have 
   - the editor plan's [*Editing the configuration*](../depend-frontend/docs/architecture-editor-plan.md#editing-the-configuration).
 - **Ready because** D1–D4b are agreed. Experience with the read-only workspace would inform the decision, but isn't required for it.
 - **Needed by:**
-  - [7.c](#7c-safe-writing), [7.d](#7d-validation) and [7.e](#7e-the-operation-api-and-the-operations-in-scope);
+  - [2.c](#2c-safe-writing), [2.d](#2d-validation) and [2.e](#2e-the-operation-api-and-the-operations-in-scope);
   - the frontend roadmap's [step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope), which decides where the visual and form editors fit (D11's editor part);
   - the frontend roadmap's [step 8](../depend-frontend/docs/architecture-editor-roadmap.md#step-8-edit-in-the-workspace).
 
-### 7.b Auth: a per-launch token and a `Host` check
+### 2.b Auth: a per-launch token and a `Host` check
 - **Outcome:** requests to `/api` carry a per-launch token, and requests with a `Host` that isn't `127.0.0.1:<port>` or `localhost:<port>` are rejected. Then write endpoints may exist ([`CLAUDE.md`, critical reminder 7](../CLAUDE.md#critical-reminders); contract statuses `401`/`403` in [*Future mutations*](config-server-api.md#5-future-mutations)).
 - **Proposal:** [`future-ideas.md`, *Auth: a per-launch token and a `Host` check*](future-ideas.md#21-auth-a-per-launch-token-and-a-host-check). It also covers the test client, which needs to send headers.
 - **Open decisions,** for the plan to propose:
@@ -269,21 +163,21 @@ The first-version scope comes first, so that the write-path decisions only have 
   - **Reads:** whether `GET` requests need the token too.
   - **The Vite dev server** (`just dev-frontend`): how it gets the token.
 - **Needed by:**
-  - [7.e](#7e-the-operation-api-and-the-operations-in-scope);
+  - [2.e](#2e-the-operation-api-and-the-operations-in-scope);
   - the frontend roadmap's [step 8](../depend-frontend/docs/architecture-editor-roadmap.md#step-8-edit-in-the-workspace), which sends the token;
   - every frontend API client, if reads need the token.
 
-### 7.c Safe writing
+### 2.c Safe writing
 - **Outcome:** `depend.json` is written safely: an overwrite writer in `config/` that serialises first, writes a temporary file and renames it over the original, with writes serialised in the server. `write_depend_config` stays as it is, so `init` can never overwrite a configuration.
 - **References:**
   - [`future-ideas.md`, *An overwrite writer in `config/`*](future-ideas.md#22-an-overwrite-writer-in-config);
   - the mutation design's [*Safe writing*](config-server-mutation-design.md#safe-writing), [*The version token*](config-server-mutation-design.md#the-version-token) and [*Unknown keys and formatting*](config-server-mutation-design.md#unknown-keys-and-formatting).
 - **Open decisions:**
   - D6: whether a version guard is still needed now that operations refer to content;
-  - D7, as far as 7.a's scope needs it: unknown keys and formatting, how Disallow splits a grouped rule, where Classify's edits land.
-- **Needs decisions because** which D7 questions arise depends on [7.a](#7a-decide-the-first-versions-operations)'s scope.
+  - D7, as far as 2.a's scope needs it: unknown keys and formatting, how Disallow splits a grouped rule, where Classify's edits land.
+- **Needs decisions because** which D7 questions arise depends on [2.a](#2a-decide-the-first-versions-operations)'s scope.
 
-### 7.d Validation
+### 2.d Validation
 - **Outcome:** a decided and implemented answer to which operations are refused, and how editing treats a configuration that is already broken.
 - **References:**
   - the mutation design's [*Validation*](config-server-mutation-design.md#validation-what-makes-an-operation-refused) (D8);
@@ -294,13 +188,13 @@ The first-version scope comes first, so that the write-path decisions only have 
   - pairs that name namespaces with no classifications;
   - which paths may be subjects;
   - a `depend.json` that is already invalid, and its status code. Today the contract's `422` reads "the resulting config would be invalid".
-- **Needs decisions because** it needs [7.a](#7a-decide-the-first-versions-operations)'s scope and [6.a](#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api)'s configuration states.
+- **Needs decisions because** it needs [2.a](#2a-decide-the-first-versions-operations)'s scope and [1.a](#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api)'s configuration states.
 
-### 7.e The operation API and the operations in scope
-- **Outcome:** the operations 7.a puts in scope work over HTTP, behind 7.b's auth, and the frontend refetches the authoritative result after each one ([`config-server-api.md`, *Future mutations*](config-server-api.md#5-future-mutations)).
+### 2.e The operation API and the operations in scope
+- **Outcome:** the operations 2.a puts in scope work over HTTP, behind 2.b's auth, and the frontend refetches the authoritative result after each one ([`config-server-api.md`, *Future mutations*](config-server-api.md#5-future-mutations)).
 - **Work:**
   - D9: routes, methods, request and response formats, status codes, how "succeeded without change" is reported, and batches;
-  - the backend's internal views: the pair set, the "in use" set, and the level view if classification operations are in scope. They stay internal unless 7.a decides otherwise;
+  - the backend's internal views: the pair set, the "in use" set, and the level view if classification operations are in scope. They stay internal unless 2.a decides otherwise;
   - one way to build a pattern from a path, reusing `init`'s for D3's path subjects rather than copying it;
   - a test client that sends bodies and headers.
 - **Open decisions:**
@@ -308,64 +202,26 @@ The first-version scope comes first, so that the write-path decisions only have 
   - **Mutation responses:** whether one should ever carry query data. Today the contract says no.
   - **D3's open detail,** if classification operations are in scope: what Classify does with a directory whose two patterns already disagree ([D3](config-server-mutation-design.md#d3-classification-operations)).
 - **References:** the mutation design's [D9](config-server-mutation-design.md#5-open-decisions); [`architecture.md`, *Adding an API endpoint*](architecture.md#adding-an-api-endpoint).
-- **Needs decisions because** it needs the decisions of 7.a, 7.c and 7.d.
+- **Needs decisions because** it needs the decisions of 2.a, 2.c and 2.d.
 - **Needed by:** the frontend roadmap's [step 8](../depend-frontend/docs/architecture-editor-roadmap.md#step-8-edit-in-the-workspace).
 
-## Built when a feature needs them
-
-These backend capabilities aren't scheduled. Each is designed when the first feature that needs it is being designed, and its API shape is decided then. A capability that a feature needs becomes a ticket of that feature.
-
-- **`permittedBy` and the consequences of a relationship.** These answer which pairs permit an import, and what becomes a violation if a relationship is removed.
-  - An answer refers to pairs `(A, B)` plus the slot on each side, never to rules. That is agreed in the mutation design's [D4](config-server-mutation-design.md#d4-allowed-pair-operations).
-  - `find_violations` stops at the first permitting rule, so this needs a full enumeration.
-  - Changing the output of `violations/` needs the justification of [`CLAUDE.md`, critical reminders 2 and 3](../CLAUDE.md#critical-reminders).
-  - Consequences are computed by the backend, either by enumeration or by re-evaluation.
-  - *Brought in by:* a relationship inspector listing the imports a relationship permits; the effect of a Disallow (frontend step 8); arrows coloured by their permitting relationship; the plan's [insights](../depend-frontend/docs/architecture-editor-plan.md#insights-unused-and-redundant-permissions).
-- **Provenance.** This explains why a file has its namespace, and whether it has a pattern of its own. The UI needs it before it can offer Unclassify honestly ([D3](config-server-mutation-design.md#d3-classification-operations)).
-  - Today `last_match` finds the winning declaration and discards it.
-  - The proposal is to expose resolved results: the winning slot and pattern text, and whether the pattern is the file's own literal path. The level stays internal.
-  - *Brought in by:* classification editing, if [7.a](#7a-decide-the-first-versions-operations) puts it in scope; or a frontend inspector that explains memberships.
-- **The "in use" namespace list.** These are the namespaces the configuration uses, as [D4b](config-server-mutation-design.md#d4b-namespace-operations) defines "in use", including names whose classifications match no current file.
-  - It needs one part of [the level view](config-server-mutation-design.md#the-level-view), dropping dead copies of patterns, together with the allowed pairs.
-  - The read-only workspace doesn't use it: its selector lists the names it observes in the analysis.
-  - *Brought in by:* namespace or classification editing, and only if the client needs the list itself, for example to pick an existing namespace.
-- **Previews, staged changes and suggestions** ([D10](config-server-mutation-design.md#5-open-decisions); the mutation design's [*Suggestions*](config-server-mutation-design.md#suggestions)).
-  - Because the graph never depends on the configuration, the backend can re-run the namespace and rule stages for a hypothetical configuration against the same graph.
-  - *Brought in by:* a safety model in frontend step 8 that chooses staged changes, or a Delete that shows its effect first. Either moves it into [7.e](#7e-the-operation-api-and-the-operations-in-scope)'s scope.
-- **Explicit verdicts in `/api/analysis`.** Today an import without a violation is allowed ([`architecture.md`, *Rules and violations*](architecture.md#rules-and-violations)), but the contract doesn't say so. The open decision is whether the API gives each import an explicit verdict, or the contract states "no violation means allowed" as a documented invariant.
-  - *Brought in by:* the first feature that relies on it, such as `permittedBy` or a frontend that explains permitted imports.
-- **Ordered classifications in the API.** Needed only if [7.a](#7a-decide-the-first-versions-operations) puts precedence editing, or a form listing classifications in order, in scope. Until then, the level view stays internal to the backend.
-
-The frontend roadmap keeps its own capabilities: [the namespace lane](../depend-frontend/docs/architecture-editor-roadmap.md#the-namespace-lane) and [further views](../depend-frontend/docs/architecture-editor-roadmap.md#further-views).
-
-## Frontend work that depends on this roadmap
-
-These frontend roadmap steps wait for tickets here. Their status and order are the frontend roadmap's. This section only makes the dependencies visible from this side.
-
-| Frontend roadmap | Needs here |
-|---|---|
-| [Step 4](../depend-frontend/docs/architecture-editor-roadmap.md#step-4-show-namespaces-and-allowed-relationships): the relationship layer, and the selector's names from pairs | [5.a](#5a-the-allowed-pairs-in-apianalysis) |
-| [Step 5](../depend-frontend/docs/architecture-editor-roadmap.md#step-5-give-configuration-failures-one-meaning-across-the-cli-the-lsp-and-the-api): showing configuration states in the workspace | [6.a](#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api) |
-| [Step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope): where the visual and form editors fit | [7.a](#7a-decide-the-first-versions-operations) |
-| [Step 8](../depend-frontend/docs/architecture-editor-roadmap.md#step-8-edit-in-the-workspace): editing in the workspace | [7.b](#7b-auth-a-per-launch-token-and-a-host-check) and [7.e](#7e-the-operation-api-and-the-operations-in-scope), and through 7.e also [7.c](#7c-safe-writing) and [7.d](#7d-validation) |
-| Step 8's decisions: namespace drafts; undo for classifications; whether a Disallow shows its consequences first | Namespace drafts wait on [7.d](#7d-validation) (D8: pairs naming namespaces with no classifications). Undo for classifications waits on [7.a](#7a-decide-the-first-versions-operations)'s scope. Consequences bring in `permittedBy` or previews ([*Built when a feature needs them*](#built-when-a-feature-needs-them)) |
-## 8. Global installation and distribution
+## 3. Global installation and distribution
 
 The goal is a `depend` that can be installed once and run from any project directory, as in `depend init`, `depend lint` and `depend config`, without the depend repository or `cargo run`. Today there is a distribution for VS Code and a local one ([`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging)), but no way to install `depend` on its own.
 
 | Id | Step | Status | Depends on |
 |---|---|---|---|
-| 8.a | A location-independent path to `recurse` | Ready | none |
-| 8.b | How an installed `config` finds its frontend | Ready | none |
-| 8.c | How depend is installed | Needs decisions | 8.a, 8.b |
+| 3.a | A location-independent path to `recurse` | Ready | none |
+| 3.b | How an installed `config` finds its frontend | Ready | none |
+| 3.c | How depend is installed | Needs decisions | 3.a, 3.b |
 
-### 8.a A location-independent path to `recurse`
+### 3.a A location-independent path to `recurse`
 - **Outcome:** `Cargo.toml` refers to `recurse` by a path that doesn't depend on the name of the folder the repository is checked out into. Today the path is `../../dev/rust-libs/recurse`. It resolves only when the repository sits in a folder named `dev`, which a Cargo Git checkout doesn't.
 - **References:**
   - `Cargo.toml`;
   - [`architecture.md`, *How projects are discovered*](architecture.md#how-projects-are-discovered): `recurse` is a local crate.
 
-### 8.b How an installed `config` finds its frontend
+### 3.b How an installed `config` finds its frontend
 - **Outcome:** a decided and documented way for an installed `depend config` to serve the frontend. Today a release build looks only for a `frontend/` directory next to the executable:
   - a copied binary, such as the one `cargo install` produces, serves the API without the frontend;
   - a symlink to the distribution's binary still finds it.
@@ -378,8 +234,46 @@ The goal is a `depend` that can be installed once and run from any project direc
   - it may need a new dependency;
   - it changes the frontend lookup and the "no frontend" behaviour, specified in `design.md` and in [`config-server-api.md`, *Routes outside `/api`*](config-server-api.md#6-routes-outside-api).
 
-### 8.c How depend is installed
+### 3.c How depend is installed
 - **Outcome:** a documented installation channel: `cargo install` from a checkout or from Git, or a published crate.
 - **References:** [`architecture.md`, *Build and packaging*](architecture.md#build-and-packaging).
 - **Open decisions:** which channel. Publishing to crates.io would also need `recurse` published or vendored, package metadata, and an available crate name.
-- **Needs decisions because** the answer depends on [8.b](#8b-how-an-installed-config-finds-its-frontend): whether the frontend is bundled decides whether `cargo install` alone can produce a working `config`.
+- **Needs decisions because** the answer depends on [3.b](#3b-how-an-installed-config-finds-its-frontend): whether the frontend is bundled decides whether `cargo install` alone can produce a working `config`.
+
+## Built when a feature needs them
+
+These backend capabilities aren't scheduled. Each is designed when the first feature that needs it is being designed, and its API shape is decided then. A capability that a feature needs becomes a ticket of that feature.
+
+- **`permittedBy` and the consequences of a relationship.** These answer which pairs permit an import, and what becomes a violation if a relationship is removed.
+  - An answer refers to pairs `(A, B)` plus the slot on each side, never to rules. That is agreed in the mutation design's [D4](config-server-mutation-design.md#d4-allowed-pair-operations).
+  - `find_violations` stops at the first permitting pair, so this needs a full enumeration.
+  - Changing the output of `violations/` needs the justification of [`CLAUDE.md`, critical reminders 2 and 3](../CLAUDE.md#critical-reminders).
+  - Consequences are computed by the backend, either by enumeration or by re-evaluation.
+  - *Brought in by:* a relationship inspector listing the imports a relationship permits; the effect of a Disallow (frontend step 8); arrows coloured by their permitting relationship; the plan's [insights](../depend-frontend/docs/architecture-editor-plan.md#insights-unused-and-redundant-permissions).
+- **Provenance.** This explains why a file has its namespace, and whether it has a pattern of its own. The UI needs it before it can offer Unclassify honestly ([D3](config-server-mutation-design.md#d3-classification-operations)).
+  - Today `last_match` finds the winning declaration and discards it.
+  - The proposal is to expose resolved results: the winning slot and pattern text, and whether the pattern is the file's own literal path. The level stays internal.
+  - *Brought in by:* classification editing, if [2.a](#2a-decide-the-first-versions-operations) puts it in scope; or a frontend inspector that explains memberships.
+- **The "in use" namespace list.** These are the namespaces the configuration uses, as [D4b](config-server-mutation-design.md#d4b-namespace-operations) defines "in use", including names whose classifications match no current file.
+  - It needs one part of [the level view](config-server-mutation-design.md#the-level-view), dropping dead copies of patterns, together with the allowed pairs.
+  - The read-only workspace doesn't use it: its selector lists the names it observes in the analysis.
+  - *Brought in by:* namespace or classification editing, and only if the client needs the list itself, for example to pick an existing namespace.
+- **Previews, staged changes and suggestions** ([D10](config-server-mutation-design.md#5-open-decisions); the mutation design's [*Suggestions*](config-server-mutation-design.md#suggestions)).
+  - Because the graph never depends on the configuration, the backend can re-run the namespace and rule stages for a hypothetical configuration against the same graph.
+  - *Brought in by:* a safety model in frontend step 8 that chooses staged changes, or a Delete that shows its effect first. Either moves it into [2.e](#2e-the-operation-api-and-the-operations-in-scope)'s scope.
+- **Explicit verdicts in `/api/analysis`.** Today an import without a violation is allowed ([`architecture.md`, *Rules and violations*](architecture.md#rules-and-violations)), but the contract doesn't say so. The open decision is whether the API gives each import an explicit verdict, or the contract states "no violation means allowed" as a documented invariant.
+  - *Brought in by:* the first feature that relies on it, such as `permittedBy` or a frontend that explains permitted imports.
+- **Ordered classifications in the API.** Needed only if [2.a](#2a-decide-the-first-versions-operations) puts precedence editing, or a form listing classifications in order, in scope. Until then, the level view stays internal to the backend.
+
+The frontend roadmap keeps its own capabilities: [the namespace lane](../depend-frontend/docs/architecture-editor-roadmap.md#the-namespace-lane) and [further views](../depend-frontend/docs/architecture-editor-roadmap.md#further-views).
+
+## Frontend work that depends on this roadmap
+
+These frontend roadmap steps wait for tickets here. Their status and order are the frontend roadmap's. This section only makes the dependencies visible from this side.
+
+| Frontend roadmap | Needs here |
+|---|---|
+| [Step 5](../depend-frontend/docs/architecture-editor-roadmap.md#step-5-give-configuration-failures-one-meaning-across-the-cli-the-lsp-and-the-api): showing configuration states in the workspace | [1.a](#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api) |
+| [Step 6](../depend-frontend/docs/architecture-editor-roadmap.md#step-6-decide-the-editing-scope): where the visual and form editors fit | [2.a](#2a-decide-the-first-versions-operations) |
+| [Step 8](../depend-frontend/docs/architecture-editor-roadmap.md#step-8-edit-in-the-workspace): editing in the workspace | [2.b](#2b-auth-a-per-launch-token-and-a-host-check) and [2.e](#2e-the-operation-api-and-the-operations-in-scope), and through 2.e also [2.c](#2c-safe-writing) and [2.d](#2d-validation) |
+| Step 8's decisions: namespace drafts; undo for classifications; whether a Disallow shows its consequences first | Namespace drafts wait on [2.d](#2d-validation) (D8: pairs naming namespaces with no classifications). Undo for classifications waits on [2.a](#2a-decide-the-first-versions-operations)'s scope. Consequences bring in `permittedBy` or previews ([*Built when a feature needs them*](#built-when-a-feature-needs-them)) |

@@ -107,9 +107,11 @@ Unclassified files and dependencies are not implicitly allowed. Dependencies inv
 
 A rule, `{ "namespaces": [...], "allowImports": [...] }`, lets the namespaces in `namespaces` import the namespaces in `allowImports`. Each analysed import is evaluated with the memberships of the importing file and of its target. A file's file membership and folder membership both take part.
 
-- An import is allowed when any namespace of the source has a rule whose `allowImports` contains any namespace of the dependency.
+Together, the rules define a set of **allowed pairs**: a pair (source, target) means namespace `source` may import namespace `target`. Each rule contributes every name in its `namespaces` paired with every name in its `allowImports`. So `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` defines four pairs: `ui → shared`, `ui → db`, `api → shared` and `api → db`. The order of rules, duplicates and how pairs are grouped into rules make no difference. A rule with an empty `namespaces` or `allowImports` defines no pair. `config-server` shows a project's allowed pairs in `GET /api/analysis` ([`config-server-api.md`, *Allowed pairs*](config-server-api.md#allowed-pairs)).
+
+- An import is allowed when any namespace of the source and any namespace of the dependency form an allowed pair.
 - Imports within the same namespace are **not** allowed implicitly. A namespace that may import itself needs a rule that says so.
-- Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines matches no file, so it allows nothing: a misspelt name shows up as violations, never as an allowed import.
+- Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines still forms allowed pairs, but it matches no file, so they allow nothing: a misspelt name shows up as violations, never as an allowed import.
 - An unclassified source or dependency is always a violation, whatever the rules say. An unresolved import has no target to classify, so it is an undefined dependency (see *Unresolved imports*).
 
 Each import that isn't allowed is one violation, of exactly one kind. The first matching kind applies:
@@ -394,7 +396,7 @@ Each interface reports a failure where it meets it, so the same problem is class
 | When loading | The project's analysis fails: `Failed to analyze project …` is logged as an error, exit `1` | `Depend configuration error: …` at startup; the project then gets no diagnostics | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
 | During analysis | The same as when loading | `Depend analysis error in <root>: …` after the startup analysis | `GET /api/config` succeeds; `GET /api/analysis` reports `failed` |
 
-Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is [roadmap ticket 6.a](roadmap.md#6a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
+Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is [roadmap ticket 1.a](roadmap.md#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
 
 ### `lint`
 
