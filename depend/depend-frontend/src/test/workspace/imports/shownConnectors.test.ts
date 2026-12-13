@@ -6,7 +6,7 @@ import { ALL, without } from '@test/shownStatusesFixture.ts'
 import { visibleRepresentatives } from '@workspace/filesystem/visibleRepresentatives.ts'
 
 describe('shownConnectors', () => {
-  // The plan's example (*Collapsible folders and scale*): with src/ui
+  // The example in docs/architecture.md, *The visibility switches*: with src/ui
   // collapsed, one connector to User.ts holds 3 allowed imports and Form's
   // disallowed one.
   const tree = nodesOf(['src/ui/Button.tsx', 'src/ui/Form.tsx', 'src/ui/List.tsx', 'src/domain/User.ts'])

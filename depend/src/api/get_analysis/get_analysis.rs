@@ -23,7 +23,7 @@ use link_to_edges::{
     site_key, sorted_edges,
 };
 
-// Response types: `docs/config-server-api.md` §3. Every type serialised to
+// Response types: `docs/config-server-api.md`, *The generated TypeScript types*. Every type serialised to
 // JSON is prefixed `Api`, so it never shadows the domain type it is built from.
 
 #[derive(Debug, Serialize)]
@@ -203,7 +203,7 @@ enum ApiScopeTarget {
 }
 
 /// `GET /api/analysis?project=<id>`: one project's tree, dependency edges and
-/// diagnostics (`docs/config-server-api.md` §4.2). The project is analysed
+/// diagnostics (`docs/config-server-api.md`, *`GET /api/analysis`*). The project is analysed
 /// like `depend lint` analyses it.
 pub(super) async fn get_analysis(
     State(state): State<Arc<ApiState>>,
@@ -1044,7 +1044,7 @@ mod tests {
     }
 
     /// Directory names that differ only in bytes that aren't valid UTF-8 get
-    /// distinct, percent-encoded ids (`docs/config-server-api.md` §1), and
+    /// distinct, percent-encoded ids (`docs/config-server-api.md`, *Paths in ids*), and
     /// edges name their source by the same id.
     #[cfg(unix)]
     #[tokio::test]

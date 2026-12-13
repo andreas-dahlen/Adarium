@@ -177,9 +177,9 @@ The full example in the contract, with a nested project, a scope warning and spe
   - scope warning `reason`: `outside-root` (`targetId: null`) or `nested-project` (`targetId` is a project node).
 - **Failure.** If the project can't be analysed, for example because a glob in its `depend.json` is invalid, the response is `200` with `status: "failed"`. Request errors: `400`, `404`, `500`.
 
-Field-by-field definitions: contract, [*`GET /api/analysis`*](docs/config-server-api.md#42-get-apianalysisprojectid).
+Field-by-field definitions: contract, [*`GET /api/analysis`*](docs/config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics).
 
-Frontend client: `getAnalysis(projectId)` in `src/api/getAnalysis.ts`. Its types are generated from the backend; the contract's [*TypeScript types*](docs/config-server-api.md#3-typescript-types) explains how they read.
+Frontend client: `getAnalysis(projectId)` in `src/api/getAnalysis.ts`. Its types are generated from the backend; the contract's [*TypeScript types*](docs/config-server-api.md#the-generated-typescript-types) explains how they read.
 
 ## `GET /api/config?project=<id>`
 
@@ -212,7 +212,7 @@ Frontend client: `getConfig(projectId)` in `src/api/getConfig.ts`.
 
 Nothing in the API can write yet. What exists is a set of agreed conventions for when it can, and some proposals.
 
-**Agreed** (contract, [*Future mutations*](docs/config-server-api.md#5-future-mutations)):
+**Agreed** (contract, [*Future mutations*](docs/config-server-api.md#future-mutations-how-writes-will-work)):
 
 - A write expresses an intent, such as "delete namespace `ui` in project `packages/core`". The frontend never sends a rewritten `depend.json`; the backend applies the change to the file as it is on disk.
 - Standard methods: `DELETE` removes, `PUT` replaces, `PATCH` changes part, `POST` creates or performs an operation. The project is still the `project` query parameter, and bodies are JSON.
@@ -220,15 +220,4 @@ Nothing in the API can write yet. What exists is a set of agreed conventions for
 - Extra errors: `401`/`403` (missing token or untrusted `Host`), `409` (the file changed in the meantime: re-fetch), `422` (refused, for example because the result would be invalid).
 - No write endpoint will exist until each request carries a per-launch token and the server checks the `Host` header. Whether read requests will need the token as well is still open; if they do, every client function will have to send it.
 
-**Under discussion, not approved.** How the operations themselves will work is being designed in [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md), a working document that is not part of the contract. Its direction is that writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace) rather than on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. Building the write path is planned in the [roadmap](docs/roadmap.md#2-configuration-editing-api), feature 2, and proposals for it (auth, a config writer, a first mutation) are in [`docs/future-ideas.md`](docs/future-ideas.md#2-editing-dependjson-from-the-frontend).
-
-## How this guide was checked against the code
-
-On 2026-12-06, the three endpoints were run against a copy of the contract's example project and against broken configurations, and compared with the contract. The responses matched, including field order in the example, every documented status code and the `failed` cases. No differences in behaviour were found.
-
-These points are true of the code but not spelled out in the contract:
-
-- **Diagnostic order.** `violations` and `specifierWarnings` are in the order of the edges they point at. `scopeWarnings` are ordered like edges: by source node, then position.
-- **Sorting by name** compares names byte by byte, so it is case-sensitive: `Zebra.ts` sorts before `apple.ts`.
-- **A repeated `project` parameter** (`?project=a&project=b`) is a `400`, but its message says the parameter is "missing or empty".
-- **Frontend clients:** `getProjects`, `getAnalysis` and `getConfig` exist in `depend-frontend/src/api/`.
+**Agreed, not built.** What each operation does is specified, as **Planned**, in [`docs/design.md`, *Editing the configuration*](docs/design.md#editing-the-configuration): writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace), never on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. They are open, together with the proposals for auth and for writing the file, in [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md), a working document that is not part of the contract. Building the write path is roadmap feature `dp-ypuyg` ([roadmap](docs/roadmap.md)).

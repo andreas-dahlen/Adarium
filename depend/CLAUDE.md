@@ -14,13 +14,11 @@ The analysis is a pipeline of stages that pass owned structs along: `dependencie
 | [`docs/config-server-api.md`](docs/config-server-api.md) | The HTTP contract of `config-server`, which the frontend relies on | Before any change under `api/` or `config_server/`; update it with every endpoint change |
 | [`README.md`](README.md) | A guide to the API for frontend work: what each endpoint is for, how to call it, and what is planned. It summarises the contract and links to it; the contract wins | When starting frontend work. Keep it in step when an endpoint changes |
 | [`docs/architecture.md`](docs/architecture.md) | How the code is organised and why: the pipeline, who owns what, discovery, the config server, the API, where the specification is implemented, build and packaging | Before any structural change: a new stage, field, command or endpoint ([*Adding an API endpoint*](docs/architecture.md#adding-an-api-endpoint)), or moving work between components |
-| [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md) | The design for editing `depend.json` through the API: the agreed intent operations (D1–D4b) and the open decisions. A working document, not approved | Before any work toward writing configuration from the API or the frontend |
-| [`docs/roadmap.md`](docs/roadmap.md) | Planned implementation work for everything but the frontend's own: Rust, the CLI, the LSP and extension, the API and cross-cutting work. Its features and tickets, their status, dependencies and order. Frontend work is in [`depend-frontend/docs/architecture-editor-roadmap.md`](depend-frontend/docs/architecture-editor-roadmap.md) | When choosing what to work on next, or before investigating a ticket. A Ready ticket is for investigating and planning; implement only after the plan is approved |
-| [`docs/future-ideas.md`](docs/future-ideas.md) | Ideas and open questions. Nothing in it is approved; an idea becomes work when it is added to the roadmap | When a task touches one of its topics |
+| [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md) | The open decisions about editing `depend.json` through the API, and the proposals for auth and the write path. The agreed operations are specified, as **Planned**, in `design.md`, *Editing the configuration*. A working document, not approved | Before any work toward writing configuration from the API or the frontend |
+| [`docs/roadmap.md`](docs/roadmap.md) | Planned implementation work for everything but the frontend's own: Rust, the CLI, the LSP and extension, the API and cross-cutting work. Its features and tickets, their status, dependencies and order, and the `dp-` id format the whole project uses. Frontend work is in [`depend-frontend/docs/roadmap.md`](depend-frontend/docs/roadmap.md) | When choosing what to work on next, or before investigating a ticket. A Ready ticket is for investigating and planning; implement only after the plan is approved |
+| [`docs/future-ideas.md`](docs/future-ideas.md) | Ideas and open questions. Nothing in it is approved; an idea becomes work when it becomes a ticket in a roadmap | When a task touches one of its topics |
 | [`depend-frontend/CLAUDE.md`](depend-frontend/CLAUDE.md) | The frontend's working rules, critical reminders and checks | Before working in `depend-frontend/` (loaded automatically there) |
 | [`depend-frontend/README.md`](depend-frontend/README.md) | The frontend package and its scripts | When a frontend script's behaviour matters |
-
-**Exception to the workspace's project-docs convention:** completed tickets are removed from `docs/roadmap.md` once their outcomes are recorded in the documents that own them. They don't stay as one-line pointers ([*What this roadmap owns*](docs/roadmap.md#what-this-roadmap-owns)).
 
 ## Working rules
 
@@ -30,7 +28,7 @@ The analysis is a pipeline of stages that pass owned structs along: `dependencie
 
 **Contracts are explicit.** Namespace membership, rule evaluation, violation kinds, CLI commands, flags and exit codes, LSP behaviour and the config-server HTTP API are all contracts. Don't change one silently: if a change alters any of them, say so explicitly and update the specification, `docs/design.md` for behaviour and commands, `docs/config-server-api.md` for HTTP.
 
-**One vocabulary across surfaces.** `design.md`, the CLI, the LSP, the API and the frontend share one set of terms for depend's concepts. No surface, the frontend included, introduces terms of its own. Changing a term is one deliberate decision covering every surface and contract it appears in, such as the violation kinds `disallowed-import` and `undefined-*` and the generated API types, never a rename on one surface. The surfaces already differ in a few places (for example *unclassified*, `undefined-*` and *unassigned* for a missing namespace). These are known and left as they are: don't tidy them up as a side effect of other work ([comparison](depend-frontend/docs/architecture-editor-plan.md#vocabulary)). This governs terms, not phrasing: messages stay worded for their own medium (*Extension boundary*).
+**One vocabulary across surfaces.** `design.md`, the CLI, the LSP, the API and the frontend share one set of terms for depend's concepts. No surface, the frontend included, introduces terms of its own. Changing a term is one deliberate decision covering every surface and contract it appears in, such as the violation kinds `disallowed-import` and `undefined-*` and the generated API types, never a rename on one surface. The surfaces already differ in a few places (for example *unclassified*, `undefined-*` and *unassigned* for a missing namespace). These are known and left as they are: don't tidy them up as a side effect of other work ([comparison](docs/design.md#terms-on-each-surface)). This governs terms, not phrasing: messages stay worded for their own medium (*Extension boundary*).
 
 **Inconsistencies go to the user.** The code is the evidence of current behaviour, not file names, comments or documentation. When it disagrees with a document (this one included), or the CLI disagrees with the LSP, or two copies of the same logic disagree, report the mismatch and ask which behaviour is intended. Don't pick a side yourself.
 
@@ -38,14 +36,14 @@ The analysis is a pipeline of stages that pass owned structs along: `dependencie
 
 Each of these can be broken by an ordinary change without a compiler error or a failing test noticing. The explanations are in `docs/architecture.md`.
 
-1. Graph construction never sees configuration or rules: `dependencies/` takes only a root, exclusions and/or source text. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
-2. Stages communicate only through their output structs. Add a field rather than reaching into another stage. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
-3. The CLI and the LSP share one analysis path through `project/`. A change on one side needs a matching change, or an explicit justification, on the other. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
-4. Nothing on the LSP path writes to stdout, because it's the JSON-RPC channel. `config-server` writes only its readiness line. ([why](docs/architecture.md#how-the-config-server-starts))
-5. Output order is deterministic. Don't iterate a hash map anywhere between the graph and the output. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
-6. Every project and node id is built by `path_to_id`. ([why](docs/architecture.md#how-the-api-is-built))
-7. No API endpoint may write until the per-launch token and the `Host` check exist. ([why](docs/architecture.md#adding-an-api-endpoint))
-8. Directory memberships are presentation data for `/api/analysis` only. They never reach namespace edges, rule evaluation or violations. ([why](docs/architecture.md#directory-memberships))
+- **The graph never sees configuration.** Graph construction never sees configuration or rules: `dependencies/` takes only a root, exclusions and/or source text. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
+- **Stages talk only through their output structs.** Stages communicate only through their output structs. Add a field rather than reaching into another stage. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
+- **One analysis path for the CLI and the LSP.** The CLI and the LSP share one analysis path through `project/`. A change on one side needs a matching change, or an explicit justification, on the other. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
+- **Nothing on the LSP path writes to stdout,** because it's the JSON-RPC channel. `config-server` writes only its readiness line. ([why](docs/architecture.md#how-the-config-server-starts))
+- **Deterministic output.** Output order is deterministic. Don't iterate a hash map anywhere between the graph and the output. ([why](docs/architecture.md#why-the-stages-are-kept-apart))
+- **Every id comes from `path_to_id`.** Every project and node id is built by `path_to_id`. ([why](docs/architecture.md#how-the-api-is-built))
+- **No write before auth.** No API endpoint may write until the per-launch token and the `Host` check exist. ([why](docs/architecture.md#adding-an-api-endpoint))
+- **Directory memberships are presentation only.** Directory memberships are presentation data for `/api/analysis` only. They never reach namespace edges, rule evaluation or violations. ([why](docs/architecture.md#directory-memberships))
 
 ## Rust conventions
 

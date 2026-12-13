@@ -2,20 +2,17 @@
 
 This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/config-server-api.md`. How the code is organised is in `docs/architecture.md`.
 
-Behaviour that has been agreed but isn't built yet is marked **Planned**, with a link to the ticket in the [roadmap](roadmap.md) that delivers it. Everything else describes what `depend` does today.
+Behaviour that has been agreed but isn't built yet is marked **Planned**, and names by id the [roadmap](roadmap.md) ticket that delivers it. Everything else describes what `depend` does today.
 
 ## Principles
 
-| Principle | Behaviour |
-|---|---|
-| Namespace | Can contain multiple patterns |
-| Pattern ownership | Last matching declaration wins |
-| Folder patterns | Independent collection |
-| File patterns | Independent collection |
-| File vs folder | Independent resolution; memberships are combined |
-| Specificity | No automatic specificity ranking |
-| Source without a namespace | Disallowed |
-| Dependency without a namespace | Disallowed |
+`depend.json` sorts source files into namespaces, then says which namespaces may import which. Three ideas shape the rest of this document.
+
+**A file is classified in two independent ways.** A namespace is declared with one or more glob patterns, in one of two collections: `folders` and `files`. Each collection is resolved on its own, and a file's memberships from the two are combined rather than one overriding the other. So a test file inside `src/ui/` can belong to the folder namespace `ui` and the file namespace `tests` at the same time (see *Combined Membership*).
+
+**Within a collection, the last matching declaration wins.** There is deliberately no "most specific pattern" ranking: declaration order is the only tie-breaker, so the outcome can be predicted by reading `depend.json` from top to bottom (see *Pattern Ownership*).
+
+**Every file and every import target must end up in a namespace.** An import whose source or dependency has no namespace isn't quietly allowed; it is a violation, so gaps in the configuration show up instead of becoming holes (see *Undefined Membership* and *Rule Evaluation*).
 
 ## Namespace Resolution
 
@@ -34,6 +31,8 @@ Folder and file patterns are maintained as independent collections:
 
 A file can belong to both a file namespace and a folder namespace. A directory can belong to a folder namespace, as presentation data only (see *Directory Memberships*).
 
+A namespace has no existence of its own: it is a name that appears in declarations and rules, and `depend.json` has no list of namespaces. Renaming the `namespace` of one declaration doesn't rename it in the rules, and removing a declaration leaves the rules that mention its name as they are. A name that rules use but no declaration does matches no file (see *Rule Evaluation*).
+
 ### Pattern Ownership
 
 When a path matches multiple namespace declarations within the same collection, the last matching declaration wins.
@@ -41,6 +40,52 @@ When a path matches multiple namespace declarations within the same collection, 
 There is no automatic specificity ranking. Declaration order determines ownership.
 
 File and folder namespace resolution are independent. A file may therefore receive both a file namespace and a folder namespace.
+
+Because the last match wins, the order of declarations is part of a configuration's meaning, and one namespace can appear in several declarations to express an exception. With these `folders`:
+
+```json
+[
+  { "namespace": "ui",     "patterns": ["src/**"] },
+  { "namespace": "shared", "patterns": ["src/shared/**"] },
+  { "namespace": "ui",     "patterns": ["src/shared/widgets/**"] }
+]
+```
+
+`src/shared/widgets/a.ts` is `ui`, `src/shared/b.ts` is `shared`, and `src/c.ts` is `ui`. Even two identical declarations aren't interchangeable. In `[A, B, A]`, a path that matches both `A` and `B` belongs to `A`. Removing the first `A` keeps it there; removing the second gives it to `B`.
+
+Within one declaration, patterns are unordered. A path matches the declaration when any of its patterns matches, so their order and any duplicates make no difference.
+
+### Levels
+
+Some of what a collection's text says has no meaning to `depend`. These rewrites of a collection never change any path's result:
+
+1. reordering or repeating patterns inside a declaration;
+2. merging adjacent declarations that have the same namespace, or splitting one into adjacent pieces;
+3. removing a pattern that appears again later in the same collection: every path the earlier copy matches is also matched by the later one, so the earlier copy can never win;
+4. removing a declaration with no patterns.
+
+Swapping declarations with *different* namespaces can change the result when their patterns overlap. That can't be decided reliably for arbitrary globs, so their order always counts as meaningful.
+
+Applying the four rewrites gives a collection's **levels**: an ordered list, lowest precedence first, in which each level has one namespace and a set of patterns, adjacent levels have different namespaces, and each pattern text appears at most once. The levels mean exactly what the collection means. For example, these `folders`, in file order:
+
+```json
+[
+  { "namespace": "ui",     "patterns": ["src/**"] },
+  { "namespace": "ui",     "patterns": ["lib/**"] },
+  { "namespace": "shared", "patterns": ["src/shared/**"] },
+  { "namespace": "ui",     "patterns": ["src/shared/widgets/**", "lib/**"] }
+]
+```
+
+have three levels:
+
+| Level | Namespace | Patterns |
+|---|---|---|
+| 1 (lowest) | `ui` | `src/**`. The first two declarations merge, and their `lib/**` is dropped because it appears again above |
+| 2 | `shared` | `src/shared/**` |
+| 3 (highest) | `ui` | `src/shared/widgets/**`, `lib/**` |
+
+What the levels leave out carries no meaning: how patterns are grouped into declarations, dead copies of patterns, the order of patterns inside a declaration, and declarations without patterns. So an empty declaration doesn't make a namespace exist anywhere; a namespace is visible only through its classifications or the allowed pairs that name it. Levels are the unit that editing the configuration works with (see *Editing the configuration*).
 
 ### Pattern Matching
 
@@ -71,7 +116,7 @@ Patterns are compiled with `globset`'s `Glob::new`, so every option is at its de
 - `\` is a separator in patterns on Windows and an escape on Unix. Paths are normalised to `/` on Windows only.
 - To label a directory and everything under it, write both patterns: `["src", "src/**"]`.
 
-Making directory patterns behave more intuitively is an idea, not a plan: see `docs/future-ideas.md` §1.
+Making directory patterns behave more intuitively is an idea, not a plan: see [`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns).
 
 ### Combined Membership
 
@@ -86,7 +131,7 @@ A membership has one file slot and one folder slot, and the same namespace can f
 
 ### Directory Memberships
 
-A directory can have a folder namespace. It is **presentation data only**: it is shown on the folder nodes of `GET /api/analysis` (`docs/config-server-api.md` §4.2), and nothing else uses it. The CLI and the LSP don't present directories.
+A directory can have a folder namespace. It is **presentation data only**: it is shown on the folder nodes of `GET /api/analysis` ([`config-server-api.md`, *`GET /api/analysis`*](config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), and nothing else uses it. The CLI and the LSP don't present directories.
 
 - A directory is matched by its own project-relative path, against the `folders` declarations only, with the same globs and the same last-match-wins order as a file's folder namespace. There is no separate matching policy for directories.
   - `src/ui/**` matches the directories below `src/ui`, not `src/ui` itself (see *Glob Syntax*).
@@ -109,12 +154,14 @@ A rule, `{ "namespaces": [...], "allowImports": [...] }`, lets the namespaces in
 
 Together, the rules define a set of **allowed pairs**: a pair (source, target) means namespace `source` may import namespace `target`. Each rule contributes every name in its `namespaces` paired with every name in its `allowImports`. So `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` defines four pairs: `ui → shared`, `ui → db`, `api → shared` and `api → db`. The order of rules, duplicates and how pairs are grouped into rules make no difference. A rule with an empty `namespaces` or `allowImports` defines no pair. `config-server` shows a project's allowed pairs in `GET /api/analysis` ([`config-server-api.md`, *Allowed pairs*](config-server-api.md#allowed-pairs)).
 
+Because order, duplicates and grouping carry no meaning, a rule has no identity of its own: the allowed pair is the unit of what the configuration permits. Anything that reports which relationships permit an import, or what changing them would affect, names allowed pairs and the slot each side's namespace came from, never rules (`dp-3mdq3`).
+
 - An import is allowed when any namespace of the source and any namespace of the dependency form an allowed pair.
 - Imports within the same namespace are **not** allowed implicitly. A namespace that may import itself needs a rule that says so.
 - Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines still forms allowed pairs, but it matches no file, so they allow nothing: a misspelt name shows up as violations, never as an allowed import.
 - An unclassified source or dependency is always a violation, whatever the rules say. An unresolved import has no target to classify, so it is an undefined dependency (see *Unresolved imports*).
 
-Each import that isn't allowed is one violation, of exactly one kind. The first matching kind applies:
+Every analysed import gets a verdict: it is either allowed or it is one violation, of exactly one kind. So an import without a violation is allowed. The first matching kind applies:
 
 | Kind | When |
 |---|---|
@@ -144,7 +191,7 @@ Only relative specifiers (those starting with `.`) are analysed. Package (bare) 
 - `import { FileTree } from '@workspace/FileTree.tsx'` is ignored.
 - `import { FileTree } from '../workspace/FileTree.tsx'`, the same import written relatively, is an edge and is checked against the rules.
 
-This is a gap in the analysis, not a statement that aliased imports are external dependencies. A project that uses aliases is analysed only through its relative imports, so a rule that an aliased import breaks isn't reported. Supporting aliases is an idea, not planned work ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#3-smaller-ideas)).
+This is a gap in the analysis, not a statement that aliased imports are external dependencies. A project that uses aliases is analysed only through its relative imports, so a rule that an aliased import breaks isn't reported. Supporting aliases is an idea, not planned work ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#smaller-ideas)).
 
 ### Resolution
 
@@ -284,6 +331,23 @@ Only rule violations and analysis failures set a failing exit code (see *Command
 
 In the LSP all diagnostics have warning severity. Scope and specifier warnings carry the diagnostic code `scope` or `specifier`. Rule violations carry no code.
 
+### Terms on each surface
+
+`design.md`, the CLI, the LSP, the API and the frontend share one vocabulary, and changing a term is one decision covering every surface it appears on ([`CLAUDE.md`, *One vocabulary across surfaces*](../CLAUDE.md#working-rules)). Each surface words its messages for its own medium. Today the terms for imports and for what the rules allow are:
+
+| What it describes | This document | CLI | LSP | API | Frontend |
+|---|---|---|---|---|---|
+| An import with no violation | "allowed" | not reported | not reported | no violation on the edge | status `allowed` |
+| Both sides classified, and no rule allows the import | "disallowed", kind `disallowed-import` | code `disallowed-import`: "Source … cannot import dependency …" | "Import violates namespace dependency rules." | `kind: "disallowed-import"` | status `disallowed` |
+| A side has no namespace | "unclassified", kinds `undefined-*` | codes `undefined-*`. The messages say a side "has no namespace" or doesn't "belong to a namespace", and use "unassigned source" and "unassigned dependency" as fallback labels | "… has no namespace defined." | `kind: "undefined-…"` | status `unclassified` |
+| Namespace A may import namespace B | a rule (`allowImports`), which defines **allowed pairs** | — | — | `allowedPairs` (`AllowedPair`) in `/api/analysis`; `NamespaceRule` in `/api/config` | — |
+
+The surfaces differ in a few places. These differences are known, and are left as they are until a change of term is decided for every surface at once:
+
+- A missing namespace is "unclassified" in this document's prose, `undefined-*` in the codes, and "unassigned" in the CLI's fallback labels. Those labels appear in three of the four violation messages, all but `undefined-both-namespaces` (`src/violations/describe_violation.rs`).
+- This document uses "disallowed" for both kinds of violation ("Dependencies involving unclassified files are disallowed"), while `disallowed-import` is only one of them.
+- "Allowed" describes both an import's verdict and what the rules allow.
+
 ## Initialisation
 
 `depend init` creates a `depend.json` for a directory that does not have one. It never modifies an existing configuration. Nested projects are excluded exactly as described under Project Boundaries: every `depend.json` under the root marks one, and its subtree is left out of the graph and of the generated configuration.
@@ -318,6 +382,155 @@ Initialisation adds no namespace or rule semantics; the generated file is an ord
   ]
 }
 ```
+
+## Editing the configuration
+
+**Planned.** `config-server` will change a project's `depend.json` through operations on the configuration's meaning. This section specifies what each operation does to the configuration.
+
+- **How operations are requested over HTTP** is the API contract's ([`config-server-api.md`, *Why operations, not whole files*](config-server-api.md#why-operations-not-whole-files), `dp-r8m85`).
+- **Building them** is roadmap feature `dp-ypuyg`: the allowed-pair operations in `dp-ypuyg-f`, the classification and namespace operations in `dp-ypuyg-g`. Which of them the first version includes, and in what order, is decided in `dp-ypuyg-a`.
+- **Still open** ([working document](config-server-mutation-design.md)): how an operation's result is laid out in the file (`dp-e9ryt`), what is refused as invalid (`dp-u8eqp`), and the shape of requests and responses (`dp-jc2vb`).
+
+None of this changes the format of `depend.json` or its semantics. There are no ids in the file and no list of namespaces.
+
+### What an edit acts on
+
+Read for its meaning, a `depend.json` says four kinds of thing:
+
+1. **Classifications:** paths matching pattern P belong to namespace N, in the file slot (`files`) or the folder slot (`folders`). The slot is part of the meaning, because the two are resolved independently.
+2. **Precedence:** which classification wins where classifications in one slot overlap (see *Levels*).
+3. **Allowed pairs:** namespace A may import namespace B (see *Rule Evaluation*).
+4. **The specifier policy.**
+
+Declarations and their order are how the file encodes the first two, and rules are how it encodes the third. Every operation is stated in these terms, never as a change to a declaration or rule at a position.
+
+### Classifications and precedence (`dp-bgvur`)
+
+- **A classification is identified by its slot and its exact pattern text.** Patterns are compared as text. `src/*` and `src/**` match the same paths (see *Glob Syntax*), but they are two classifications, and no equivalence is detected.
+- **Precedence is stated relative to the level that contains a referenced pattern**, for example "above the level containing `src/ui/**`".
+- **Levels are a view of the existing file.** An operation doesn't require the file to be rewritten into that shape.
+
+Why this unit. The alternatives were judged by whether a reference still means the same thing after other edits:
+
+- **An index** into a collection silently names another declaration after an insertion, a removal or a reorder.
+- **A namespace name** is ambiguous, because one name can appear in several declarations (see *Pattern Ownership*).
+- **A declaration's full content** is ambiguous too, and identical declarations aren't even interchangeable.
+- **A whole declaration** as the unit would break every reference to it whenever its patterns change, and would make the grouping of patterns, which has no meaning, part of the interface.
+- **A single pattern** can't anchor precedence: a level's patterns are unordered, so "directly below Q" doesn't say where Q's level-mates go.
+- **Ids,** whether derived from content, held by the server or stored in the file, need state the server doesn't have or a change to the format.
+
+Slot plus pattern text is unique among a slot's levels, and the level is exactly what precedence acts on. The references are texts the user already sees in the file.
+
+### Classification operations (`dp-2vgaw`)
+
+There are four: **Classify**, **Unclassify**, **Replace pattern text** and **Move level**.
+
+**Subjects.** Classify and Unclassify take either a pattern or a path. The backend turns a path into patterns, so a client never builds a glob:
+
+- **A file** becomes its escaped literal, as `depend init` writes it (see *Initialisation*). A literal matches only that file.
+- **A directory** `D` becomes `D` and `D/**` in `folders`: `D` labels the directory itself and `D/**` everything below it (see *Glob Syntax*). In `files` it becomes `D/**` only, because a bare `D` would match a file named `D`.
+
+**Placement.** Wherever an operation places a pattern, the placement is one of:
+
+- the top;
+- the bottom, for catch-all defaults such as `app: **`;
+- above the level containing Q;
+- below the level containing Q,
+
+where Q is a pattern in the same slot. If the level next to that place has the same namespace, the pattern joins it, which means the same. An anchor that doesn't exist is refused, never guessed.
+
+**Classify (slot, subject, namespace, placement).** It sets the namespace and, optionally, the placement, so one operation adds, recolours or moves a classification:
+
+| Pattern | Namespace | Placement | Result |
+|---|---|---|---|
+| New | — | none | **The top.** If the top level already has that namespace, the pattern joins it |
+| Existing | same | none | **It keeps its level.** Nothing changes |
+| Existing | different | none | **It leaves its level and forms a new level directly above its former level-mates.** If it was alone in its level, that level changes namespace in place. If the level directly above already has the new namespace, the pattern joins it. Its precedence against every other level is unchanged |
+| Any | any | explicit | **The explicit placement applies.** An existing pattern is first taken out of its level, then placed |
+
+Rules that complete the table:
+
+- **Anchors are resolved after the placed pattern has been taken out.** Taking a pattern out can merge two levels. In `[ui{a}, core{P}, ui{b}]`, removing `P` leaves one level `ui{a, b}`, so "above the level containing `a`" means above that merged level. That is the only consistent reading, because `a` and `b` mean the same once nothing separates them.
+- **An anchor equal to the placed pattern is refused.**
+- **A directory's two patterns are placed as one unit,** following the rules for `D/**`, the pattern that classifies its files. Otherwise the folder and its files could end up at different levels. What Classify does when `D` and `D/**` *already* disagree, in namespace or level, is still open ([working document, *Directory patterns that already disagree*](config-server-mutation-design.md#d3s-open-detail-directory-patterns-that-already-disagree)).
+- **Classifying an existing pattern moves it.** It never adds a second, dead copy. In a file written by `depend init`, classifying `src/a.ts` as `ui` changes the classification `{ "namespace": "src/a.ts", "patterns": ["src/a.ts"] }`.
+
+Why the default for an existing pattern. Suppose a level `ui` holds `{src/**, src/ui/**}`. Recolouring `src/ui/**` to `core` should make the `src/ui` files `core`, so the pattern has to beat `src/**`: it goes directly above its former level-mates. It still loses to every level that was above it, and still beats every level below. When that isn't what's wanted, the caller gives a placement. For example, recolouring `src/**` to `core` "below the level containing `src/ui/**`" keeps `src/ui` in `ui`.
+
+**Unclassify (slot, subject).** It removes the classification: every copy of the pattern text in the slot.
+
+- Files it classified **fall back** to the next matching classification. That may be a glob in the same namespace or in another, so removing a file's own literal doesn't guarantee that the file loses its namespace.
+- Removing one file from a namespace while a glob covers it can't be expressed, because the format has no negation. A client learns whether a file has a pattern of its own from what the API reads, before it offers the gesture.
+
+**Replace pattern text (slot, old, new).** It changes a pattern's text, keeping its namespace and its level: a form editor's "fix a typo in a glob".
+
+| Situation | Result |
+|---|---|
+| The new text is nowhere in the slot | Accepted: the new text takes the old one's place |
+| The new text is already in the old text's level | Accepted: the requested end state already holds |
+| The new text is at a different level or has a different namespace | **Refused:** one of the two classifications would have to give way silently |
+| The old text isn't in the slot | **Refused:** "the old text's level" is undefined |
+
+**Move level (the level containing Q, placement).** It moves a whole level, so that a level with several patterns never passes, one pattern at a time, through intermediate states that reclassify files. The moved level is taken out before the anchor is resolved, as with Classify. An anchor that is a pattern of the moved level is therefore missing, and refused.
+
+**Not included:**
+
+- unassigning a file that a glob covers, which the format can't express;
+- changing a whole level's namespace in one step (recolour its patterns instead);
+- operations on a namespace across the whole configuration, which are the namespace operations below.
+
+### Allowed-pair operations (`dp-3mdq3`)
+
+There are two: **Allow (A, B)** and **Disallow (A, B)**. They act on the set of allowed pairs that the rules define (see *Rule Evaluation*).
+
+- **Both succeed without change** when the pair is already in the requested state. Neither refers to anything that could be missing, so neither is ever refused because a client's view is out of date.
+- **Disallow removes exactly the named pair.** With `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }`, disallowing `ui → db` keeps the other three pairs, which in the file means splitting the grouped rule.
+- **A namespace's pair with itself** (`ui → ui`) is an ordinary pair.
+- **Several changes at once,** such as a form row, are a batch of these operations, not an operation of their own. An operation that would set A's allowed imports to a given list was rejected: a client that read A's targets before another client added one would remove that pair without knowing it.
+
+### Namespace operations (`dp-dk9hd`)
+
+There are two: **Rename (N → M)** and **Delete (N)**. There is no Merge.
+
+A namespace exists only where its name is used, so these operations depend on when a name is **in use**. That is judged on the configuration's meaning:
+
+- A name is in use if it is the namespace of a classification in either slot's levels, or the source or target of an allowed pair, whether or not any file matches it today. So a classification `future/**` → `M`, a pair `M → shared` with no classification of `M`, and a pair `M → M` all count.
+- Mentions without meaning don't count: a declaration with no patterns, a declaration whose patterns are all dead copies, and a rule with an empty partner list, which defines no pair.
+- Names are compared exactly and case-sensitively, as rule evaluation compares them: `ui` and `UI` are different names.
+
+**Rename (N → M)** replaces N with M in every classification of both slots and in every pair: `N → X` becomes `M → X`, and `N → N` becomes `M → M`.
+
+- **It is refused if M is in use.** Renaming into a used name would merge two namespaces, and that can't be undone, because nothing records which files or pairs were N's. A typo that hit an existing name would fuse them silently.
+- **It succeeds without change** if N isn't in use, so repeating a completed rename is harmless, and when N equals M.
+- **Precedence is fully preserved.** Because M isn't in use, every level keeps its position and patterns, and no level becomes adjacent to another with the same namespace. Rename never merges levels, and every rule still applies to the same files under the new name.
+
+**Delete (N)** removes every classification of N in both slots, and every pair with N as its source or target, `N → N` included.
+
+- **It succeeds without change** if N isn't in use.
+- Removing N's levels can make neighbouring levels with the same namespace adjacent, so `[ui, N, ui]` becomes one `ui` level. That means the same, and every other level keeps its relative precedence.
+- Files that were N **fall back** to the next matching classification, or to none, so their imports may start to violate rules.
+
+**No Merge.** Merging namespaces isn't one of the operations. The one way an operation could merge them, a Rename into a name in use, is refused for the reason given above.
+
+### Succeeding without change, and refusing (`dp-2vgaw`)
+
+Every operation above follows one rule:
+
+> An operation **succeeds without change** when its requested end state already holds. It is **refused** when its end state can't be determined from the current configuration.
+
+The refusals are:
+
+- an anchor that doesn't exist, including an anchor inside the level being moved;
+- a Replace whose old text is missing, or whose new text conflicts;
+- a Rename to a name in use, which is a deliberate exception made for safety.
+
+Apart from Rename's, every refusal means "your request refers to something that isn't there, or that conflicts".
+
+**Unclassify of an absent pattern succeeds without change.** Refusing it, to tell the user that a glob still covers the file, was considered and dropped:
+
+- it would mostly fire on clients whose view is out of date, and they would get an error for exactly the state they wanted;
+- it wouldn't deliver its message reliably, since removing a literal doesn't guarantee that a file loses its namespace either;
+- the information belongs in what the client reads before the gesture.
 
 ## Commands
 
@@ -364,7 +577,7 @@ depend --version | -V                                             the version
 | `lsp` | The root to discover projects below, as for `lint`. |
 | `config-server`, `config` | Where to start: the server's directory is the nearest directory at or above it that contains a `depend.json`, and the API discovers every project below that. Project ids are relative to the server's directory ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). |
 
-A file given as the directory is an argument error (`not a directory`). For `lint` this is current behaviour only: whether `lint` will accept a file, to lint just that file, is undecided ([future ideas](future-ideas.md#3-smaller-ideas)).
+A file given as the directory is an argument error (`not a directory`). For `lint` this is current behaviour only: whether `lint` will accept a file, to lint just that file, is undecided ([future ideas](future-ideas.md#smaller-ideas)).
 
 
 **Flags.**
@@ -396,7 +609,7 @@ Each interface reports a failure where it meets it, so the same problem is class
 | When loading | The project's analysis fails: `Failed to analyze project …` is logged as an error, exit `1` | `Depend configuration error: …` at startup; the project then gets no diagnostics | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
 | During analysis | The same as when loading | `Depend analysis error in <root>: …` after the startup analysis | `GET /api/config` succeeds; `GET /api/analysis` reports `failed` |
 
-Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is [roadmap ticket 1.a](roadmap.md#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api).
+Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is roadmap ticket `dp-c2mg5` ([roadmap](roadmap.md#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api-dp-c2mg5)).
 
 ### `lint`
 
@@ -426,7 +639,7 @@ Runs the language server over stdio, for an editor. stdout carries only the JSON
 
 ### `config-server`
 
-Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. Its directory and `--exclude` define which projects the API discovers. The HTTP routes are specified in `docs/config-server-api.md`: `/api` in §1–§5, everything else in §6.
+Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. Its directory and `--exclude` define which projects the API discovers. The HTTP routes are specified in [`config-server-api.md`](config-server-api.md): `/api` from *Conventions* to *Future mutations*, everything else in [*Routes outside `/api`*](config-server-api.md#routes-outside-api-serving-the-frontend).
 
 - **The server's directory:** the directory of the nearest `depend.json` at or above its directory (by default the current directory), so that `config` works from any subdirectory of a project. It is resolved once, at startup. Every project beneath it is listed, not only those under the starting directory, and project ids are relative to it ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). Started inside a nested project, the nested project is the server's directory, and the projects above it aren't listed. An excluded starting directory, such as `dist`, is not an error: the server serves the project above it. Which directory was chosen is logged at info level (`--verbose`).
 - **Address:** it binds `127.0.0.1` only; this is not configurable.
@@ -443,7 +656,7 @@ Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it 
   2. `staging/` in the crate directory (`CARGO_MANIFEST_DIR`), the Vite output directory, in debug builds only.
 
   The working directory is never searched. The files themselves are read on each request, so a rebuilt frontend is served without a restart.
-- **No frontend:** the server still starts and serves the API. Frontend requests get `503` with an explanation (§6 of the API contract). A warning lists the directories checked; it is shown with `--verbose` or `RUST_LOG`.
+- **No frontend:** the server still starts and serves the API. Frontend requests get `503` with an explanation ([`config-server-api.md`, *Routes outside `/api`*](config-server-api.md#routes-outside-api-serving-the-frontend)). A warning lists the directories checked; it is shown with `--verbose` or `RUST_LOG`.
 
 ### `config`
 

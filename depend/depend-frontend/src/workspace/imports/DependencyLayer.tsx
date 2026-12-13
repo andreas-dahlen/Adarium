@@ -28,7 +28,7 @@ the same order, so where hit strokes overlap the more severe connector takes
 the pointer too. The visible paths never take the pointer; the hit strokes
 opt back in. Away from them, the pointer reaches the boxes underneath.
 
-Spike (roadmap, 2d): the only behaviour is hover feedback, held in local
+Spike (docs/architecture.md, *Pointing at a connector*): the only behaviour is hover feedback, held in local
 state for as long as the pointer is over a connector. What a hit selects,
 and keyboard or screen-reader access, belong to the interaction design.
 */

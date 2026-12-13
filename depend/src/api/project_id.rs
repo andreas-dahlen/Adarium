@@ -10,7 +10,7 @@ use crate::project::DiscoveredProject;
 /// A relative path as an id: its components joined with `/` whatever the
 /// platform, and `"."` for the empty path. Each component is percent-encoded
 /// (`encode_component`), so distinct paths always get distinct ids
-/// (`docs/config-server-api.md` §1).
+/// (`docs/config-server-api.md`, *Paths in ids*).
 pub(super) fn path_to_id(relative: &Path) -> String {
     let segments: Vec<String> = relative
         .components()

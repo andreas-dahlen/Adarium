@@ -95,7 +95,7 @@ rows, and the column gap and side padding the trunk's channels.
 }
 
 /*
-Collapsible folders (roadmap, step 3). Provisional, until the interaction
+Collapsible folders (docs/architecture.md, *Collapsing folders*). Provisional, until the interaction
 design: a disclosure button in the box, and on a collapsed folder an outline
 in the worst status among the violations it hides, with two separate counts
 (filesystem/FolderBadges.module.css).

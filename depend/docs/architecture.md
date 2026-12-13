@@ -109,7 +109,7 @@ The process contract (address, port, the readiness line, signals, exit codes) is
 
 Only `serve_config_server.rs` touches sockets, stdout and signals.
 
-**Routing.** `create_router.rs` splits requests between the API and the frontend. `/api` and everything under it is mounted as `api_router`; `/api/`, which axum's `nest` doesn't match, is routed straight to the API's JSON `404`. Every other path goes to the frontend routes in `frontend_routes.rs`, which serve the built files, fall back to `index.html` for client-side routes, and answer `503` when no frontend was found. The pure `is_client_route` function decides which missing paths are client-side routes. Its tests are the executable form of the routing rules in [`config-server-api.md`, *Routes outside `/api`*](config-server-api.md#6-routes-outside-api), so change the two together.
+**Routing.** `create_router.rs` splits requests between the API and the frontend. `/api` and everything under it is mounted as `api_router`; `/api/`, which axum's `nest` doesn't match, is routed straight to the API's JSON `404`. Every other path goes to the frontend routes in `frontend_routes.rs`, which serve the built files, fall back to `index.html` for client-side routes, and answer `503` when no frontend was found. The pure `is_client_route` function decides which missing paths are client-side routes. Its tests are the executable form of the routing rules in [`config-server-api.md`, *Routes outside `/api`*](config-server-api.md#routes-outside-api-serving-the-frontend), so change the two together.
 
 ## Initialising a project
 
@@ -133,7 +133,7 @@ Handlers live in `api/`, one file per handler, or a folder when the handler has 
 
 ### The frontend's TypeScript types
 
-The frontend's API types are generated from the response types, so the TypeScript can't drift from the JSON. [`config-server-api.md`, *TypeScript types*](config-server-api.md#3-typescript-types) describes the result for the frontend; this section is how it is produced.
+The frontend's API types are generated from the response types, so the TypeScript can't drift from the JSON. [`config-server-api.md`, *TypeScript types*](config-server-api.md#the-generated-typescript-types) describes the result for the frontend; this section is how it is produced.
 
 - **ts-rs, in tests only.** `ts-rs` is a dev-dependency. Each response type carries `#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "…"))]`, so the derive exists only in test builds and the shipped binary doesn't contain it. The rename gives the TypeScript type the contract's name: `ApiAnalysis` becomes `Analysis`.
 - **What is exported.** Each endpoint's top-level response type (`ApiProjectList`, `ApiAnalysisResult`, `ApiConfigResult`) and `ApiError` also carry `export`. ts-rs exports the types they use along with them, including `config::DependConfig` and its parts, which are annotated the same way.
@@ -149,7 +149,7 @@ The frontend's API types are generated from the response types, so the TypeScrip
 4. Take a query as `Result<Query<…>, QueryRejection>`, so a malformed one becomes a JSON `400` (`project_query.rs`), not axum's plain text.
 5. Run filesystem or CPU-heavy work in `tokio::task::spawn_blocking`, and map both errors: the panicked task and the function's own.
 6. Write nothing to stdout.
-7. No endpoint may write until a per-launch token and a `Host` check exist. Neither is implemented; a proposal is in [`future-ideas.md`, *Auth: a per-launch token and a `Host` check*](future-ideas.md#21-auth-a-per-launch-token-and-a-host-check).
+7. No endpoint may write until a per-launch token and a `Host` check exist. Neither is implemented; a proposal is in [the mutation design, *Auth*](config-server-mutation-design.md#auth-a-per-launch-token-and-a-host-check).
 8. Register the route in `api_router.rs`; routes are relative to `/api`. Add it above the `method_not_allowed_fallback` call, which applies only to routes registered before it (a route below it answers a wrong method with axum's empty `405`, not the JSON one). Import axum's `Path` extractor as `UrlPath` if the handler also uses `std::path::Path`.
 9. Write unit tests with `test_http::request` against `api_router(state)` and a `tempfile` root. `test_http` sends only a method and a path (no body, no custom headers) and rejects chunked responses. Add an integration test in `tests/config_server.rs`.
 10. Add the endpoint to `docs/config-server-api.md`.
@@ -167,7 +167,7 @@ The rules' meaning has one definition, `violations/allowed_pairs.rs`. `allowed_p
 `find_violations` decides each import's verdict and keeps only the failures. For an allowed import it stops at the first combination of a source namespace and a target namespace that is an allowed pair. So:
 
 - an import without a violation is allowed;
-- nothing records which pair allowed it, or whether a pair permits any import at all (the `permittedBy` capability in the [roadmap](roadmap.md#built-when-a-feature-needs-them)).
+- nothing records which pair allowed it, or whether a pair permits any import at all (an idea: [`future-ideas.md`, *Smaller ideas*](future-ideas.md#smaller-ideas), *Which relationships permit an import*).
 
 A `Violation` carries both sides' memberships. `/api/analysis` doesn't repeat them, because they are the memberships of the edge's source and target nodes. `namespaces::resolve_namespaces` builds the memberships and the namespace edges from one map, and `/api/analysis` takes both from the same `ProjectReport`.
 
@@ -204,7 +204,7 @@ A directory can have a folder namespace, but only as presentation data for the f
 - The candidates are the API tree's folder nodes (`api/get_analysis/build_tree.rs`). The handler (`get_analysis.rs`) leaves out the root before matching, and project nodes get none.
 - The declarations come from `ProjectReport.folder_patterns`, the snapshot the analysis used. The handler never re-reads `depend.json`, which might have changed since.
 - The CLI and the LSP don't present directories, so they have no counterpart. This is the stated exception to the shared CLI and LSP path.
-- Changing glob semantics is an idea, not approved: [`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#1-intuitive-directory-patterns).
+- Changing glob semantics is an idea, not approved: [`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns).
 
 ## The extension
 
@@ -237,7 +237,7 @@ Keep build logic out of the scripts and the Justfile. Use the recipes rather tha
 
 The pipeline is `install-extension → package-vscode → build-vscode → dist → build-frontend + build-release`. `build`, `dev-frontend` and `dev-api` are standalone.
 
-**The scripts.** Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They assemble their output in a temporary sibling directory and only then replace the previous output, so a failure while assembling leaves the previous output intact and touches nothing else. The final replacement isn't atomic: it removes the old directory, then moves the new one into place (`rm -rf`, then `mv`, at the end of each script). A run interrupted at that moment, or two runs at once, can leave the output missing or incomplete. Both outputs are built entirely from the release build and `staging/`, so rerunning the recipe recreates them. Making the replacement safer is an idea, not planned work ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#3-smaller-ideas)).
+**The scripts.** Both scripts check that their inputs exist before they touch anything, and fail with the recipe to run. They assemble their output in a temporary sibling directory and only then replace the previous output, so a failure while assembling leaves the previous output intact and touches nothing else. The final replacement isn't atomic: it removes the old directory, then moves the new one into place (`rm -rf`, then `mv`, at the end of each script). A run interrupted at that moment, or two runs at once, can leave the output missing or incomplete. Both outputs are built entirely from the release build and `staging/`, so rerunning the recipe recreates them. Making the replacement safer is an idea, not planned work ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#smaller-ideas)).
 
 **The distribution layout is the server's lookup.** `target/dist/<platform>/` mirrors `config-server`'s release frontend lookup (`<executable dir>/frontend/`). Change `assemble-dist.sh` and `config_server/resolve_frontend_dir.rs` together. `target/dist/` is inside Cargo's ignored `target/`.
 

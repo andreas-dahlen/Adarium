@@ -67,7 +67,7 @@ describe('dependencyConnectors without collapsing', () => {
 })
 
 describe('dependencyConnectors with collapsed folders', () => {
-  // The plan's example (*Collapsible folders and scale*): Button imports User
+  // The example in docs/architecture.md, *Collapsing folders*: Button imports User
   // twice, Form and List once each, and Form's import is disallowed.
   const tree = nodesOf([
     'src/index.ts',
