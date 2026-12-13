@@ -25,8 +25,7 @@ use project_source::build_project_source_data;
 use resolve_dependencies::resolve_file_dependencies;
 
 use build_graph::build_graph;
-use is_excluded::has_excluded_component;
-pub use is_excluded::nested_root_containing;
+pub use is_excluded::{has_excluded_component, nested_root_containing};
 use resolve_dependencies::resolve_dependencies;
 
 /// `exclusions` are folder or file names skipped anywhere in the tree.

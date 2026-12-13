@@ -30,9 +30,10 @@ use super::get_projects::get_projects;
 
 /// What every API handler can see, shared through an `Arc`.
 ///
-/// `root` and `exclusions` are the directory argument and `--exclude`. Handlers
-/// pass them to `project::` to find projects; they never join client input onto
-/// `root`.
+/// `root` is the server's directory: the nearest directory at or above the
+/// command's directory argument that holds a `depend.json`. `exclusions` are
+/// `--exclude` and the defaults. Handlers pass them to `project::` to find
+/// projects; they never join client input onto `root`.
 #[derive(Clone)]
 pub(crate) struct ApiState {
     pub root: PathBuf,

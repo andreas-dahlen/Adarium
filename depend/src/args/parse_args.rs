@@ -40,66 +40,91 @@ pub struct CliArgs {
     pub port: u16,
 }
 
-/// The command line as `clap` parses it. These types stay private: the rest
-/// of depend sees `Command` and `CliArgs`. Help and version are off until
-/// roadmap 3.b specifies them.
+// The command line as `clap` parses it. These types stay private: the rest
+// of depend sees `Command` and `CliArgs`.
+//
+// `clap` turns `///` doc comments on these types into the help text, so they
+// are written for users; notes for maintainers are `//` comments. Every
+// command needs a `///` of its own: without one, `clap` describes it with the
+// doc comment of a flattened group, such as `SharedFlags`. Help and version
+// are `clap`'s own (`-h`/`--help`, `-V`/`--version`, `depend help`); no
+// `long_about` or `long_help`, so `-h` and `--help` print the same text, and
+// no `propagate_version`, so the version is on the top level only
+// (`docs/design.md`, *Commands*).
+
+/// Check imports in JS/TS projects against the rules in their depend.json
 #[derive(Parser, Debug)]
 #[command(
     name = "depend",
-    disable_help_flag = true,
-    disable_help_subcommand = true
+    version,
+    after_help = "Without a command, depend runs `lint` on the current directory."
 )]
 struct Cli {
-    /// No command means `lint` on the current directory.
+    // No command means `lint` on the current directory.
     #[command(subcommand)]
     command: Option<CliCommand>,
     #[command(flatten)]
     shared: SharedFlags,
 }
 
-/// The flags every command accepts, before or after the command. They are
-/// declared on the top level and on each command, and `parse` combines the
-/// two. `clap`'s `global = true` would lose values: with it, an `--exclude`
-/// after the command replaces one given before it.
+// The flags every command accepts, before or after the command. They are
+// declared on the top level and on each command, and `parse` combines the
+// two. `clap`'s `global = true` would lose values: with it, an `--exclude`
+// after the command replaces one given before it.
 #[derive(Args, Debug, Default)]
 struct SharedFlags {
-    /// Repeating it changes nothing, so it isn't an error.
+    // Repeating it changes nothing, so it isn't an error.
+    /// Log at debug level to stderr (RUST_LOG overrides it)
     #[arg(long, overrides_with = "verbose")]
     verbose: bool,
+    /// Also exclude files and directories with this name, in addition to the
+    /// defaults such as node_modules and dist. Repeatable
     #[arg(long, value_name = "name")]
     exclude: Vec<String>,
 }
 
 #[derive(Subcommand, Debug)]
 enum CliCommand {
+    /// Report rule violations in a directory, judged by the project that owns it and by the projects below it
     Lint {
+        /// The directory to lint; its project is the nearest depend.json at or above it [default: the current directory]
         #[arg(value_name = "directory", value_parser = parse_directory)]
         directory: Option<PathBuf>,
         #[command(flatten)]
         shared: SharedFlags,
     },
+    /// Write a starting depend.json in a directory
     Init {
+        /// The directory to write depend.json in [default: the current directory]
         #[arg(value_name = "directory", value_parser = parse_directory)]
         directory: Option<PathBuf>,
         #[command(flatten)]
         shared: SharedFlags,
     },
-    /// The editor supplies the directory, so it is required.
+    /// Run the language server over stdio (started by an editor)
     Lsp {
+        // The editor supplies the directory, so it is required.
+        /// The directory to discover projects below
         #[arg(value_name = "directory", value_parser = parse_directory)]
         directory: PathBuf,
         #[command(flatten)]
         shared: SharedFlags,
     },
+    /// Serve the configuration web app and open it in a browser
     Config(ServerArgs),
+    /// Serve the configuration web app and its API without opening a browser
+    /// (for editors and tools)
     ConfigServer(ServerArgs),
 }
 
-/// `config` and `config-server` are one server with the same arguments.
+// `config` and `config-server` are one server with the same arguments.
 #[derive(Args, Debug)]
 struct ServerArgs {
+    /// The directory to start from; the API serves the projects under the
+    /// nearest depend.json at or above it [default: the current directory]
     #[arg(value_name = "directory", value_parser = parse_directory)]
     directory: Option<PathBuf>,
+    /// The port to listen on at 127.0.0.1; 0 lets the operating system choose
     #[arg(long, value_name = "port", default_value_t = 0)]
     port: u16,
     #[command(flatten)]
@@ -107,11 +132,12 @@ struct ServerArgs {
 }
 
 /// Parses `args`, the full command line including the program name. An
-/// argument error is printed here, in `clap`'s format, and its exit code is
-/// returned, so `clap`'s types never leave `args/`.
+/// argument error, help or the version is printed here, in `clap`'s format,
+/// and its exit code is returned, so `clap`'s types never leave `args/`.
 pub fn parse_args(args: &[String]) -> Result<CliArgs, ExitCode> {
     parse(args).map_err(|error| {
-        // Help and version (3.b) go to stdout with exit 0; errors to stderr.
+        // `clap` prints help and the version to stdout with exit 0, and
+        // argument errors to stderr with exit 2.
         let _ = error.print();
         ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
     })
@@ -533,24 +559,96 @@ mod tests {
         );
     }
 
-    /// Help and version are planned in roadmap 3.b. Until then they are
-    /// argument errors like any other.
+    // Help and version.
+
     #[test]
-    fn help_and_version_are_not_available_yet() {
+    fn the_command_line_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn help_and_version_are_displayed() {
         for list in [
             vec!["--help"],
             vec!["-h"],
+            vec!["help"],
             vec!["lint", "--help"],
-            vec!["--version"],
-            vec!["-V"],
+            vec!["help", "lint"],
+            vec!["lsp", "--help"],
         ] {
+            assert_eq!(
+                parse_error(&list).kind(),
+                ErrorKind::DisplayHelp,
+                "{list:?}"
+            );
+        }
+
+        for list in [vec!["--version"], vec!["-V"]] {
+            assert_eq!(
+                parse_error(&list).kind(),
+                ErrorKind::DisplayVersion,
+                "{list:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_is_only_on_the_top_level() {
+        for list in [vec!["lint", "--version"], vec!["lint", "-V"]] {
             assert_eq!(
                 parse_error(&list).kind(),
                 ErrorKind::UnknownArgument,
                 "{list:?}"
             );
         }
+    }
 
-        assert_eq!(parse_error(&["help"]).kind(), ErrorKind::InvalidSubcommand);
+    #[test]
+    fn minus_v_is_an_error() {
+        assert_eq!(parse_error(&["-v"]).kind(), ErrorKind::UnknownArgument);
+    }
+
+    /// Arguments are read from left to right: those before `--help` or
+    /// `--version` must be valid, and those after it are ignored.
+    #[test]
+    fn help_and_version_act_where_they_are_reached() {
+        for (list, kind) in [
+            (vec!["lint", "--help", "--bogus"], ErrorKind::DisplayHelp),
+            (
+                vec!["lint", "--bogus", "--help"],
+                ErrorKind::UnknownArgument,
+            ),
+            (
+                vec!["lint", "no/such/directory", "--help"],
+                ErrorKind::ValueValidation,
+            ),
+            (vec!["--help", "--version"], ErrorKind::DisplayHelp),
+            (vec!["--version", "--help"], ErrorKind::DisplayVersion),
+            (
+                vec!["--verbose", "--exclude", "x", "--help"],
+                ErrorKind::DisplayHelp,
+            ),
+        ] {
+            assert_eq!(parse_error(&list).kind(), kind, "{list:?}");
+        }
+    }
+
+    #[test]
+    fn help_before_a_command_is_the_top_level_help() {
+        let error = parse_error(&["--help", "lint"]);
+        let help = error.to_string();
+
+        assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+        assert!(help.contains("Usage: depend [OPTIONS] [COMMAND]"), "{help}");
+        assert!(help.contains("Commands:"), "{help}");
+        assert!(!help.contains("Usage: depend lint"), "{help}");
+    }
+
+    #[test]
+    fn help_for_an_unknown_command_is_an_error() {
+        assert_eq!(
+            parse_error(&["help", "bogus"]).kind(),
+            ErrorKind::InvalidSubcommand
+        );
     }
 }

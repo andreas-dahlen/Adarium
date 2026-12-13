@@ -202,13 +202,15 @@ A source file that cannot be read, for example because it is not valid UTF-8, is
 
 ## Project Boundaries
 
-A directory containing a `depend.json` file is a project. Discovery finds every `depend.json` under the workspace root, including nested ones. Like the source walk, discovery does not follow symlinks: a `depend.json` reached only through a symlinked file or directory does not make a project.
+A directory containing a `depend.json` file is a project. Discovery finds every `depend.json` under the workspace root, including nested ones. Like the source walk, discovery does not follow symlinks: a `depend.json` reached only through a symlinked file or directory does not make a project. A directory discovery can't read is logged as a warning and skipped, so a project inside it is not found; failing to read the starting directory itself is an error.
 
 A nested project owns its entire subtree. An enclosing project does not traverse into a nested project's directory, and none of the files beneath it are classified or evaluated with the enclosing project's configuration.
 
 Imports that resolve into a nested project are not analysed by the enclosing project, in the same way as imports that resolve outside the project root. Likewise, imports from a nested project into its enclosing project resolve outside the nested root and are not analysed. Both are reported as scope warnings.
 
-**Planned** ([roadmap, feature 4](roadmap.md#4-project-discovery-for-cli-commands)): `lint`, `config` and `config-server` will also search upward. They will start from their directory (by default the current directory) and find the nearest directory at or above it that contains a `depend.json`, then work from that project. If there is none up to the filesystem root, they will fail with a clear error rather than discover projects below. The boundaries described above don't change. `init` and `lsp` keep their current behaviour.
+**The project that owns a directory.** `lint` also searches upward. It works from the project that owns its directory: the nearest directory at or above it that contains a `depend.json`, the directory itself included. It still discovers the projects nested below the directory (see *lint*). As in discovery, a `depend.json` that is a symlink doesn't count. Exclusions don't change which `depend.json` is nearest, because they apply only below a project root: from `node_modules/pkg/src`, the project is `node_modules/pkg` if it has a `depend.json`, even when an enclosing project excludes `node_modules`. Nor do they change who owns a directory: a directory inside an excluded one, such as `dist/`, belongs to the project above it. The boundaries described above don't change. `init` searches upward only to name an enclosing project (see *Initialisation*); `lsp` doesn't search upward.
+
+`config` and `config-server` also search upward: they serve from the project that owns their directory, found in the same way, and fail to start when no directory up to the filesystem root contains a `depend.json` (see *config-server*).
 
 ## Scope Diagnostics
 
@@ -286,6 +288,7 @@ In the LSP all diagnostics have warning severity. Scope and specifier warnings c
 
 - If `<root>/depend.json` already exists, `init` logs an error and exits `1` without touching anything. The file is only ever created, never opened for writing if it exists, so an existing configuration is not overwritten even when another process creates one at the same moment.
 - On success it prints the path and the counts to stdout (`Created <path> with N file namespaces and M rules`) and exits `0`.
+- When the directory is inside an existing project, a second stdout line names the nearest one: `<directory> is inside an existing project (<root>); its files are now checked using this depend.json instead.`. The new project is nested in that one (see *Project Boundaries*). Exclusions don't matter here: a directory inside an excluded one, such as `node_modules/pkg`, is still inside the project above it. If the search for an enclosing project fails, the failure is logged as a warning, the line is left out, and `init` still succeeds.
 - Other errors exit `2`, as for the other commands.
 
 The generated configuration describes the project's current imports and is meant as a starting point for architectural restrictions:
@@ -327,29 +330,40 @@ depend init          [<directory>] [--verbose] [--exclude <name>]...
 depend lsp            <directory>  [--verbose] [--exclude <name>]...
 depend config        [<directory>] [--verbose] [--exclude <name>]... [--port <0-65535>]
 depend config-server [<directory>] [--verbose] [--exclude <name>]... [--port <0-65535>]
+
+depend --help | -h | help                                         the commands and shared flags
+depend <command> --help | -h,  depend help <command>              one command's arguments and flags
+depend --version | -V                                             the version
 ```
 
 - **The command.** `depend` without a command runs `lint` on the current directory. It takes no directory: `depend src` is an unknown command, so a directory named like a command is never ambiguous.
 - **The directory.** It is at most one positional argument. Omitted, it is the current directory; `lsp` requires one, because the editor supplies it. A directory whose name starts with `-` is given after `--`: `depend lint -- -dir`.
-- **Which flags each command accepts.** Every command, and `depend` on its own, accepts `--verbose` and `--exclude`. Only `config-server` and `config` accept `--port`. Any other flag, a single-dash one included, is an argument error.
+- **Which flags each command accepts.** Every command, and `depend` on its own, accepts `--verbose` and `--exclude`. Only `config-server` and `config` accept `--port`. Help and version are described below. Any other flag, a single-dash one included, is an argument error: `-v`, for example, means neither `--verbose` nor `--version`.
 - **Where flags go.** `--verbose` and `--exclude` may come before or after the command, and both places count: `depend --verbose init` runs `init` with debug logging, and `depend --exclude a lint --exclude b` excludes both names. `--port` comes after its command: `depend --port 4173 config` is an argument error.
 - **Repeated flags.** `--exclude` adds a name each time. `--verbose` may be repeated, which changes nothing. `--port` given twice is an argument error.
 - **Flag values.** A value may follow its flag or be joined to it with `=`: `--port 4173` or `--port=4173`. A value that starts with `-` must use `=`: `--exclude=-weird-`.
 
-**Planned** ([roadmap, 3.b](roadmap.md#3b-help-and-version-output)): help (`depend --help`, `depend <command> --help`) and `depend --version`. Until then `-h`, `--help`, `-V`, `--version` and `depend help` are argument errors like any other.
+**Help and version.** `depend` describes itself without running anything. Both print to stdout and exit `0`; argument errors still go to stderr with exit `2`. `clap` generates both from the parser's definitions, so they can't disagree with the arguments.
+
+- **Help.** `depend --help`, `depend -h` and `depend help` print the same top-level help: a one-line description of `depend`, its usage, every command with its purpose, the shared flags, and that `depend` without a command runs `lint` on the current directory. `lsp` and `config-server` are listed with the others, and their descriptions say they are started by an editor or by tools. `depend <command> --help`, `-h` and `depend help <command>` print that command's help: its usage, what its directory means, and the flags it accepts. `lsp --help` needs no directory. `-h` and `--help` always print the same text. `depend help <unknown>` is an argument error.
+- **Version.** `depend --version` and `depend -V` print `depend <version>`, for example `depend 0.1.0`. The version is the package version in `Cargo.toml`. It is accepted only before a command: `depend lint --version` is an argument error.
+- **Order.** Arguments are read from left to right, and `--help` or `--version` takes effect where it is reached. Everything before it must be valid; everything after it is ignored.
+  - `depend lint --help --bogus` displays `lint`'s help.
+  - `depend lint --bogus --help` is an argument error (exit `2`), because `--bogus` comes first. So is `depend lint no-such-directory --help`, because the directory is checked as it is read.
+  - `depend --help lint` displays the top-level help, because `--help` comes before the command. A command's help is `depend lint --help` or `depend help lint`.
+  - Of `--help` and `--version`, whichever comes first wins. `--verbose` and `--exclude` before either are accepted and change nothing.
 
 **The directory.** Every command works on one directory, by default the current directory. A directory given on the command line must exist and be a directory, for every command; `init` creates `depend.json`, never the directory itself. It is resolved to its real path when the arguments are parsed. What a command does with its directory:
 
 | Command | Its directory |
 |---|---|
-| `lint` | The root to discover projects below. Every `depend.json` at or below it makes a project (see *Project Boundaries*); it needn't contain one itself. |
+| `lint` | The directory to lint. It is judged by the project that owns it (see *Project Boundaries*), and every project nested below it is linted too; only findings in files at or below it are reported (see *lint*). |
 | `init` | The directory to write `depend.json` in. Projects below it are nested and left out (see *Initialisation*). |
 | `lsp` | The root to discover projects below, as for `lint`. |
-| `config-server`, `config` | The root the API discovers projects below. Project ids are relative to it ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). |
+| `config-server`, `config` | Where to start: the server's directory is the nearest directory at or above it that contains a `depend.json`, and the API discovers every project below that. Project ids are relative to the server's directory ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). |
 
 A file given as the directory is an argument error (`not a directory`). For `lint` this is current behaviour only: whether `lint` will accept a file, to lint just that file, is undecided ([future ideas](future-ideas.md#3-smaller-ideas)).
 
-[Roadmap feature 4](roadmap.md#4-project-discovery-for-cli-commands) changes what the directory means for `lint`, `config-server` and `config`: see the **Planned** notes in *Project Boundaries* and under each command.
 
 **Flags.**
 
@@ -384,18 +398,19 @@ Every failure reaches the user as a message only. No interface tells the two kin
 
 ### `lint`
 
-Discovers every project under its directory (see *The directory* and *Project Boundaries*), analyses each one, and prints the diagnostics (see *Diagnostics Output*).
+Lints its directory (see *The directory*) and prints the diagnostics (see *Diagnostics Output*).
 
-- Exit `1` when there is at least one rule violation, or when the analysis of any project failed (for example because its `depend.json` is invalid; the failure is logged as an error).
-- Exit `0` otherwise. Warnings never affect the exit code.
-
-**Planned** ([roadmap, 4.c](roadmap.md#4c-lint-from-a-subdirectory)): run from a directory inside a project, `lint` will use the configuration of the project that owns that directory, meaning the nearest `depend.json` at or above it, the directory itself included. It will report only the findings that belong to that directory and its descendants. Imports are still resolved and judged against the owning project as a whole, and nested projects keep their boundaries. Projects nested below the directory are still analysed, as today, each with its own configuration, and also report only within the directory. When no `depend.json` exists at or above the directory, the command fails with a clear error instead of discovering projects below it. A directory that holds several projects but no `depend.json` of its own, such as a monorepo root, can then no longer be analysed in one run from there.
+- It finds the project that owns the directory (see *Project Boundaries*) and analyses that project as a whole, with its configuration: imports are resolved and judged against the whole project, and nested projects keep their boundaries. Every project nested below the directory is analysed too, each with its own configuration.
+- It reports only the findings of files at or below the directory, each with its path relative to its own project's root. Linting `src` therefore reports exactly what linting the project's root reports for the files under `src`, in the same order, and from a project's root it reports everything, its nested projects included. A finding belongs to the file that contains the import, so an import into the directory from a file outside it is not reported.
+- Exit `1` when a reported finding is a rule violation, or when the analysis of any analysed project failed (for example because its `depend.json` is invalid; the failure is logged as an error).
+- Exit `0` otherwise. Warnings never affect the exit code, and neither do violations outside the directory.
+- Exit `2` when no directory at or above it contains a `depend.json`: ``Application failed: no depend.json in <directory> or any directory above it; run `depend init` to create one``. A directory that holds several projects but no `depend.json` of its own, such as a monorepo root, can't be linted in one run; lint each project instead.
+- Exit `2` when the directory itself can't be read: `Application failed: could not read <directory>: …`. A directory it can't read *below* the project's root, such as one between the project's root and the directory, is only logged as a warning, as for discovery (see *Project Boundaries*): projects beneath it are not found, exactly as when linting from the project's root.
+- Exit `2` when the directory is excluded, meaning a component of its path below its project's root is an excluded name (see *Exclusions*), as in `dist` or `dist/sub`: `Application failed: <directory> is excluded from the analysis of the project at <root>`. A directory that merely contains excluded directories is linted as usual.
 
 ### `init`
 
-Writes a starting `depend.json` in its directory: see *Initialisation*, including its exit codes. The LSP and the editor extension don't use it.
-
-**Planned** ([roadmap, 4.d](roadmap.md#4d-init-mentions-an-enclosing-project)): `init` may also say when the directory is inside an existing project. It will still initialise exactly the directory it is given, nested inside an existing project if that is where it is, and will never overwrite a `depend.json`.
+Writes a starting `depend.json` in its directory: see *Initialisation*, including its exit codes and the line naming an enclosing project. It initialises exactly the directory it is given, nested inside an existing project if that is where it is, and never overwrites a `depend.json`. The LSP and the editor extension don't use it.
 
 ### `lsp`
 
@@ -411,14 +426,14 @@ Runs the language server over stdio, for an editor. stdout carries only the JSON
 
 Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. Its directory and `--exclude` define which projects the API discovers. The HTTP routes are specified in `docs/config-server-api.md`: `/api` in §1–§5, everything else in §6.
 
-**Planned** ([roadmap, 4.e](roadmap.md#4e-config-and-config-server-find-their-root-upward)): the root the API discovers projects from will be the directory of the nearest `depend.json` at or above its directory (by default the current directory), so that `config` works from any subdirectory of a project. Every project beneath that root will be listed, as today, not only those under the starting directory. When there is no `depend.json` at or above its directory, the server will fail to start with a clear error. `config` is the same server and behaves the same.
-
+- **The server's directory:** the directory of the nearest `depend.json` at or above its directory (by default the current directory), so that `config` works from any subdirectory of a project. It is resolved once, at startup. Every project beneath it is listed, not only those under the starting directory, and project ids are relative to it ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). Started inside a nested project, the nested project is the server's directory, and the projects above it aren't listed. An excluded starting directory, such as `dist`, is not an error: the server serves the project above it. Which directory was chosen is logged at info level (`--verbose`).
 - **Address:** it binds `127.0.0.1` only; this is not configurable.
 - **Port:** `--port` defaults to `0`, which lets the operating system pick a free port, so several instances never collide. An explicit port is bound exactly.
 - **Readiness:** stdout carries exactly one line, `depend config-server listening on http://127.0.0.1:<port>`, with the actual port. It is flushed immediately, so a parent process reading a pipe receives it while the server keeps running. Nothing else is written to stdout.
 - **Shutdown:** Ctrl+C/SIGINT, or SIGTERM on Unix, stops the server gracefully. The signal handlers are in place before the readiness line is printed, so a signal sent as soon as the line has been read is never lost.
 - **Exit codes:**
   - `0` after a graceful shutdown;
+  - `2` if no directory at or above its directory contains a `depend.json`, with ``Application failed: no depend.json in <directory> or any directory above it; run `depend init` to create one``, or if that search fails, with `Application failed: could not search for depend.json above <directory>: …`. Both happen before the port is bound, so no readiness line is printed and `config` opens no browser;
   - `2` if the port is taken or not permitted, with `Application failed: could not bind 127.0.0.1:<port>: …`;
   - `2` for an invalid `--port` value, with `error: invalid value …` (see *Commands*).
 - **Frontend lookup:** the frontend directory is chosen once, at startup. It is the first of these that contains `index.html`:

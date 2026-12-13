@@ -13,7 +13,8 @@ This document defines the HTTP contract of `depend config-server`: the JSON API 
 
 ### Project ids
 
-- A project's id is its root relative to the server's directory, `/`-separated. The id of that directory itself is `"."`. Examples: `"."`, `"packages/core"`, `"packages/a/inner"`.
+- **The server's directory** is the directory of the nearest `depend.json` at or above the directory the server was started with (`depend config-server <directory>`, by default the current directory). The server fails to start when there is none. Started in `repo/src`, or in `repo` itself, with `repo/depend.json` present, the server's directory is `repo`. It is resolved once, at startup.
+- A project's id is its root relative to the server's directory, `/`-separated. The id of that directory itself is `"."`: the root project, which every other project is nested in. It is listed as long as its `depend.json` exists, which it does at startup. Examples: `"."`, `"packages/core"`, `"packages/a/inner"`.
 - **Every project reference in every response is an id in this form.** That includes references to other projects, such as `ProjectSummary.parentId` and a project node's `projectId` (§4.2). Responses never contain a path relative to another project, and never an absolute path.
 - **Requests pass an id in the `project` query parameter**, URL-encoded: `?project=packages%2Fcore`. Ids are never path segments, because a URL parser collapses a `.` segment.
 - **The backend resolves an id only by exact comparison** with the ids of the projects it discovers under the server's directory (`project::discover_projects`). An id that matches nothing is a `404`. An id is never joined onto a filesystem path.
@@ -108,7 +109,7 @@ The response lists every project (a directory with a `depend.json`) under the se
 }
 ```
 
-- The list is empty when there are no projects.
+- The list is empty only when there are no projects, which can happen only if the server's directory lost its `depend.json` after startup.
 - The list is sorted by project path, so a parent always comes before its children.
 - `parentId` is the id of the closest project that contains this one, and `null` for a project with none.
 - `name` is the project directory's name; for `"."` it is the name of the server's directory. It is for display only and is not unique.

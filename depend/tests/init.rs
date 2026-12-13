@@ -184,3 +184,72 @@ fn does_not_declare_excluded_files() {
         serde_json::json!([{ "namespaces": ["src/main.ts"], "allowImports": ["src/a.ts"] }])
     );
 }
+
+/// `init`'s exit status and stdout alone, for checking its exact output.
+fn init_stdout(root: &Path) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .arg("init")
+        .arg(root)
+        .output()
+        .expect("Failed to run depend");
+
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    )
+}
+
+/// Initialising a directory inside a project creates a nested project, and
+/// `init` says which project it is nested in.
+#[test]
+fn mentions_the_enclosing_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    write(&ws, "depend.json", "{}");
+    write(&ws, "packages/a/src/a.ts", "import { b } from './b';\n");
+    write(&ws, "packages/a/src/b.ts", "export const b = 1;\n");
+    let root = ws.join("packages/a");
+
+    let (success, stdout) = init_stdout(&root);
+
+    assert!(success, "init failed:\n{stdout}");
+    assert_eq!(
+        stdout,
+        format!(
+            "Created {}/depend.json with 2 file namespaces and 1 rules\n\
+             {} is inside an existing project ({ws}); its files are now checked using this depend.json instead.\n",
+            root.display(),
+            root.display(),
+            ws = ws.display(),
+        )
+    );
+}
+
+/// Normally only the `Created` line. If the machine has a `depend.json` above
+/// the temporary directory, the note can't be avoided here, and the test
+/// returns early.
+#[test]
+fn without_an_enclosing_project_prints_only_the_created_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    if let Some(found) = recurse::recurse_upwards(&root, "depend.json").unwrap() {
+        eprintln!(
+            "skipped: {} holds a depend.json above the temporary directory",
+            found.display()
+        );
+        return;
+    }
+    write(&root, "src/a.ts", "import { b } from './b';\n");
+    write(&root, "src/b.ts", "export const b = 1;\n");
+
+    let (success, stdout) = init_stdout(&root);
+
+    assert!(success, "init failed:\n{stdout}");
+    assert_eq!(
+        stdout,
+        format!(
+            "Created {}/depend.json with 2 file namespaces and 1 rules\n",
+            root.display()
+        )
+    );
+}

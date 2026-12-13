@@ -27,7 +27,7 @@ The frontend always calls relative paths such as `/api/projects`. In development
 
 ### Projects are named by id
 
-A **project** is a directory that contains a `depend.json`. Its **id** is its path relative to the server's directory (`depend config-server /work/repo`), with `/` separators. The root itself is `"."`.
+A **project** is a directory that contains a `depend.json`. Its **id** is its path relative to the server's directory, with `/` separators. The server's directory is the nearest directory holding a `depend.json` at or above the one the server is started with: `depend config-server /work/repo/src` serves `/work/repo` if that has the nearest `depend.json`. Its own project, the root, is `"."`; every other project is nested in it.
 
 ```text
 /work/repo                →  "."

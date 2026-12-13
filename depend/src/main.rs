@@ -23,15 +23,26 @@ mod test_http;
 #[path = "violations/violations.rs"]
 mod violations;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::cli::print_analysis;
 
 use crate::args::{Command, parse_args};
 use crate::project::{
-    InitOutcome, ProjectAnalysis, analyze_projects, discover_projects, init_project,
+    InitOutcome, ProjectAnalysis, analyze_projects, discover_projects, excludes_path,
+    find_project_root, init_project,
 };
+
+/// The error of a command that needs a project when no `depend.json` exists
+/// at or above its `directory`. One wording for `lint` and the config server.
+fn no_project_error(directory: &Path) -> Box<dyn std::error::Error + Send + Sync> {
+    format!(
+        "no depend.json in {} or any directory above it; run `depend init` to create one",
+        directory.display()
+    )
+    .into()
+}
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -61,11 +72,19 @@ async fn main() -> std::process::ExitCode {
                     config_path,
                     files,
                     rules,
+                    enclosing_root,
                 } => {
                     println!(
                         "Created {} with {files} file namespaces and {rules} rules",
                         config_path.display()
                     );
+                    if let Some(enclosing_root) = enclosing_root {
+                        println!(
+                            "{} is inside an existing project ({}); its files are now checked using this depend.json instead.",
+                            root.display(),
+                            enclosing_root.display()
+                        );
+                    }
                     Ok(std::process::ExitCode::SUCCESS)
                 }
                 InitOutcome::AlreadyExists { config_path } => {
@@ -77,10 +96,39 @@ async fn main() -> std::process::ExitCode {
                 }
             },
             Command::Lint => {
-                let projects: Vec<(PathBuf, Vec<PathBuf>)> = discover_projects(&root, &exclusions)?
-                    .into_iter()
-                    .map(|project| (project.root, project.nested_roots))
-                    .collect();
+                // The project that owns the directory.
+                let Some(owner_root) = find_project_root(&root)? else {
+                    return Err(no_project_error(&root));
+                };
+
+                if excludes_path(&owner_root, &root, &exclusions) {
+                    return Err(format!(
+                        "{} is excluded from the analysis of the project at {}",
+                        root.display(),
+                        owner_root.display()
+                    )
+                    .into());
+                }
+
+                // Discovery below starts at the owner's root, so a directory it
+                // can't read is only a warning. Not being able to read the
+                // directory being linted is an error.
+                std::fs::read_dir(&root)
+                    .map_err(|error| format!("could not read {}: {error}", root.display()))?;
+
+                // One discovery from the owner's root. The owner keeps every
+                // nested root, those outside the directory included, so its
+                // analysis stops at all of them, as from its root. Of the
+                // nested projects, only those at or below the directory are
+                // analysed.
+                let projects: Vec<(PathBuf, Vec<PathBuf>)> =
+                    discover_projects(&owner_root, &exclusions)?
+                        .into_iter()
+                        .filter(|project| {
+                            project.root == owner_root || project.root.starts_with(&root)
+                        })
+                        .map(|project| (project.root, project.nested_roots))
+                        .collect();
 
                 let results = analyze_projects(&projects, &exclusions);
 
@@ -89,7 +137,11 @@ async fn main() -> std::process::ExitCode {
 
                 for ((project_root, _), result) in projects.iter().zip(results) {
                     match result {
-                        Ok(mut project_analysis) => analysis.append(&mut project_analysis),
+                        Ok(mut project_analysis) => {
+                            // Only what lies at or below the directory is reported.
+                            project_analysis.retain_within(project_root, &root);
+                            analysis.append(&mut project_analysis);
+                        }
                         Err(error) => {
                             log::error!("Failed to analyze project {:?}: {error}", project_root);
                             analysis_failed = true;
@@ -115,10 +167,18 @@ async fn main() -> std::process::ExitCode {
             // the browser.
             Command::ConfigServer | Command::Config => {
                 let open_browser = command == Command::Config;
+
+                // The server's directory: the nearest `depend.json` at or
+                // above the given one. Resolved before anything is bound or
+                // printed, so a failure leaves stdout empty.
+                let server_root =
+                    find_project_root(&root)?.ok_or_else(|| no_project_error(&root))?;
+                log::info!("serving the projects under {}", server_root.display());
+
                 config_server::serve_config_server(
                     port,
                     open_browser,
-                    root.clone(),
+                    server_root,
                     exclusions.clone(),
                 )
                 .await?;

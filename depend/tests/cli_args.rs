@@ -142,9 +142,14 @@ fn argument_errors_exit_2_with_an_error_message() {
         ),
         (vec!["lint", "--bogus"], "unexpected argument '--bogus'"),
         (vec!["--verbos"], "unexpected argument '--verbos'"),
-        // Help and version are planned in roadmap 3.b.
-        (vec!["--help"], "unexpected argument '--help'"),
-        (vec!["init", "-h"], "unexpected argument '-h'"),
+        // An error before `--help` is reached still wins.
+        (
+            vec!["lint", "--bogus", "--help"],
+            "unexpected argument '--bogus'",
+        ),
+        // The version is on the top level only, and `-v` means nothing.
+        (vec!["lint", "--version"], "unexpected argument '--version'"),
+        (vec!["-v"], "unexpected argument '-v'"),
     ] {
         let (code, stdout, stderr) = depend_in(temp.path(), &args);
 
@@ -155,6 +160,93 @@ fn argument_errors_exit_2_with_an_error_message() {
     }
 
     assert!(!temp.path().join("src/depend.json").exists());
+}
+
+const COMMANDS: [&str; 5] = ["lint", "init", "lsp", "config", "config-server"];
+
+/// Stdout of `depend <args>` when it exits `0` with nothing on stderr.
+fn stdout_of_success(directory: &Path, args: &[&str]) -> String {
+    let (code, stdout, stderr) = depend_in(directory, args);
+
+    assert_eq!(code, Some(0), "{args:?}\nstderr:\n{stderr}");
+    assert_eq!(stderr, "", "{args:?}");
+    stdout
+}
+
+/// `--help`, `-h` and `depend help` print the same top-level help.
+#[test]
+fn help_goes_to_stdout_and_exits_0() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let help = stdout_of_success(temp.path(), &["--help"]);
+    assert_eq!(stdout_of_success(temp.path(), &["-h"]), help);
+    assert_eq!(stdout_of_success(temp.path(), &["help"]), help);
+
+    for line in [
+        "Usage: depend [OPTIONS] [COMMAND]",
+        "Without a command, depend runs `lint` on the current directory.",
+        "-h, --help",
+        "-V, --version",
+        "(started by an editor)",
+        "(for editors and tools)",
+    ] {
+        assert!(help.contains(line), "{line}\n{help}");
+    }
+
+    for command in COMMANDS {
+        assert!(
+            help.contains(&format!("\n  {command} ")),
+            "{command}\n{help}"
+        );
+    }
+}
+
+/// `depend <command> --help` and `depend help <command>` print the same
+/// help; `lsp` needs no directory for it.
+#[test]
+fn command_help_goes_to_stdout_and_exits_0() {
+    let temp = tempfile::tempdir().unwrap();
+
+    for command in COMMANDS {
+        let help = stdout_of_success(temp.path(), &[command, "--help"]);
+
+        assert!(
+            help.contains(&format!("Usage: depend {command} ")),
+            "{command}\n{help}"
+        );
+        assert_eq!(stdout_of_success(temp.path(), &["help", command]), help);
+    }
+}
+
+#[test]
+fn version_goes_to_stdout_and_exits_0() {
+    let temp = tempfile::tempdir().unwrap();
+    let expected = format!("depend {}\n", env!("CARGO_PKG_VERSION"));
+
+    for flag in ["--version", "-V"] {
+        assert_eq!(stdout_of_success(temp.path(), &[flag]), expected, "{flag}");
+    }
+}
+
+/// `--help` before the command is the top-level help: `clap` acts on it
+/// before reading the command.
+#[test]
+fn help_before_a_command_shows_the_top_level_help() {
+    let temp = tempfile::tempdir().unwrap();
+
+    let help = stdout_of_success(temp.path(), &["--help", "lint"]);
+
+    assert_eq!(help, stdout_of_success(temp.path(), &["--help"]));
+    assert_ne!(help, stdout_of_success(temp.path(), &["lint", "--help"]));
+}
+
+#[test]
+fn help_runs_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+
+    stdout_of_success(temp.path(), &["init", "--help"]);
+
+    assert!(!temp.path().join("depend.json").exists());
 }
 
 /// `build-graph` was removed; it is now an unknown command like any other.

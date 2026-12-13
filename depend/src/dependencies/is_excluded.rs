@@ -7,7 +7,10 @@ use std::path::{Component, Path, PathBuf};
 /// `relative_path` must be relative to the project root. The root's own
 /// location never counts, so a root inside a directory named `build` is not
 /// excluded.
-pub(super) fn has_excluded_component(relative_path: &Path, exclusions: &[String]) -> bool {
+///
+/// The one exclusion rule for the source walk, the resolver and
+/// `project::excludes_path`.
+pub fn has_excluded_component(relative_path: &Path, exclusions: &[String]) -> bool {
     relative_path.components().any(|component| match component {
         Component::Normal(name) => exclusions
             .iter()

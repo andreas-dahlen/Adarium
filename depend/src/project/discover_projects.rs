@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use crate::{config::CONFIG_FILE_NAME, dependencies::nested_root_containing};
+use crate::{
+    config::CONFIG_FILE_NAME,
+    dependencies::{has_excluded_component, nested_root_containing},
+};
 
 /// A project discovered under the workspace root.
 ///
@@ -25,9 +28,41 @@ pub fn discover_projects(
     root: &Path,
     exclusions: &[String],
 ) -> Result<Vec<DiscoveredProject>, Box<dyn std::error::Error + Send + Sync>> {
+    let project_roots = discover_project_roots(root, exclusions)?;
+
+    Ok(project_roots
+        .iter()
+        .map(|project_root| DiscoveredProject {
+            root: project_root.clone(),
+            nested_roots: nested_roots(project_root, &project_roots),
+            parent: parent_root(project_root, &project_roots),
+        })
+        .collect())
+}
+
+/// The absolute root of every project at or below `root`, `root` itself
+/// included if it holds a `depend.json`: sorted, without duplicates.
+///
+/// What the walk couldn't read below `root` is logged as a warning, in path
+/// order, and skipped, as the source walk does: a project inside it is not
+/// found. Failing to read `root` itself is an error.
+fn discover_project_roots(
+    root: &Path,
+    exclusions: &[String],
+) -> Result<Vec<PathBuf>, Box<dyn std::error::Error + Send + Sync>> {
     // `recurse` takes `&str` names: the one conversion at that boundary.
     let exclusions: Vec<&str> = exclusions.iter().map(String::as_str).collect();
-    let discovery = recurse::discover(root, &[CONFIG_FILE_NAME], &[], &exclusions)?;
+    let mut discovery = recurse::recurse_downwards(root, &[CONFIG_FILE_NAME], &[], &exclusions)?;
+
+    discovery
+        .unreadable
+        .sort_by(|(left, _), (right, _)| left.cmp(right));
+    for (path, error) in &discovery.unreadable {
+        log::warn!(
+            "Failed to read {} while discovering projects: {error}. A project inside it would not be found.",
+            root.join(path).display()
+        );
+    }
 
     let mut project_roots: Vec<PathBuf> = discovery
         .files
@@ -40,16 +75,10 @@ pub fn discover_projects(
     project_roots.sort();
     project_roots.dedup();
 
-    Ok(project_roots
-        .iter()
-        .map(|project_root| DiscoveredProject {
-            root: project_root.clone(),
-            nested_roots: nested_roots(project_root, &project_roots),
-            parent: parent_root(project_root, &project_roots),
-        })
-        .collect())
+    Ok(project_roots)
 }
 
+/// The roots of `all_roots` beneath `project_root`, relative to it.
 fn nested_roots(project_root: &Path, all_roots: &[PathBuf]) -> Vec<PathBuf> {
     all_roots
         .iter()
@@ -76,6 +105,15 @@ fn parent_root(project_root: &Path, all_roots: &[PathBuf]) -> Option<PathBuf> {
 pub fn owns_path(root: &Path, nested_roots: &[PathBuf], path: &Path) -> bool {
     path.strip_prefix(root)
         .is_ok_and(|relative| nested_root_containing(relative, nested_roots).is_none())
+}
+
+/// Whether the absolute `path` lies beneath the project at `root` in a part
+/// the project excludes: a component of `path` relative to `root` is one of
+/// `exclusions`, so the source walk never enters it. Only `path` itself
+/// counts, not what lies below it, and the directories above `root` never do.
+pub fn excludes_path(root: &Path, path: &Path, exclusions: &[String]) -> bool {
+    path.strip_prefix(root)
+        .is_ok_and(|relative| has_excluded_component(relative, exclusions))
 }
 
 #[cfg(test)]
@@ -206,6 +244,35 @@ mod tests {
             parent,
             &parent_nested,
             Path::new("/elsewhere/x.ts")
+        ));
+    }
+
+    #[test]
+    fn excludes_paths_with_an_excluded_component_below_the_root() {
+        let root = Path::new("/ws");
+        let exclusions = ["dist".to_string(), "node_modules".to_string()];
+
+        assert!(excludes_path(root, Path::new("/ws/dist"), &exclusions));
+        assert!(excludes_path(root, Path::new("/ws/dist/sub"), &exclusions));
+        assert!(excludes_path(root, Path::new("/ws/src/dist"), &exclusions));
+
+        assert!(!excludes_path(root, root, &exclusions));
+        assert!(!excludes_path(root, Path::new("/ws/src"), &exclusions));
+        assert!(!excludes_path(root, Path::new("/ws/dist-old"), &exclusions));
+        assert!(!excludes_path(
+            root,
+            Path::new("/elsewhere/dist"),
+            &exclusions
+        ));
+
+        // Only components below the root count: a project located inside
+        // `node_modules` doesn't exclude its own directories.
+        let inner = Path::new("/ws/node_modules/pkg");
+        assert!(!excludes_path(inner, inner, &exclusions));
+        assert!(!excludes_path(
+            inner,
+            Path::new("/ws/node_modules/pkg/src"),
+            &exclusions
         ));
     }
 }

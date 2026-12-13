@@ -1,7 +1,9 @@
 mod discover_projects;
+mod find_project_root;
 mod init_project;
 
-pub use discover_projects::{DiscoveredProject, discover_projects, owns_path};
+pub use discover_projects::{DiscoveredProject, discover_projects, excludes_path, owns_path};
+pub use find_project_root::find_project_root;
 pub use init_project::{InitOutcome, init_project};
 
 use std::{
@@ -36,6 +38,24 @@ impl ProjectAnalysis {
         self.scope_warnings.append(&mut other.scope_warnings);
         self.specifier_warnings
             .append(&mut other.specifier_warnings);
+    }
+
+    /// Keeps only what is reported from files at or below the absolute
+    /// `directory`, keeping the order within each list. `project_root` is the
+    /// root of the project this analysis belongs to: every finding's `source`
+    /// is relative to it. Paths are compared by whole components, so `src-old`
+    /// is not below `src`.
+    ///
+    /// The findings kept are unchanged: this only chooses which to report.
+    pub fn retain_within(&mut self, project_root: &Path, directory: &Path) {
+        let within = |source: &Path| project_root.join(source).starts_with(directory);
+
+        self.violations
+            .retain(|violation| within(&violation.source));
+        self.scope_warnings
+            .retain(|warning| within(&warning.source));
+        self.specifier_warnings
+            .retain(|warning| within(&warning.source));
     }
 }
 
@@ -328,5 +348,89 @@ mod tests {
             [PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")]
         );
         assert!(other.violations.is_empty());
+    }
+
+    /// Each of `files` reports one violation and one specifier warning (an
+    /// inferred extension under the `source` policy), and one scope warning
+    /// (an import leaving the project).
+    fn analyze_files_with_every_finding(root: &Path, files: &[&str]) -> ProjectAnalysis {
+        fs::write(
+            root.join("depend.json"),
+            r#"{ "specifierPolicy": "source" }"#,
+        )
+        .unwrap();
+        for file in files {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                &path,
+                "import { t } from './t';\nimport { o } from '../../../outside';\n",
+            )
+            .unwrap();
+            fs::write(path.with_file_name("t.ts"), "").unwrap();
+        }
+        analyze_project(root, &[], &[]).unwrap()
+    }
+
+    fn sources(analysis: &ProjectAnalysis) -> [Vec<PathBuf>; 3] {
+        [
+            violation_sources(analysis),
+            analysis
+                .scope_warnings
+                .iter()
+                .map(|warning| warning.source.clone())
+                .collect(),
+            analysis
+                .specifier_warnings
+                .iter()
+                .map(|warning| warning.source.clone())
+                .collect(),
+        ]
+    }
+
+    #[test]
+    fn retain_within_keeps_only_findings_below_the_directory_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut analysis = analyze_files_with_every_finding(
+            root,
+            &["lib/c.ts", "src/a.ts", "src/z.ts", "src-old/b.ts"],
+        );
+
+        analysis.retain_within(root, &root.join("src"));
+
+        let expected = vec![PathBuf::from("src/a.ts"), PathBuf::from("src/z.ts")];
+        assert_eq!(
+            sources(&analysis),
+            [expected.clone(), expected.clone(), expected]
+        );
+    }
+
+    #[test]
+    fn retain_within_the_project_root_keeps_everything() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut analysis = analyze_files_with_every_finding(root, &["lib/c.ts", "src/a.ts"]);
+        let before = sources(&analysis);
+
+        analysis.retain_within(root, root);
+
+        assert_eq!(sources(&analysis), before);
+        assert_eq!(before[0].len(), 2);
+    }
+
+    /// A project nested below the directory has every file below it.
+    #[test]
+    fn retain_within_keeps_everything_of_a_project_below_the_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("src/feature");
+        fs::create_dir_all(&project).unwrap();
+        let mut analysis = analyze_files_with_every_finding(&project, &["lib/c.ts", "f.ts"]);
+        let before = sources(&analysis);
+
+        analysis.retain_within(&project, &temp.path().join("src"));
+
+        assert_eq!(sources(&analysis), before);
+        assert_eq!(before[0].len(), 2);
     }
 }

@@ -35,8 +35,27 @@ struct ServerProcess {
     root: tempfile::TempDir,
 }
 
+/// Where a server starts within its temporary directory, and whether that
+/// directory is a project. The server's directory is the nearest
+/// `depend.json` at or above where it starts.
+struct Start {
+    /// Whether the temporary directory gets a `depend.json` (`{}`).
+    root_config: bool,
+    /// The directory the server is given, relative to the temporary one.
+    directory: &'static str,
+}
+
+impl Start {
+    /// The usual case: a project at the temporary directory, started there.
+    const PROJECT_ROOT: Start = Start {
+        root_config: true,
+        directory: "",
+    };
+}
+
 impl ServerProcess {
-    /// The directory the server was started with, a temporary directory.
+    /// The temporary directory. With `Start::PROJECT_ROOT`, the server's
+    /// directory.
     fn root(&self) -> &std::path::Path {
         self.root.path()
     }
@@ -45,19 +64,43 @@ impl ServerProcess {
         Self::spawn_command("config-server", extra_args, |_| {})
     }
 
-    /// Starts `depend <subcommand>`. `configure` can adjust the command
-    /// before it is spawned, e.g. to replace `PATH`.
+    /// Starts `depend <subcommand>` at `Start::PROJECT_ROOT`. `configure` can
+    /// adjust the command before it is spawned, e.g. to replace `PATH`.
     fn spawn_command(
         subcommand: &str,
         extra_args: &[&str],
         configure: impl FnOnce(&mut Command),
     ) -> Self {
+        Self::spawn_at(
+            subcommand,
+            Start::PROJECT_ROOT,
+            |_| {},
+            extra_args,
+            configure,
+        )
+    }
+
+    /// Like `spawn_command`, from `start`. `prepare` writes into the
+    /// temporary directory before the server starts.
+    fn spawn_at(
+        subcommand: &str,
+        start: Start,
+        prepare: impl FnOnce(&std::path::Path),
+        extra_args: &[&str],
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
+        if start.root_config {
+            std::fs::write(root.path().join("depend.json"), "{}").unwrap();
+        }
+        prepare(root.path());
+        let directory = root.path().join(start.directory);
+        std::fs::create_dir_all(&directory).unwrap();
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_depend"));
         command
             .arg(subcommand)
-            .arg(root.path())
+            .arg(&directory)
             .args(extra_args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -349,25 +392,31 @@ async fn announces_a_loopback_address_and_serves_http() {
 }
 
 /// The server's directory reaches the API: projects are discovered under it on each
-/// request, so a `depend.json` written after startup is listed.
+/// request, so a project created after startup is listed.
 #[tokio::test]
 async fn lists_projects_under_the_root() {
     let mut server = ServerProcess::spawn(&[]);
     let address = server.read_address().await;
+    let root_name = server.root().file_name().unwrap().to_string_lossy();
 
-    let empty = http(address, "GET", "/api/projects").await;
-    assert_eq!(empty.status, 200);
-    assert_eq!(empty.header("content-type"), Some("application/json"));
-    assert_eq!(empty.body, r#"{"projects":[]}"#);
+    let root_only = http(address, "GET", "/api/projects").await;
+    assert_eq!(root_only.status, 200);
+    assert_eq!(root_only.header("content-type"), Some("application/json"));
+    assert_eq!(
+        root_only.body,
+        format!(r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}}]}}"#)
+    );
 
-    std::fs::write(server.root().join("depend.json"), "{}").unwrap();
+    std::fs::create_dir_all(server.root().join("packages/a")).unwrap();
+    std::fs::write(server.root().join("packages/a/depend.json"), "{}").unwrap();
 
     let listed = http(address, "GET", "/api/projects").await;
     assert_eq!(listed.status, 200);
-    let root_name = server.root().file_name().unwrap().to_string_lossy();
     assert_eq!(
         listed.body,
-        format!(r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}}]}}"#)
+        format!(
+            r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}},{{"id":"packages/a","name":"a","parentId":"."}}]}}"#
+        )
     );
 }
 
@@ -378,11 +427,10 @@ async fn analyses_a_project_under_the_root() {
     let mut server = ServerProcess::spawn(&[]);
     let address = server.read_address().await;
 
-    let unknown = http(address, "GET", "/api/analysis?project=.").await;
+    let unknown = http(address, "GET", "/api/analysis?project=packages%2Fa").await;
     assert_eq!(unknown.status, 404);
     assert_eq!(unknown.header("content-type"), Some("application/json"));
 
-    std::fs::write(server.root().join("depend.json"), "{}").unwrap();
     std::fs::create_dir(server.root().join("src")).unwrap();
     std::fs::write(
         server.root().join("src/main.ts"),
@@ -410,6 +458,16 @@ async fn analyses_a_project_under_the_root() {
         body["violations"][0],
         serde_json::json!({ "edgeId": "e1", "kind": "undefined-both-namespaces" })
     );
+
+    // A project created after startup is found too.
+    std::fs::create_dir_all(server.root().join("packages/a")).unwrap();
+    std::fs::write(server.root().join("packages/a/depend.json"), "{}").unwrap();
+
+    let nested = http(address, "GET", "/api/analysis?project=packages%2Fa").await;
+    assert_eq!(nested.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&nested.body).unwrap();
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["projectId"], "packages/a");
 }
 
 /// The server's directory reaches the config endpoint, which discovers projects and reads
@@ -419,7 +477,7 @@ async fn reads_the_config_of_a_project_under_the_root() {
     let mut server = ServerProcess::spawn(&[]);
     let address = server.read_address().await;
 
-    let unknown = http(address, "GET", "/api/config?project=.").await;
+    let unknown = http(address, "GET", "/api/config?project=packages%2Fa").await;
     assert_eq!(unknown.status, 404);
     assert_eq!(unknown.header("content-type"), Some("application/json"));
 
@@ -437,6 +495,143 @@ async fn reads_the_config_of_a_project_under_the_root() {
     assert_eq!(body["status"], "ok");
     assert_eq!(body["projectId"], ".");
     assert_eq!(body["config"]["specifierPolicy"], "explicit");
+
+    std::fs::create_dir_all(server.root().join("packages/a")).unwrap();
+    std::fs::write(
+        server.root().join("packages/a/depend.json"),
+        r#"{ "specifierPolicy": "source" }"#,
+    )
+    .unwrap();
+
+    let nested = http(address, "GET", "/api/config?project=packages%2Fa").await;
+    assert_eq!(nested.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&nested.body).unwrap();
+    assert_eq!(body["projectId"], "packages/a");
+    assert_eq!(body["config"]["specifierPolicy"], "source");
+}
+
+/// The projects listed by a server started from `start`, with `packages/a`
+/// and `packages/b` nested under the temporary directory.
+async fn projects_from(start: Start) -> (ServerProcess, String) {
+    let mut server = ServerProcess::spawn_at(
+        "config-server",
+        start,
+        |root| {
+            for project in ["packages/a", "packages/b"] {
+                std::fs::create_dir_all(root.join(project)).unwrap();
+                std::fs::write(root.join(project).join("depend.json"), "{}").unwrap();
+            }
+        },
+        &[],
+        |_| {},
+    );
+    let address = server.read_address().await;
+    let projects = http(address, "GET", "/api/projects").await;
+    assert_eq!(projects.status, 200);
+    (server, projects.body)
+}
+
+/// Started in a subdirectory, the server serves the nearest `depend.json`
+/// above it, with every project beneath that, not only those under the
+/// starting directory.
+#[tokio::test]
+async fn serves_the_project_that_owns_its_directory() {
+    let (server, body) = projects_from(Start {
+        root_config: true,
+        directory: "src/deep",
+    })
+    .await;
+    let root_name = server.root().file_name().unwrap().to_string_lossy();
+
+    assert_eq!(
+        body,
+        format!(
+            r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}},{{"id":"packages/a","name":"a","parentId":"."}},{{"id":"packages/b","name":"b","parentId":"."}}]}}"#
+        )
+    );
+}
+
+/// The nearest `depend.json` wins: started inside a nested project, that
+/// project is the server's directory, and the one above isn't listed.
+#[tokio::test]
+async fn inside_a_nested_project_serves_that_project() {
+    let (_server, body) = projects_from(Start {
+        root_config: true,
+        directory: "packages/a/src",
+    })
+    .await;
+
+    assert_eq!(
+        body,
+        r#"{"projects":[{"id":".","name":"a","parentId":null}]}"#
+    );
+}
+
+/// An excluded starting directory isn't an error for the server: it serves
+/// the project above it, as from anywhere else inside it.
+#[tokio::test]
+async fn from_an_excluded_directory_serves_the_project_above() {
+    let (server, body) = projects_from(Start {
+        root_config: true,
+        directory: "dist",
+    })
+    .await;
+    let root_name = server.root().file_name().unwrap().to_string_lossy();
+
+    assert!(
+        body.starts_with(&format!(
+            r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}}"#
+        )),
+        "{body}"
+    );
+}
+
+/// Whether a `depend.json` exists at or above the system's temporary
+/// directory, which would make "no project" impossible to produce here.
+fn config_above_temp_dir() -> bool {
+    let found = recurse::recurse_upwards(&std::env::temp_dir(), "depend.json").unwrap();
+    if let Some(found) = &found {
+        eprintln!(
+            "skipped: {} holds a depend.json above the temporary directory",
+            found.display()
+        );
+    }
+    found.is_some()
+}
+
+const WITHOUT_A_PROJECT: Start = Start {
+    root_config: false,
+    directory: "src",
+};
+
+/// Checks that `server` failed to start for want of a project: exit 2, no
+/// readiness line, and the message.
+async fn assert_fails_without_a_project(server: &mut ServerProcess) {
+    let status = server.wait_for_exit().await;
+    assert_eq!(status.code(), Some(2), "{status}");
+    assert_eq!(server.remaining_stdout().await, "", "no readiness line");
+
+    let stderr = server.stderr().await;
+    assert!(
+        stderr.contains("Application failed: no depend.json in "),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("or any directory above it; run `depend init` to create one"),
+        "stderr: {stderr}"
+    );
+}
+
+#[tokio::test]
+async fn without_a_project_fails_to_start() {
+    if config_above_temp_dir() {
+        return;
+    }
+
+    let mut server =
+        ServerProcess::spawn_at("config-server", WITHOUT_A_PROJECT, |_| {}, &[], |_| {});
+
+    assert_fails_without_a_project(&mut server).await;
 }
 
 #[cfg(unix)]
@@ -680,11 +875,22 @@ impl FakeBrowser {
 
     /// Starts `depend <subcommand>` with only this fake on its `PATH`.
     fn spawn(&self, subcommand: &str) -> ServerProcess {
-        ServerProcess::spawn_command(subcommand, &[], |command| {
-            command
-                .env("PATH", self.dir.path())
-                .env("FAKE_BROWSER_RECORD", &self.record);
-        })
+        self.spawn_at(subcommand, Start::PROJECT_ROOT)
+    }
+
+    /// Like `spawn`, from `start`.
+    fn spawn_at(&self, subcommand: &str, start: Start) -> ServerProcess {
+        ServerProcess::spawn_at(
+            subcommand,
+            start,
+            |_| {},
+            &[],
+            |command| {
+                command
+                    .env("PATH", self.dir.path())
+                    .env("FAKE_BROWSER_RECORD", &self.record);
+            },
+        )
     }
 
     /// Waits until the fake was run with `expected` as its argument.
@@ -790,4 +996,20 @@ async fn config_keeps_serving_without_a_browser_launcher() {
     assert!(server.is_running());
     assert_api_not_found(&http(address, "GET", "/api/x").await, "without launcher");
     stop_gracefully(&mut server).await;
+}
+
+/// `config` fails the same way, and never opens a browser: the server's
+/// directory is resolved before anything is announced.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn config_without_a_project_fails_without_opening_a_browser() {
+    if config_above_temp_dir() {
+        return;
+    }
+
+    let browser = FakeBrowser::exiting_with(0);
+    let mut server = browser.spawn_at("config", WITHOUT_A_PROJECT);
+
+    assert_fails_without_a_project(&mut server).await;
+    assert!(!browser.was_run(), "no browser without a server");
 }
