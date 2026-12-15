@@ -1,4 +1,4 @@
-//! The walks don't follow symlinks (`docs/design.md`, *Project Boundaries*
+//! The walks don't follow symlinks (`docs/doc.design.md`, *Project Boundaries*
 //! and *Analysed Imports*); imports through a symlink are still resolved to
 //! their real target.
 #![cfg(unix)]

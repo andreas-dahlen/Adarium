@@ -2,7 +2,7 @@
 
 `depend` is a Rust linter for import dependencies and architectural direction in JavaScript and TypeScript projects. It reads each project's `depend.json`, sorts files into namespaces, and reports imports that the rules don't allow. It runs on the command line, in VS Code through a language server, and as a local web app served by `depend config-server`.
 
-This README is a guide to that web app's API, for working on the frontend (`depend-frontend/`): what exists today, how to call it, and what is planned. The authoritative definition of every field, status and edge case is the API contract, [`docs/config-server-api.md`](docs/config-server-api.md). When this guide and the contract disagree, the contract wins. The rest of the documentation is listed in [`CLAUDE.md`](CLAUDE.md#documentation).
+This README is a guide to that web app's API, for working on the frontend (`depend-frontend/`): what exists today, how to call it, and what is planned. The authoritative definition of every field, status and edge case is the API contract, [`docs/doc.config-server-api.md`](docs/doc.config-server-api.md). When this guide and the contract disagree, the contract wins. The rest of the documentation is listed in [`CLAUDE.md`](CLAUDE.md#documentation).
 
 ## The API at a glance
 
@@ -19,7 +19,7 @@ A typical frontend flow uses them in order: list the projects, let the user pick
 
 ## Running the API while developing
 
-Run `just dev-api` and `just dev-frontend` side by side from the `depend` directory; how they fit together is described in [`docs/architecture.md`, *Build and packaging*](docs/architecture.md#build-and-packaging).
+Run `just dev-api` and `just dev-frontend` side by side from the `depend` directory; how they fit together is described in [`docs/doc.architecture.md`, *Build and packaging*](docs/doc.architecture.md#build-and-packaging).
 
 The frontend always calls relative paths such as `/api/projects`. In development Vite forwards them to the API; in production the same server serves both the frontend and the API, so the paths work unchanged.
 
@@ -42,7 +42,7 @@ fetch(`/api/analysis?project=${encodeURIComponent(projectId)}`)   // ?project=pa
 
 Treat ids as opaque strings that you compare and pass back, never as filesystem paths. The server only matches them exactly against the projects it finds, so an id it doesn't know is a `404`.
 
-Ids are percent-encoded: a `%` in a name is written `%25`, and bytes that aren't valid UTF-8 are written `%XX`, so two different paths never share an id. You don't need to decode an id to compare it. To show something to the user, use its `name` field instead. Details: contract, [*Paths in ids*](docs/config-server-api.md#paths-in-ids).
+Ids are percent-encoded: a `%` in a name is written `%25`, and bytes that aren't valid UTF-8 are written `%XX`, so two different paths never share an id. You don't need to decode an id to compare it. To show something to the user, use its `name` field instead. Details: contract, [*Paths in ids*](docs/doc.config-server-api.md#paths-in-ids).
 
 ### Two kinds of failure
 
@@ -76,7 +76,7 @@ if (result.status === 'failed') { /* show result.error for this project */ }
 
 ### JSON conventions
 
-Keys are `camelCase` and enumerated values are `kebab-case` (`"disallowed-import"`). A missing value is `null`, never an absent key, with one exception: `specifierPolicy` in a config is left out when it is `"any"`. Contract: [*JSON*](docs/config-server-api.md#json).
+Keys are `camelCase` and enumerated values are `kebab-case` (`"disallowed-import"`). A missing value is `null`, never an absent key, with one exception: `specifierPolicy` in a config is left out when it is `"any"`. Contract: [*JSON*](docs/doc.config-server-api.md#json).
 
 ## `GET /api/projects`
 
@@ -160,7 +160,7 @@ Take a project whose `depend.json` puts `src/main.ts` in the namespace `app` and
 
 `e1` is drawn as a line from `src/main.ts` to `src/ui/view.ts`. `e2` has no target, so it has no line, and its violation is shown on `src/main.ts`: the import points at nothing, so its target has no namespace. The one rule appears as the one allowed pair, `app → ui`.
 
-The full example in the contract, with a nested project, a scope warning and specifier warnings, is [*Example*](docs/config-server-api.md#example).
+The full example in the contract, with a nested project, a scope warning and specifier warnings, is [*Example*](docs/doc.config-server-api.md#example).
 
 ### Details you'll need when rendering
 
@@ -177,9 +177,9 @@ The full example in the contract, with a nested project, a scope warning and spe
   - scope warning `reason`: `outside-root` (`targetId: null`) or `nested-project` (`targetId` is a project node).
 - **Failure.** If the project can't be analysed, for example because a glob in its `depend.json` is invalid, the response is `200` with `status: "failed"`. Request errors: `400`, `404`, `500`.
 
-Field-by-field definitions: contract, [*`GET /api/analysis`*](docs/config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics).
+Field-by-field definitions: contract, [*`GET /api/analysis`*](docs/doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics).
 
-Frontend client: `getAnalysis(projectId)` in `src/api/getAnalysis.ts`. Its types are generated from the backend; the contract's [*TypeScript types*](docs/config-server-api.md#the-generated-typescript-types) explains how they read.
+Frontend client: `getAnalysis(projectId)` in `src/api/getAnalysis.ts`. Its types are generated from the backend; the contract's [*TypeScript types*](docs/doc.config-server-api.md#the-generated-typescript-types) explains how they read.
 
 ## `GET /api/config?project=<id>`
 
@@ -212,12 +212,12 @@ Frontend client: `getConfig(projectId)` in `src/api/getConfig.ts`.
 
 Nothing in the API can write yet. What exists is a set of agreed conventions for when it can, and some proposals.
 
-**Agreed** (contract, [*Future mutations*](docs/config-server-api.md#future-mutations-how-writes-will-work)):
+**Agreed** (contract, [*Future mutations*](docs/doc.config-server-api.md#future-mutations-how-writes-will-work)):
 
 - A write expresses an intent, such as "delete namespace `ui` in project `packages/core`". The frontend never sends a rewritten `depend.json`; the backend applies the change to the file as it is on disk.
-- Standard methods: `DELETE` removes, `PUT` replaces, `PATCH` changes part, `POST` creates or performs an operation. The project is still the `project` query parameter, and bodies are JSON.
+- The project is still the `project` query parameter, and bodies are JSON. Still open: whether routes are resources with standard methods (`DELETE` removes, `PUT` replaces, `PATCH` changes part, `POST` creates or performs an operation) or one operations endpoint, and whether a request names a file by its path or by its node id.
 - Success is `204 No Content`, or `200` with a small result. Writes don't return the new data: the frontend re-fetches the config and the analysis.
 - Extra errors: `401`/`403` (missing token or untrusted `Host`), `409` (the file changed in the meantime: re-fetch), `422` (refused, for example because the result would be invalid).
 - No write endpoint will exist until each request carries a per-launch token and the server checks the `Host` header. Whether read requests will need the token as well is still open; if they do, every client function will have to send it.
 
-**Agreed, not built.** What each operation does is specified, as **Planned**, in [`docs/design.md`, *Editing the configuration*](docs/design.md#editing-the-configuration): writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace), never on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. They are open, together with the proposals for auth and for writing the file, in [`docs/config-server-mutation-design.md`](docs/config-server-mutation-design.md), a working document that is not part of the contract. Building the write path is roadmap feature `dp-ypuyg` ([roadmap](docs/roadmap.md)).
+**Agreed, not built.** What each operation does is specified, as **Planned**, in [`docs/doc.design.md`, *Editing the configuration*](docs/doc.design.md#editing-the-configuration): writes act on the configuration's meaning (which namespace a path belongs to, which namespace may import which, renaming or deleting a namespace), never on declarations or rules by position. Routes and request formats aren't designed yet, so no endpoint shape should be assumed. They are open decisions, together with the proposals for auth and for writing the file, in the tickets of roadmap feature `dp-ypuyg` ([roadmap](docs/roadmap.md#2-configuration-editing-api-dp-ypuyg)), which also plans building the write path. None of the proposals is part of the contract.

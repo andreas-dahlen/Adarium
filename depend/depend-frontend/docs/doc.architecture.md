@@ -5,8 +5,8 @@ This document explains how the frontend is built and why. It covers the informat
 Related documents:
 
 - **The frontend's working rules,** which this document explains but doesn't repeat, are in [`CLAUDE.md`](../CLAUDE.md#working-rules).
-- **What the API returns** is defined by the contract, [`config-server-api.md`](../../docs/config-server-api.md).
-- **What depend's concepts mean** (namespaces, the two membership slots, rule evaluation) is specified in [`design.md`](../../docs/design.md).
+- **What the API returns** is defined by the contract, [`doc.config-server-api.md`](../../docs/doc.config-server-api.md).
+- **What depend's concepts mean** (namespaces, the two membership slots, rule evaluation) is specified in [`doc.design.md`](../../docs/doc.design.md).
 - **Design questions still under discussion** are in the [editor plan](architecture-editor-plan.md), a working document.
 
 ## What the frontend is for
@@ -19,7 +19,7 @@ Related documents:
 
 - namespace membership (`dp-spxg3-a`);
 - the allowed relationships between namespaces, including those no import uses (`dp-spxg3-b`);
-- each project's configuration state (`dp-yc58u`);
+- each project's outcome: complete, partial or failed (`dp-yc58u`);
 - editing the configuration (`dp-v5bvm-a`, `dp-v5bvm-b`), in a visual editor (primary) and a form editor (secondary), over the same backend operations. Which editors the first version has is decided in `dp-9skgj`.
 
 Only the configuration is ever edited. Source files and imports are never modified, and editing comes after the read-only workspace, not before it.
@@ -30,9 +30,9 @@ The working rule is in [`CLAUDE.md`](../CLAUDE.md#working-rules): the backend ow
 
 In practice this means:
 
-- **The frontend reads verdicts, never computes them.** An import's status comes from its violation: the contract promises that an edge with no violation is allowed ([*Invariants*](../../docs/config-server-api.md#invariants)). The mapping is in `src/workspace/dependencyStatus.ts`.
+- **The frontend reads verdicts, never computes them.** An import's status comes from its violation: the contract promises that an edge with no violation is allowed ([*Invariants*](../../docs/doc.config-server-api.md#invariants)). The mapping is in `src/workspace/dependencyStatus.ts`.
 - **The frontend's calculations are about presentation:** building the tree from `parentId`, lifting and grouping imports, geometry, colour, and adding up a folder's descendants.
-- **Everything shown together comes from one response.** `/api/analysis` takes the memberships, the allowed pairs and the violations from one reading of `depend.json` ([contract, `GET /api/analysis`](../../docs/config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), so the frontend can combine them without a version check.
+- **Everything shown together comes from one response.** `/api/analysis` takes the memberships, the allowed pairs and the violations from one reading of `depend.json` ([contract, `GET /api/analysis`](../../docs/doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), so the frontend can combine them without a version check.
 
 The interaction cycle is agreed. Its first two steps exist today, and the rest is **Planned** with editing (`dp-v5bvm-a`, `dp-v5bvm-b`):
 
@@ -77,13 +77,13 @@ verdict on the import: allowed, disallowed or unclassified (the backend's)
 
 The import is a fact about the code. Whether it is allowed is the backend's verdict, given both files' memberships and the allowed pairs. Removing the pair `ui → domain` wouldn't remove the import; it might make it a violation. Moving `User.ts` to another namespace wouldn't change the import either; it would change which pairs are consulted.
 
-Three facts from `design.md` shape how these are shown:
+Three facts from `doc.design.md` shape how these are shown:
 
-- A file has a file namespace and a folder namespace, resolved independently. It can have both, either or neither, and both take part in rule evaluation ([*Combined Membership*](../../docs/design.md#combined-membership)).
-- A folder's own namespace is presentation only. It is matched against the folder's own path, takes no part in rules, and says nothing about the files inside ([*Directory Memberships*](../../docs/design.md#directory-memberships)).
-- `depend init` gives every connected file a namespace of its own ([*Initialisation*](../../docs/design.md#initialisation)), so a freshly initialised project has as many namespaces as files. The workspace has to stay readable in that state.
+- A file has a file namespace and a folder namespace, resolved independently. It can have both, either or neither, and both take part in rule evaluation ([*Combined Membership*](../../docs/doc.design.md#combined-membership)).
+- A folder's own namespace is presentation only. It is matched against the folder's own path, takes no part in rules, and says nothing about the files inside ([*Directory Memberships*](../../docs/doc.design.md#directory-memberships)).
+- `depend init` gives every connected file a namespace of its own ([*Initialisation*](../../docs/doc.design.md#initialisation)), so a freshly initialised project has as many namespaces as files. The workspace has to stay readable in that state.
 
-**Vocabulary.** The frontend uses depend's terms and introduces none of its own ([`CLAUDE.md`, *One vocabulary across surfaces*](../../CLAUDE.md#working-rules)). Its statuses `allowed`, `disallowed` and `unclassified` follow `design.md`. How the terms differ between `design.md`, the CLI, the LSP and the API is recorded in [`design.md`, *Terms on each surface*](../../docs/design.md#terms-on-each-surface).
+**Vocabulary.** The frontend uses depend's terms and introduces none of its own ([`CLAUDE.md`, *One vocabulary across surfaces*](../../CLAUDE.md#working-rules)). Its statuses `allowed`, `disallowed` and `unclassified` follow `doc.design.md`. How the terms differ between `doc.design.md`, the CLI, the LSP and the API is recorded in [`doc.design.md`, *Terms on each surface*](../../docs/doc.design.md#terms-on-each-surface).
 
 ## How the project view is composed
 
@@ -117,12 +117,12 @@ Backend-owned identity doesn't require backend-generated ids. The backend's doma
 
 | Thing | Identity | Defined in |
 |---|---|---|
-| File or folder | Its node id: its path relative to the project | Contract, [*Node ids, edge ids and positions*](../../docs/config-server-api.md#node-ids-edge-ids-and-positions) |
-| Namespace | Its name | [`design.md`, *Namespace Definitions*](../../docs/design.md#namespace-definitions) |
-| Allowed relationship | The pair `(A, B)` | [`design.md`, *Rule Evaluation*](../../docs/design.md#rule-evaluation) |
-| Classification | Slot + exact pattern text | [`design.md`, *Classifications and precedence*](../../docs/design.md#classifications-and-precedence-dp-bgvur) (**Planned**) |
+| File or folder | Its node id: its path relative to the project | Contract, [*Node ids, edge ids and positions*](../../docs/doc.config-server-api.md#node-ids-edge-ids-and-positions) |
+| Namespace | Its name | [`doc.design.md`, *Namespace Definitions*](../../docs/doc.design.md#namespace-definitions) |
+| Allowed relationship | The pair `(A, B)` | [`doc.design.md`, *Rule Evaluation*](../../docs/doc.design.md#rule-evaluation) |
+| Classification | Slot + exact pattern text | [`doc.design.md`, *Classifications and precedence*](../../docs/doc.design.md#classifications-and-precedence-dp-bgvur) (**Planned**) |
 | Group of imports | A set of source–target node-id pairs | This document |
-| One import | None that can be stored: its edge id is valid only within one response | Contract, [*Edges*](../../docs/config-server-api.md#edges) |
+| One import | None that can be stored: its edge id is valid only within one response | Contract, [*Edges*](../../docs/doc.config-server-api.md#edges) |
 
 Moving a file or renaming a namespace changes its identity. Changing a pattern's text changes its classification's identity; changing its namespace doesn't.
 
@@ -133,7 +133,7 @@ An edge id is the edge's position in the response's sorted list (`edge_id` in `s
 Ids issued by the backend, for namespaces and groups of imports, were considered and rejected:
 
 - **The API has no state to keep them in.** `ApiState` holds only the root and the exclusions, and queries read the current state from disk. With a registry, the same files would get different ids in each server instance.
-- **An issued id can't be more stable than the key behind it.** The backend sees `depend.json` and the sources as a snapshot per request. A namespace renamed in an editor looks exactly like one deleted and another created. The editing operations reached the same conclusion for declarations ([`design.md`, *Classifications and precedence*](../../docs/design.md#classifications-and-precedence-dp-bgvur)).
+- **An issued id can't be more stable than the key behind it.** The backend sees `depend.json` and the sources as a snapshot per request. A namespace renamed in an editor looks exactly like one deleted and another created. The editing operations reached the same conclusion for declarations ([`doc.design.md`, *Classifications and precedence*](../../docs/doc.design.md#classifications-and-precedence-dp-bgvur)).
 - **Runtime ids are lost on restart,** which during development (`just dev-api`) happens on every Rust rebuild while the page keeps its state. Paths and names survive restarts.
 - **The CLI and the LSP identify things by path and name.** Issued ids would exist only in the config server.
 
@@ -141,7 +141,7 @@ So there is no parallel identity system: no registry, no namespace or connector 
 
 ### Imports: pairs and groups
 
-- **A pair** is the ordered `(sourceId, targetId)` of an edge's own ends: file node ids, never the ancestors that collapsing lifts a connector to. Its two ends always differ, because the backend never reports a self-import ([contract, *Invariants*](../../docs/config-server-api.md#invariants)).
+- **A pair** is the ordered `(sourceId, targetId)` of an edge's own ends: file node ids, never the ancestors that collapsing lifts a connector to. Its two ends always differ, because the backend never reports a self-import ([contract, *Invariants*](../../docs/doc.config-server-api.md#invariants)).
 - **A pair identifies the relationship between two files, not a set of import statements.** Read against an analysis, it stands for every resolved import, in that analysis, from the source file to the target file. When imports between those files are added or removed, the pair shows the new ones after a refetch.
 - **A group of imports** is a set of pairs, with no identity beyond them. A connector, ordinary or aggregated, is one way of drawing a group, and two connectors that show the same pairs refer to the same thing.
 - **Which pairs a group holds is fixed when it is made; what each pair contains is read from the current analysis.** Selecting an aggregated connector would select the pairs below it at that moment. Each pair then follows its own imports, but a pair that appears later under the same folders isn't added.
@@ -175,7 +175,7 @@ The questions this model leaves to the interaction design (`dp-axg95`) are liste
 
 ## Collapsing folders
 
-Every added layer makes the tree busier, and collapsing is what keeps a large project readable. The contract allows the frontend to merge imports between the same files into one connector, and to lift a connector's ends to the nearest visible ancestor ([*Edges*](../../docs/config-server-api.md#edges)).
+Every added layer makes the tree busier, and collapsing is what keeps a large project readable. The contract allows the frontend to merge imports between the same files into one connector, and to lift a connector's ends to the nearest visible ancestor ([*Edges*](../../docs/doc.config-server-api.md#edges)).
 
 Any folder except the root `"."` can be collapsed. Collapsing hides its descendants and leaves the folder visible, and imports whose ends are hidden are drawn to the folder instead. The pieces:
 
@@ -231,7 +231,7 @@ These decisions are agreed for `dp-spxg3`, and not built. How they are drawn is 
 
 - **Both membership slots stay visible and distinct.** A file can have both, either or neither, and a folder's own namespace is never shown as its files' namespace (`dp-spxg3-a`).
 - **The namespace selector lists the names observed in the analysis:** those in file memberships and in the allowed pairs. That union involves no configuration semantics, so the read-only workspace needs no backend list of namespaces. Whether a name is "in use" in the editing operations' sense is a backend judgement, which matters only for editing (`dp-ypuyg-g`). Folder labels aren't selector entries, but they stay available to the display, for example for how a collapsed folder is shown.
-- **Allowed relationships are shown read-only, with their own toggle, including those that no import uses** (`dp-spxg3-b`). The frontend uses `allowedPairs` as they are, and never expands rules itself. The pairs come from the backend for three reasons: a permitted import doesn't say which pair allowed it, and an unused pair leaves no trace, so the analysis can't stand in for them; pairs and memberships from one response describe one version of the file; and the pairs and the verdicts share one definition of what the rules allow ([`architecture.md`, *Rules and violations*](../../docs/architecture.md#rules-and-violations)).
+- **Allowed relationships are shown read-only, with their own toggle, including those that no import uses** (`dp-spxg3-b`). The frontend uses `allowedPairs` as they are, and never expands rules itself. The pairs come from the backend for three reasons: a permitted import doesn't say which pair allowed it, and an unused pair leaves no trace, so the analysis can't stand in for them; pairs and memberships from one response describe one version of the file; and the pairs and the verdicts share one definition of what the rules allow ([`doc.architecture.md`, *Rules and violations*](../../docs/doc.architecture.md#rules-and-violations)).
 - **Relationships need namespace-level anchors.** A relationship connects two namespaces, not two files. Drawing `ui → domain` between every `ui` file and every `domain` file would turn one pair with 20 and 30 members into 600 lines, suggest file-to-file permissions that don't exist, and give a pair whose namespaces have no files nowhere to appear. Which anchor to use is open.
 - **A relationship's members are a lookup on memberships,** not an evaluation: the file nodes whose `namespaces` contain its name in either slot.
 
@@ -240,7 +240,7 @@ These decisions are agreed for `dp-spxg3`, and not built. How they are drawn is 
 Agreed for `dp-v5bvm-a` and `dp-v5bvm-b`, and not built:
 
 - **The specifier-policy operation belongs with the form editor,** if there is one; it has no place in the visual editor.
-- The workspace issues the backend's intent operations ([`design.md`, *Editing the configuration*](../../docs/design.md#editing-the-configuration)) and refetches; it never sends a rewritten `depend.json` or predicts the result.
+- The workspace issues the backend's intent operations ([`doc.design.md`, *Editing the configuration*](../../docs/doc.design.md#editing-the-configuration)) and refetches; it never sends a rewritten `depend.json` or predicts the result.
 - **Where "Allow" candidates for a disallowed import come from.** If the workspace offers to allow a disallowed import, the candidates are the combinations of the source file's and the target file's memberships: at most four. The `disallowed-import` verdict already says that none of them is allowed, so listing them takes nothing from the backend beyond the analysis, and moves no rule evaluation into the frontend. Whether and how the action is offered, and which candidates, is open.
 
 The interaction principles and the safety model are still under discussion in the [editor plan](architecture-editor-plan.md#editing-the-configuration).

@@ -12,7 +12,7 @@ the node that stands for it on screen (`visibleRepresentatives`), which is
 the file itself, or the outermost collapsed folder above it. Imports are then
 grouped into one connector per visible source and target. A connector's
 visible ends are presentation only; what it refers to is its file-to-file
-pairs, which collapsing never changes (docs/architecture.md, *Imports: pairs and groups*).
+pairs, which collapsing never changes (docs/doc.architecture.md, *Imports: pairs and groups*).
 
 An edge's status is read from the violation the backend attached to it, never
 worked out from the rules here (`dependencyStatus`).

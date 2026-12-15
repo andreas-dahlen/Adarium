@@ -124,7 +124,7 @@ fn compile_declarations(
 }
 
 /// The namespace of the last declaration whose patterns match `path`: the
-/// last matching declaration wins (`docs/design.md`, *Pattern Ownership*).
+/// last matching declaration wins (`docs/doc.design.md`, *Pattern Ownership*).
 fn last_match<'a>(path: &Path, declarations: &'a [(String, GlobSet)]) -> Option<&'a String> {
     declarations
         .iter()

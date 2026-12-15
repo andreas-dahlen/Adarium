@@ -143,6 +143,9 @@ coverage-all:
 # coverage-open:
 #     xdg-open coverage/index.html
 
+lint-all:
+    ./nx run-many -t lint
+
 lint project:
     ./nx run {{project}}:lint
 

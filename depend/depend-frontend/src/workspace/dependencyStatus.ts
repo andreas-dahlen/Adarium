@@ -6,7 +6,7 @@ violations: the dependency connectors, the collapsed folders' indicators and
 the visibility switches.
 
 A status is read from the violation the backend attached to the import, never
-worked out from the rules here (`docs/design.md`, *Rule Evaluation*): no
+worked out from the rules here (`docs/doc.design.md`, *Rule Evaluation*): no
 violation means the import is allowed.
 */
 

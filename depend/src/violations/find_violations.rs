@@ -24,7 +24,7 @@ pub enum ViolationKind {
     DisallowedImport,
 }
 
-/// Evaluates `rules` against every namespace edge (`docs/design.md`,
+/// Evaluates `rules` against every namespace edge (`docs/doc.design.md`,
 /// *Rule Evaluation*) and returns the violations in edge order. An import is
 /// allowed when a namespace of its source and a namespace of its dependency
 /// form one of the rules' `allowed_pairs`.

@@ -2,7 +2,7 @@
 
 *Working document · started 2026-12-10 · under discussion, not approved*
 
-The frontend is to become a workspace in which a project's architecture can be understood and maintained. What is built and what is already decided about it are in [`architecture.md`](architecture.md). This document holds what is still under discussion: proposals, options and open questions, grouped by the frontend ticket that will decide them. The order of work is in the [frontend roadmap](roadmap.md), and backend work in depend's root [roadmap](../../docs/roadmap.md). When a ticket decides one of these questions, the decision goes to `architecture.md` (or, for backend matters, to depend's documents), and its section here goes. When nothing is left, this document is removed.
+The frontend is to become a workspace in which a project's architecture can be understood and maintained. What is built and what is already decided about it are in [`doc.architecture.md`](doc.architecture.md). This document holds what is still under discussion: proposals, options and open questions, grouped by the frontend ticket that will decide them. The order of work is in the [frontend roadmap](roadmap.md), and backend work in depend's root [roadmap](../../docs/roadmap.md). When a ticket decides one of these questions, the decision goes to `doc.architecture.md` (or, for backend matters, to depend's documents), and its section here goes. When nothing is left, this document is removed.
 
 Statements are marked by kind where it matters:
 
@@ -36,7 +36,7 @@ Inputs to the interaction design, `dp-axg95`, which designs the workspace's inte
 
 **Proposal: steer, don't forbid.** All combinations stay possible. Clutter is managed through defaults, and presets that only set the toggles, such as *Structure*, *Health*, *Architecture*, *Classify* and *Focus*. The likeliest source of noise is every import at once together with colour by namespace on a large project, and presets can steer away from that.
 
-The three visibility switches ([`architecture.md`, *The visibility switches*](architecture.md#the-visibility-switches)) are an input here, not one of these modes.
+The three visibility switches ([`doc.architecture.md`, *The visibility switches*](doc.architecture.md#the-visibility-switches)) are an input here, not one of these modes.
 
 **To reconsider:**
 
@@ -47,7 +47,7 @@ The three visibility switches ([`architecture.md`, *The visibility switches*](ar
 
 ### Pointing at connectors
 
-The hit surface is adopted ([`architecture.md`, *Pointing at a connector*](architecture.md#pointing-at-a-connector)). **Open:**
+The hit surface is adopted ([`doc.architecture.md`, *Pointing at a connector*](doc.architecture.md#pointing-at-a-connector)). **Open:**
 
 - **Who takes the pointer where a connector's hit area covers a box.** One option is trimming a hit path where it crosses its own ends' boxes.
 - **Whether a selected or hovered connector** takes the pointer, and is drawn, before a more severe one.
@@ -60,12 +60,12 @@ The hit surface is adopted ([`architecture.md`, *Pointing at a connector*](archi
 
 **Open:**
 
-- the final look of a collapsed folder, its two counts and its collapse control, which are provisional ([`architecture.md`, *Collapsing folders*](architecture.md#collapsing-folders));
+- the final look of a collapsed folder, its two counts and its collapse control, which are provisional ([`doc.architecture.md`, *Collapsing folders*](doc.architecture.md#collapsing-folders));
 - whether folders expand along the path to a selection, which was proposed earlier as a default.
 
 ### Selection and identity
 
-The identity model is decided ([`architecture.md`, *How state refers to nodes and imports*](architecture.md#how-state-refers-to-nodes-and-imports)), and supports each of these answers. **Open:**
+The identity model is decided ([`doc.architecture.md`, *How state refers to nodes and imports*](doc.architecture.md#how-state-refers-to-nodes-and-imports)), and supports each of these answers. **Open:**
 
 - what can be selected, whether selection is single or multiple, and whether kinds can be mixed. The model requires only that each identity be self-contained, and that kinds (a node, a group of imports, later a namespace or a relationship) stay distinguishable;
 - what the inspector shows for a file, a group of imports, a namespace and a relationship;
@@ -79,9 +79,9 @@ The identity model is decided ([`architecture.md`, *How state refers to nodes an
 
 ## Showing namespace membership
 
-Inputs to membership display, `dp-spxg3-a`. What is agreed is in [`architecture.md`, *Planned: namespaces and relationships in the workspace*](architecture.md#planned-namespaces-and-relationships-in-the-workspace).
+Inputs to membership display, `dp-spxg3-a`. What is agreed is in [`doc.architecture.md`, *Planned: namespaces and relationships in the workspace*](doc.architecture.md#planned-namespaces-and-relationships-in-the-workspace).
 
-**Fact (docs).** A folder's label and its files' folder slot are matched separately. With `src/ui/**`, the files below `src/ui` and the folders below it are `ui`, but `src/ui` itself has no label ([`design.md`, *Directory Memberships*](../../docs/design.md#directory-memberships)). So a folder's label is a poor guide to its contents in both directions.
+**Fact (docs).** A folder's label and its files' folder slot are matched separately. With `src/ui/**`, the files below `src/ui` and the folders below it are `ui`, but `src/ui` itself has no label ([`doc.design.md`, *Directory Memberships*](../../docs/doc.design.md#directory-memberships)). So a folder's label is a poor guide to its contents in both directions.
 
 **Fact (docs).** Right after `depend init`, every file's namespace is its own path, so chips repeat file names and colour by namespace distinguishes nothing. A project looks like that until its files are grouped, and the design has to expect it. `depend-frontend/depend.json` is such a project, with 31 file namespaces.
 
@@ -101,7 +101,7 @@ Inputs to membership display, `dp-spxg3-a`. What is agreed is in [`architecture.
 
 ## Allowed relationships
 
-Inputs to the relationship layer, `dp-spxg3-b`. Why relationships need namespace-level anchors is in [`architecture.md`](architecture.md#planned-namespaces-and-relationships-in-the-workspace).
+Inputs to the relationship layer, `dp-spxg3-b`. Why relationships need namespace-level anchors is in [`doc.architecture.md`](doc.architecture.md#planned-namespaces-and-relationships-in-the-workspace).
 
 **Proposal.** The candidate anchors:
 
@@ -120,7 +120,7 @@ The selection-only form is a natural first step. The lane is a candidate to inve
 
 ## Editing the configuration
 
-Inputs to the editing experience, `dp-9skgj`, and to editing in the workspace, `dp-v5bvm-a` and `dp-v5bvm-b`. The operations themselves are specified in [`design.md`, *Editing the configuration*](../../docs/design.md#editing-the-configuration), and what is agreed about the workspace's side is in [`architecture.md`, *Planned: editing in the workspace*](architecture.md#planned-editing-in-the-workspace).
+Inputs to the editing experience, `dp-9skgj`, and to editing in the workspace, `dp-v5bvm-a` and `dp-v5bvm-b`. The operations themselves are specified in [`doc.design.md`, *Editing the configuration*](../../docs/doc.design.md#editing-the-configuration), and what is agreed about the workspace's side is in [`doc.architecture.md`, *Planned: editing in the workspace*](doc.architecture.md#planned-editing-in-the-workspace).
 
 **Proposal: interaction principles.**
 

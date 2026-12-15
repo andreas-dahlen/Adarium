@@ -658,7 +658,7 @@ async fn failed_startup_analysis_is_shown_as_an_error_message() {
 
 /// `depend.json` is loaded once, during `initialize`, and that snapshot is
 /// used by the startup analysis and by later document analyses alike
-/// (`docs/design.md`, *Commands › lsp*). The file is replaced with
+/// (`docs/doc.design.md`, *Commands › lsp*). The file is replaced with
 /// `replacement` after the `initialize` response, which is sent only once
 /// the configuration has been loaded, so the test is free of timing races.
 async fn assert_startup_and_documents_use_the_initial_config(replacement: &str) {

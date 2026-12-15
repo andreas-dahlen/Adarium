@@ -20,7 +20,7 @@ fn run(command: &str, root: &Path) -> (bool, String) {
 }
 
 /// Rule names aren't validated: `ap` (a typo for `app`) matches no file, so
-/// the rule allows nothing and the import is a violation (`docs/design.md`,
+/// the rule allows nothing and the import is a violation (`docs/doc.design.md`,
 /// *Rule Evaluation*).
 #[test]
 fn unknown_rule_names_allow_nothing() {
@@ -49,7 +49,7 @@ fn unknown_rule_names_allow_nothing() {
 
 /// `src/ui/view.ts` is `ui` through both its file and its folder slot. The
 /// duplicate changes nothing: the `ui → ui` rule allows its import
-/// (`docs/design.md`, *Combined Membership*).
+/// (`docs/doc.design.md`, *Combined Membership*).
 #[test]
 fn a_namespace_in_both_slots_is_evaluated_once() {
     let temp = tempfile::tempdir().unwrap();

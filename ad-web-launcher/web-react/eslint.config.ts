@@ -1,1 +1,1 @@
-export { default } from '@adarium/lint/eslint'
+export { default } from 'lint/eslint'

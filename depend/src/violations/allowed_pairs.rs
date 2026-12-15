@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::config::NamespaceRule;
 
 /// One configured permission: namespace `source` may import namespace
-/// `target` (`docs/design.md`, *Rule Evaluation*). The derived order compares
+/// `target` (`docs/doc.design.md`, *Rule Evaluation*). The derived order compares
 /// `source`, then `target`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AllowedPair {

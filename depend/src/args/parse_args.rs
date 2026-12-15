@@ -18,7 +18,7 @@ const DEFAULT_EXCLUDED_FOLDERS: &[&str] = &[
     ".nuxt",
 ];
 
-/// The commands `depend` runs (`docs/design.md`, *Commands*).
+/// The commands `depend` runs (`docs/doc.design.md`, *Commands*).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Lint,
@@ -50,7 +50,7 @@ pub struct CliArgs {
 // are `clap`'s own (`-h`/`--help`, `-V`/`--version`, `depend help`); no
 // `long_about` or `long_help`, so `-h` and `--help` print the same text, and
 // no `propagate_version`, so the version is on the top level only
-// (`docs/design.md`, *Commands*).
+// (`docs/doc.design.md`, *Commands*).
 
 /// Check imports in JS/TS projects against the rules in their depend.json
 #[derive(Parser, Debug)]

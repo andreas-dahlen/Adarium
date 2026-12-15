@@ -26,7 +26,7 @@ fn printed_sites(stdout: &str) -> Vec<String> {
 }
 
 /// Diagnostics are ordered by project, then file path, then position
-/// (`docs/design.md`, *Diagnostics Output*). Projects aren't merged by path:
+/// (`docs/doc.design.md`, *Diagnostics Output*). Projects aren't merged by path:
 /// the root project's `src/v.ts`…`src/z.ts` come before the nested
 /// project's `src/a.ts`. Five files, so a hash order passes only by chance
 /// (1 in 120).

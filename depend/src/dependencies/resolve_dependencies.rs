@@ -232,7 +232,7 @@ fn resolve_dependencies_for_file(
                 let resolved_path = relative_path.to_path_buf();
 
                 // A self-import crosses no boundary, so it is not analysed
-                // (`docs/design.md`, *Analysed Imports*). Both paths are real
+                // (`docs/doc.design.md`, *Analysed Imports*). Both paths are real
                 // paths, so a self-import through a symlink is caught too.
                 if resolved_path == source_path {
                     log::debug!(

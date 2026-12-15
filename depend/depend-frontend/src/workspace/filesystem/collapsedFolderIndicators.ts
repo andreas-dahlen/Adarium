@@ -15,7 +15,7 @@ Two counts, kept apart and never added together:
   separate relationships*), so a violation of an import into the folder from
   outside is counted at its source, and shows on the lifted connector;
 - files with no namespace, a membership: hidden files whose `namespaces` is
-  `null`, which `design.md` calls unclassified. Such a file can have no
+  `null`, which `doc.design.md` calls unclassified. Such a file can have no
   violation at all, for example when it imports nothing.
 
 Statuses are read from violations, as everywhere else, never evaluated.

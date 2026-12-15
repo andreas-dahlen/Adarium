@@ -1,6 +1,6 @@
 # Config server API contract
 
-This document defines the HTTP contract of `depend config-server`: the JSON API under `/api` between `depend-frontend` and the backend, from [*Conventions*](#conventions-shared-by-every-endpoint) to [*Future mutations*](#future-mutations-how-writes-will-work), and the routes outside `/api` that serve the frontend ([*Routes outside `/api`*](#routes-outside-api-serving-the-frontend)). The server's process behaviour (address, port, readiness line, signals, exit codes, frontend lookup) is specified in `docs/design.md`, *Commands*.
+This document defines the HTTP contract of `depend config-server`: the JSON API under `/api` between `depend-frontend` and the backend, from [*Conventions*](#conventions-shared-by-every-endpoint) to [*Future mutations*](#future-mutations-how-writes-will-work), and the routes outside `/api` that serve the frontend ([*Routes outside `/api`*](#routes-outside-api-serving-the-frontend)). The server's process behaviour (address, port, readiness line, signals, exit codes, frontend lookup) is specified in `docs/doc.design.md`, *Commands*.
 
 | Endpoint | Status |
 |---|---|
@@ -82,7 +82,7 @@ Queries have no side effects and always read the current state from disk. `HEAD`
 
 ## The generated TypeScript types
 
-The TypeScript types of every response are generated from the Rust types that serialise it, so they can't drift from the JSON. The sources are the `Api`-prefixed response types in `src/api/` and, for `GET /api/config`, `config::DependConfig`, which is `depend.json`'s own format. `cargo test` writes one file per type into [`depend-frontend/src/types/api/generated/`](../depend-frontend/src/types/api/generated/). Never edit those files: change the Rust type and run `cargo test`. How the generation is set up is described in [`architecture.md`, *The frontend's TypeScript types*](architecture.md#the-frontends-typescript-types).
+The TypeScript types of every response are generated from the Rust types that serialise it, so they can't drift from the JSON. The sources are the `Api`-prefixed response types in `src/api/` and, for `GET /api/config`, `config::DependConfig`, which is `depend.json`'s own format. `cargo test` writes one file per type into [`depend-frontend/src/types/api/generated/`](../depend-frontend/src/types/api/generated/). Never edit those files: change the Rust type and run `cargo test`. How the generation is set up is described in [`doc.architecture.md`, *The frontend's TypeScript types*](doc.architecture.md#the-frontends-typescript-types).
 
 Each endpoint's response type is the one named in [*Endpoints*](#the-endpoints-at-a-glance): `ProjectList`, `AnalysisResult` and `ConfigResult`. Error bodies are `ApiError`. The other generated types are the parts of these. The types use this document's names, with these differences in how they are put together:
 
@@ -145,7 +145,7 @@ The tree contains what `depend` analyses, not the whole disk:
 
 Empty folders, folders with only non-source files, non-source files, `--exclude`d entries and the contents of nested projects are not nodes.
 
-**Folder namespaces.** `FolderNode.namespace` is presentation metadata, so the tree can show how `folders` declarations classify folders. It is the namespace the `folders` declarations give the folder's own path, or `null` when none matches. How a folder is matched is specified in [`design.md`, *Directory Memberships*](design.md#directory-memberships): the same globs and the same last-match-wins order as for a file's folder namespace, so `src/ui/**` labels the folders below `src/ui` but not `src/ui` itself.
+**Folder namespaces.** `FolderNode.namespace` is presentation metadata, so the tree can show how `folders` declarations classify folders. It is the namespace the `folders` declarations give the folder's own path, or `null` when none matches. How a folder is matched is specified in [`doc.design.md`, *Directory Memberships*](doc.design.md#directory-memberships): the same globs and the same last-match-wins order as for a file's folder namespace, so `src/ui/**` labels the folders below `src/ui` but not `src/ui` itself.
 
 - **The root `"."`** always has `namespace: null`.
 - **Project nodes** have no `namespace`: they belong to another project's configuration.
@@ -166,10 +166,10 @@ A file node's `namespaces` is `null` when the file belongs to no namespace. Othe
 - Resolved imports point to files within the analysed project.
 - Unresolved imports remain edges, with `targetId: null`.
 - Imports classified as out of scope (outside the root, or into a nested project) are not edges. They are reported separately as scope warnings.
-- Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`docs/design.md`, *Exclusions*).
-- Self-imports, which resolve to the importing file itself, are not recorded either (`docs/design.md`, *Analysed Imports*).
+- Package (bare) imports, `require()` calls, imports of non-source files and imports of `--exclude`d files (resolved, or pointing lexically into an excluded path) are not recorded, so they are neither edges nor warnings (`docs/doc.design.md`, *Exclusions*).
+- Self-imports, which resolve to the importing file itself, are not recorded either (`docs/doc.design.md`, *Analysed Imports*).
 - Two imports of the same file are two edges. The frontend may merge them into one connector, and may lift a connector's ends to the nearest visible ancestor when a folder is collapsed.
-- Every edge carries the rules' verdict on its import: it is allowed exactly when no violation references it ([`design.md`, *Rule Evaluation*](design.md#rule-evaluation)). An unresolved edge always has a violation, because its target has no namespace.
+- Every edge carries the rules' verdict on its import: it is allowed exactly when no violation references it ([`doc.design.md`, *Rule Evaluation*](doc.design.md#rule-evaluation)). An unresolved edge always has a violation, because its target has no namespace.
 
 Edges are ordered by source node (in node order), then by position.
 
@@ -177,7 +177,7 @@ Edges and scope warnings say where their import is written. `sourceId` is the fi
 
 #### Allowed pairs
 
-`allowedPairs` is what the project's `rules` permit, expanded from their grouped form into pairs: `{ "source": "ui", "target": "domain" }` means namespace `ui` may import namespace `domain`. The expansion is defined in [`design.md`, *Rule Evaluation*](design.md#rule-evaluation), and `violations` are evaluated with the same pairs. The frontend uses the pairs as they are; it never expands `rules` itself.
+`allowedPairs` is what the project's `rules` permit, expanded from their grouped form into pairs: `{ "source": "ui", "target": "domain" }` means namespace `ui` may import namespace `domain`. The expansion is defined in [`doc.design.md`, *Rule Evaluation*](doc.design.md#rule-evaluation), and `violations` are evaluated with the same pairs. The frontend uses the pairs as they are; it never expands `rules` itself.
 
 - **The complete configured set.** It includes pairs that no import uses, a namespace's pair with itself (`ui → ui`), and pairs naming a namespace that no file node has, such as a misspelt name in a rule. Such a pair allows no import, because no file matches it.
 - **Only pairs.** A rule with an empty `namespaces` or `allowImports` contributes nothing, and there is no separate list of namespaces.
@@ -192,7 +192,7 @@ A namespace's members on each side of a pair are the file nodes whose `namespace
 - Every `parentId` (other than the root's `null`) names a folder node.
 - Every `sourceId` names a file node.
 - A resolved edge's `targetId` names a file node; an unresolved edge's is `null`.
-- An edge's `targetId` is never its own `sourceId`. An import of the importing file itself isn't recorded (`docs/design.md`, *Analysed Imports*).
+- An edge's `targetId` is never its own `sourceId`. An import of the importing file itself isn't recorded (`docs/doc.design.md`, *Analysed Imports*).
 - A `nested-project` scope warning's `targetId` names a project node. Its target is the outermost nested project containing the import's target: when the root imports from `packages/a/inner`, the target is `packages/a`, the node visible in the root's tree.
 - An `outside-root` scope warning's `targetId` is `null`.
 - Every `edgeId` names an edge in the same response. One edge can have both a violation and a specifier warning.
@@ -338,12 +338,14 @@ The response contains the project's `depend.json` exactly as the backend parses 
 
 What "as the backend parses it" means **today** (the current behaviour of `config::load_depend_config`; it describes the implementation, not a guarantee, and [*Future mutations*](#future-mutations-how-writes-will-work) lists what is still open):
 
-- **Order is kept.** `folders`, `files` and `rules` keep the order of the file. Order is part of the configuration's meaning: when a path matches declarations in one collection, the last matching declaration wins (`docs/design.md`, *Pattern Ownership*).
+- **Order is kept.** `folders`, `files` and `rules` keep the order of the file. Order is part of the configuration's meaning: when a path matches declarations in one collection, the last matching declaration wins (`docs/doc.design.md`, *Pattern Ownership*).
 - **Absent collections are sent as `[]`.** The response always contains `folders`, `files` and `rules`.
 - **It is not the file's text.** Formatting, whitespace and key order are not preserved.
 - **Unknown keys are dropped.** A key `DependConfig` doesn't define (a typo such as `"rule"`, or a future property) is neither returned nor reported.
 - **Glob patterns are not validated.** An invalid pattern is returned with `status: "ok"`. Patterns are compiled only during analysis, so `GET /api/analysis` for the same project returns `failed`.
 - **`failed`** covers a file that isn't valid JSON, lacks a required field (`patterns`, `allowImports`), has an unknown `specifierPolicy`, or can't be read (permissions, not UTF-8, removed after discovery). A project is only discovered while its `depend.json` exists, so a request for a project whose file is gone is normally a `404`.
+
+**Planned (`dp-c2mg5-b`).** Both endpoints will apply the checks in [`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity). An unknown key, a top-level value that isn't an object, or an invalid glob pattern will then make a project `failed` in `GET /api/config` as well as in `GET /api/analysis`, replacing the "unknown keys are dropped" and "glob patterns are not validated" behaviour above. How a failure's details and a configuration's warnings appear in responses isn't specified yet: it is part of the API's outcome semantics (roadmap `dp-c2mg5-c`).
 
 ## Future mutations: how writes will work
 
@@ -354,12 +356,12 @@ Mutations, such as deleting a namespace or rule or rewiring a dependency, aren't
   - The frontend doesn't compute the result itself. It doesn't send a rewritten `depend.json`, and it doesn't fetch extra data to work the change out.
   - The backend validates the request against the current state on disk, applies the change through its domain functions, and writes the files.
   - The frontend may show pending edits before they are sent and check the input's shape as the user types (for example, a required field is empty). Anything that depends on depend's semantics, such as whether a glob is valid, which files it matches, or what a change does to violations, comes from the backend. Frontend checks are a convenience; the backend's validation (`422`) is the one that counts.
-- **Ordinary REST semantics:**
+- **`GET` never changes anything.**
+- **Routes:** how they are organised is open (see [*Open questions*](#open-questions)). If they are resources, they keep ordinary REST semantics:
   - `DELETE` removes a resource.
   - `PUT` replaces one, and `PATCH` changes part of one.
   - `POST` creates a resource, or performs an operation that isn't a change to a single resource (a rewire, for example).
-  - `GET` never changes anything.
-- **Project scoping is unchanged.** The target project is still the `project` query parameter. Request bodies are JSON (`Content-Type: application/json`). A file in a request is a path relative to that project, and the backend rejects any path the project doesn't own.
+- **Project scoping is unchanged.** The target project is still the `project` query parameter. Request bodies are JSON (`Content-Type: application/json`). How a request names a file, by its path relative to that project or by its node id, is open (see [*Open questions*](#open-questions)). Either way, the backend rejects a file the project doesn't own.
 - **Responses:**
   - Success is `204 No Content`, or `200` with a small JSON result when the operation has one to report.
   - Mutations don't return query data. The frontend re-runs the queries it displays.
@@ -383,7 +385,7 @@ The frontend is planned to edit a project's configuration in two views, both bui
 
 A form that saves several changes at once is planned as a batch of the same operations, applied together. The batch is not specified yet.
 
-**Planned: operations act on meaning, never on positions** (`dp-r8m85`). An operation names what the configuration *means*: a classification, the precedence between classifications, an allowed pair, or the specifier policy. It never names a declaration or a rule, or a position in `folders`, `files` or `rules`, and there is no escape hatch to such operations. The same operations serve the form and the tree. What each one does is specified in [`design.md`, *Editing the configuration*](design.md#editing-the-configuration).
+**Planned: operations act on meaning, never on positions** (`dp-r8m85`). An operation names what the configuration *means*: a classification, the precedence between classifications, an allowed pair, or the specifier policy. It never names a declaration or a rule, or a position in `folders`, `files` or `rules`, and there is no escape hatch to such operations. The same operations serve the form and the tree. What each one does is specified in [`doc.design.md`, *Editing the configuration*](doc.design.md#editing-the-configuration).
 
 Why there is no escape hatch:
 
@@ -396,11 +398,13 @@ Also rejected: a structural API for the form beside an intent API for the tree, 
 
 ### Open questions
 
-Each of these must be decided before the operations that depend on it are implemented. Answers that concern configuration semantics go into `docs/design.md`. They are being worked out in [`config-server-mutation-design.md`](config-server-mutation-design.md), a working document that isn't part of this contract, so they stay open here until its decisions move into this document.
+Each of these must be decided before the operations that depend on it are implemented. Answers that concern configuration semantics go into `docs/doc.design.md`. They are open decisions in the tickets of [roadmap feature `dp-ypuyg`](roadmap.md#2-configuration-editing-api-dp-ypuyg), with the options and the proposals made so far, none of which is part of this contract. They stay open here until a decision is specified in this document.
 
-- **Which file paths a request may name.** "Any path the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file. This is part of validation (`dp-u8eqp`).
-- **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys (see [`GET /api/config`](#get-apiconfig-a-projects-configuration-as-parsed)) and reformat the file. The options are compared in the mutation design, under how operations are written into the file (`dp-e9ryt`).
-- **The shape of requests and responses**: routes, request bodies, status codes, how "nothing changed" is reported, and batches (`dp-jc2vb`).
+- **Which files a request may name.** "A file the project doesn't own" (above) is not yet precise. Today `project::owns_path` checks only the project root and nested projects. It doesn't consider `--exclude` names, or whether the file is a source file. This is part of validation (`dp-u8eqp`).
+- **Unknown keys and formatting.** Writing through `DependConfig` would drop unknown keys (see [`GET /api/config`](#get-apiconfig-a-projects-configuration-as-parsed)) and reformat the file. The options are compared in the roadmap ticket that decides how operations are written into the file (`dp-e9ryt`, in [`dp-ypuyg-c`](roadmap.md#2c-safe-writing-dp-ypuyg-c)).
+- **The shape of requests and responses**: routes, request bodies, status codes, how "nothing changed" is reported, and batches (`dp-jc2vb`, in [`dp-ypuyg-e`](roadmap.md#2e-the-operation-request-model-dp-ypuyg-e)). Two parts of it bear on the conventions above:
+  - **How a request names a file:** by its path relative to the project, or by the node id `GET /api/analysis` returned. The conventions above say that requests use the ids and names the queries returned, while the `api_router` doc comment says that clients never send filesystem paths.
+  - **The routing style:** resources per kind of meaning (for example classifications, pairs and namespaces), using the methods above, or one operations endpoint that takes a tagged operation or a list of them.
 
 Building the operations is roadmap feature `dp-ypuyg`. None of them is part of the contract until it is specified here.
 
@@ -421,7 +425,7 @@ Building the operations is roadmap feature `dp-ypuyg`. None of them is part of t
 
 ### Without a frontend
 
-When no built frontend was found at startup (`docs/design.md`, *Commands › config-server*), `GET` and `HEAD` get `503` with a plain-text explanation. Other methods get `405` with `Allow: GET,HEAD`.
+When no built frontend was found at startup (`docs/doc.design.md`, *Commands › config-server*), `GET` and `HEAD` get `503` with a plain-text explanation. Other methods get `405` with `Allow: GET,HEAD`.
 
 ### Summary
 

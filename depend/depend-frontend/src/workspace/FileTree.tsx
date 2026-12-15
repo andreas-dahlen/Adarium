@@ -28,7 +28,7 @@ Prototype of a responsive top-down tree ("model C").
 - The dependency connectors are a separate layer
   (imports/DependencyLayer.tsx) over the same coordinates. They find each box
   by its `data-node-id`.
-- Folders collapse (docs/architecture.md, *Collapsing folders*). The collapsed
+- Folders collapse (docs/doc.architecture.md, *Collapsing folders*). The collapsed
   ids live in the project workspace store. A collapsed folder's subtree isn't
   rendered; imports to and from it are lifted to the folder
   (`visibleRepresentatives`, `dependencyConnectors`), and the folder shows

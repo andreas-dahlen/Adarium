@@ -38,10 +38,10 @@ An id is the ticket's identity, independent of its position, label and wording.
 Rules:
 
 - **No Done status.** A ticket that is done leaves the roadmap (see [*Completing a ticket*](#completing-a-ticket)).
-- **Dependencies don't set a status on their own.** A dependency on another ticket is written under *Depends on*. It changes the status only when it really stops the work: an unresolved prerequisite decision makes the ticket Needs decisions, and a prerequisite that has to exist first makes it Blocked.
+- **Dependencies don't set a status on their own.** A dependency on another ticket is written under *Depends on*, or under *Needs* when that ticket is in another roadmap. It changes the status only when it really stops the work: an unresolved prerequisite decision makes the ticket Needs decisions, and a prerequisite that has to exist first makes it Blocked.
 - **A feature's status** is the status of its first remaining step, in order.
 - **Ready is never permission to implement.** Planning a decision isn't approving it, and a Ready ticket is investigated and planned, then implemented only once the plan is approved.
-- **One place for each status.** A step's status and dependencies are written only in its feature's table, so they can't drift apart.
+- **One place for each status.** A step's status and its *Depends on* are written only in its feature's table, so they can't drift apart. *Needs*, which names work in another roadmap, is written in the step's entry.
 
 ## The format
 The top of the roadmap states the project's id prefix, or links to where it is stated. Each feature section has:
@@ -67,9 +67,10 @@ Users can export a report as CSV or PDF, so they can share results outside the a
 - **Open decisions:** which PDF library; whether charts are rendered as images.
 ```
 
-A step entry can have:
+A step entry can have, in this order:
 
 - **Outcome:** the purpose and the desired result.
+- **Needs:** work in another roadmap that this ticket waits for, by id (see [*Several roadmaps*](#several-roadmaps)).
 - **References:** links to the sections that define the behaviour, the design or the decisions.
 - **Open decisions** or **To investigate:** what its planning has to settle or find out.
 - **Needed by:** work in another roadmap that waits for this ticket, by id.
@@ -113,7 +114,7 @@ If nothing deserves documenting, remove the ticket and clean up its references. 
 ## References and dependencies
 - **Use ids.** *Depends on*, *Needs*, *Needed by*, Planned notes and other documents refer to a ticket by its id, not its label. A link to a ticket's heading is optional. Its anchor follows the heading text, so check it whenever the label or title changes.
 - **Follow every change.** Whenever a ticket is completed, split, merged, moved or dropped, search for its id and its derived ids, and update the references as [*Keep it true*](../SKILL.md#keep-it-true) describes.
-- **Never leave a dangling dependency.** A *Depends on* names only tickets still in a roadmap.
+- **Never leave a dangling dependency.** A *Depends on* or *Needs* names only tickets still in a roadmap.
 
 ## Several roadmaps
 A project can keep more than one roadmap, for example one for the whole project and one for a frontend that is worked on separately. They share one id namespace and these conventions.

@@ -1,4 +1,4 @@
-//! `lint` from a directory inside a project (`docs/design.md`, *lint*): the
+//! `lint` from a directory inside a project (`docs/doc.design.md`, *lint*): the
 //! project that owns the directory is analysed whole, with its own
 //! configuration, and only findings in files at or below the directory are
 //! reported.

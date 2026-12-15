@@ -24,7 +24,7 @@ impl Backend {
         };
 
         // A document opened through a symlink is analysed as its real file,
-        // like the CLI, whose walk skips symlinks (`docs/design.md`, *Commands
+        // like the CLI, whose walk skips symlinks (`docs/doc.design.md`, *Commands
         // › lsp*). Diagnostics still go to `uri`, the document the editor
         // opened. A path that can't be resolved (e.g. no longer on disk) is
         // used as it is.

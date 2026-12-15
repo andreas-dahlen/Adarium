@@ -7,7 +7,7 @@ use crate::dependencies::{
 
 /// Ordered: `edges` and `out_of_scope` by source path, then by position in
 /// the source file; `nodes` by path, followed by any targets the walk missed.
-/// The CLI's output order depends on this (`docs/design.md`, *Diagnostics
+/// The CLI's output order depends on this (`docs/doc.design.md`, *Diagnostics
 /// Output*).
 #[derive(Debug)]
 pub struct DependencyGraph {

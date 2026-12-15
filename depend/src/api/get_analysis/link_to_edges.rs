@@ -81,7 +81,7 @@ pub(super) fn link_to_edges<'t, T, D>(
     linked.into_iter().map(|(_, dto)| dto).collect()
 }
 
-/// `docs/config-server-api.md`'s `SpecifierForm`.
+/// `docs/doc.config-server-api.md`'s `SpecifierForm`.
 pub(super) fn api_specifier_form(form: SpecifierForm) -> ApiSpecifierForm {
     match form {
         SpecifierForm::Exact => ApiSpecifierForm::Exact,

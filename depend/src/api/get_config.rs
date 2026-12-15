@@ -10,7 +10,7 @@ use crate::api::api_returns::{ApiFailure, ApiProjectFailure, internal_error};
 use crate::api::project_query::{ApiProjectQuery, find_requested_project, project_id_from};
 use crate::config::{DependConfig, load_depend_config};
 
-// Response types: `docs/config-server-api.md`, *The generated TypeScript types* (`ConfigResult`).
+// Response types: `docs/doc.config-server-api.md`, *The generated TypeScript types* (`ConfigResult`).
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "ConfigResult"))]

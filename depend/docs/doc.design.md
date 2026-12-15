@@ -1,6 +1,6 @@
 # depend: design specification
 
-This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/config-server-api.md`. How the code is organised is in `docs/architecture.md`.
+This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/doc.config-server-api.md`. How the code is organised is in `docs/doc.architecture.md`.
 
 Behaviour that has been agreed but isn't built yet is marked **Planned**, and names by id the [roadmap](roadmap.md) ticket that delivers it. Everything else describes what `depend` does today.
 
@@ -85,7 +85,7 @@ have three levels:
 | 2 | `shared` | `src/shared/**` |
 | 3 (highest) | `ui` | `src/shared/widgets/**`, `lib/**` |
 
-What the levels leave out carries no meaning: how patterns are grouped into declarations, dead copies of patterns, the order of patterns inside a declaration, and declarations without patterns. So an empty declaration doesn't make a namespace exist anywhere; a namespace is visible only through its classifications or the allowed pairs that name it. Levels are the unit that editing the configuration works with (see *Editing the configuration*).
+What the levels leave out carries no meaning: how patterns are grouped into declarations, dead copies of patterns, the order of patterns inside a declaration, and declarations without patterns. So an empty declaration doesn't make a namespace exist anywhere; a namespace is visible only through its classifications or the allowed pairs that name it. The planned check of rule names is about names, not classifications: there, an empty declaration still counts as declaring its name (see *Configuration Validity*). Levels are the unit that editing the configuration works with (see *Editing the configuration*).
 
 ### Pattern Matching
 
@@ -110,7 +110,7 @@ Patterns are compiled with `globset`'s `Glob::new`, so every option is at its de
 
 - `*` crosses `/`, because `literal_separator` is off. `src/*` and `src/**` therefore match exactly the same paths.
 - `X/**` never matches `X` itself.
-- A trailing `/` in a pattern has no directory meaning: it is a literal character. Paths are never matched with a trailing separator, so such a pattern matches nothing.
+- A trailing `/` in a pattern has no directory meaning: it is a literal character. Paths are never matched with a trailing separator, so such a pattern matches nothing. The one exception is the pattern `**/` on its own: `globset` reads a leading `**/` as `**`, so `**/` matches every path, exactly like `**`.
 - `src{,/**}` does not match `src`: with `empty_alternates` off, the empty alternative is dropped.
 - Matching is case-sensitive on every platform.
 - `\` is a separator in patterns on Windows and an escape on Unix. Paths are normalised to `/` on Windows only.
@@ -131,7 +131,7 @@ A membership has one file slot and one folder slot, and the same namespace can f
 
 ### Directory Memberships
 
-A directory can have a folder namespace. It is **presentation data only**: it is shown on the folder nodes of `GET /api/analysis` ([`config-server-api.md`, *`GET /api/analysis`*](config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), and nothing else uses it. The CLI and the LSP don't present directories.
+A directory can have a folder namespace. It is **presentation data only**: it is shown on the folder nodes of `GET /api/analysis` ([`doc.config-server-api.md`, *`GET /api/analysis`*](doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), and nothing else uses it. The CLI and the LSP don't present directories.
 
 - A directory is matched by its own project-relative path, against the `folders` declarations only, with the same globs and the same last-match-wins order as a file's folder namespace. There is no separate matching policy for directories.
   - `src/ui/**` matches the directories below `src/ui`, not `src/ui` itself (see *Glob Syntax*).
@@ -152,13 +152,13 @@ Unclassified files and dependencies are not implicitly allowed. Dependencies inv
 
 A rule, `{ "namespaces": [...], "allowImports": [...] }`, lets the namespaces in `namespaces` import the namespaces in `allowImports`. Each analysed import is evaluated with the memberships of the importing file and of its target. A file's file membership and folder membership both take part.
 
-Together, the rules define a set of **allowed pairs**: a pair (source, target) means namespace `source` may import namespace `target`. Each rule contributes every name in its `namespaces` paired with every name in its `allowImports`. So `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` defines four pairs: `ui → shared`, `ui → db`, `api → shared` and `api → db`. The order of rules, duplicates and how pairs are grouped into rules make no difference. A rule with an empty `namespaces` or `allowImports` defines no pair. `config-server` shows a project's allowed pairs in `GET /api/analysis` ([`config-server-api.md`, *Allowed pairs*](config-server-api.md#allowed-pairs)).
+Together, the rules define a set of **allowed pairs**: a pair (source, target) means namespace `source` may import namespace `target`. Each rule contributes every name in its `namespaces` paired with every name in its `allowImports`. So `{ "namespaces": ["ui", "api"], "allowImports": ["shared", "db"] }` defines four pairs: `ui → shared`, `ui → db`, `api → shared` and `api → db`. The order of rules, duplicates and how pairs are grouped into rules make no difference. A rule with an empty `namespaces` or `allowImports` defines no pair. `config-server` shows a project's allowed pairs in `GET /api/analysis` ([`doc.config-server-api.md`, *Allowed pairs*](doc.config-server-api.md#allowed-pairs)).
 
 Because order, duplicates and grouping carry no meaning, a rule has no identity of its own: the allowed pair is the unit of what the configuration permits. Anything that reports which relationships permit an import, or what changing them would affect, names allowed pairs and the slot each side's namespace came from, never rules (`dp-3mdq3`).
 
 - An import is allowed when any namespace of the source and any namespace of the dependency form an allowed pair.
 - Imports within the same namespace are **not** allowed implicitly. A namespace that may import itself needs a rule that says so.
-- Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines still forms allowed pairs, but it matches no file, so they allow nothing: a misspelt name shows up as violations, never as an allowed import.
+- Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines still forms allowed pairs, but it matches no file, so they allow nothing: a misspelt name shows up as violations, never as an allowed import. **Planned (`dp-c2mg5-b`):** such a name also produces a configuration warning; what the rule allows doesn't change (see *Configuration Validity*).
 - An unclassified source or dependency is always a violation, whatever the rules say. An unresolved import has no target to classify, so it is an undefined dependency (see *Unresolved imports*).
 
 Every analysed import gets a verdict: it is either allowed or it is one violation, of exactly one kind. So an import without a violation is allowed. The first matching kind applies:
@@ -172,7 +172,7 @@ Every analysed import gets a verdict: it is either allowed or it is one violatio
 
 ## Analysed Imports
 
-Only imports between supported source files are analysed: JavaScript and TypeScript, including JSX and TSX (`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`). Other files are not part of the dependency graph, and imports that resolve to them, such as stylesheets, JSON or images, are ignored rather than reported as violations.
+Only imports between supported source files are analysed: JavaScript and TypeScript, including JSX and TSX (`.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`). Other files are not part of the dependency graph, and imports that resolve to them, such as stylesheets, JSON, images or the component files of Vue, Svelte and Astro, are ignored rather than reported as violations.
 
 A project's source files are found by walking its directory. The walk does not follow symlinks: a symlinked file or directory is not part of the project's files, even when its target is inside the project. The target is analysed under its real path, so a file reachable through a symlink is analysed once. Imports through a symlink are still resolved to their real target (see *Scope Diagnostics*).
 
@@ -182,7 +182,9 @@ An import that resolves to the importing file itself, a self-import, is not anal
 - `.` and `./index` in `src/lib/index.ts`;
 - `./alias.ts` in `src/main.ts`, when `src/alias.ts` is a symlink to `src/main.ts`.
 
-Only static `import` and `export … from` statements are recognised; CommonJS `require()` calls are not.
+Three forms of statement are analysed: `import` declarations, side-effect imports such as `import './setup'` included; `export … from`; and `export * from`. Type-only forms (`import type …`, `export type … from`) are analysed like the others, so a type-only import is an edge and is checked against the rules. No other form is recognised: dynamic `import()` expressions, CommonJS `require()` calls and TypeScript's `import x = require('…')` are never edges, and produce no violation or warning.
+
+A file with syntax errors is still analysed, from what the parser produced despite them: the import statements it recovered are analysed as usual, which may be all, some or none of the file's imports. The errors themselves are neither reported nor logged. How syntax errors should be handled is under investigation (`dp-8qgpe`).
 
 Only relative specifiers (those starting with `.`) are analysed. Package (bare) imports are ignored: they are not edges, and they produce no violation or warning.
 
@@ -215,7 +217,7 @@ A relative import that cannot be resolved to any file stays in the dependency gr
 
 An unresolved import is not reported as a violation in three cases:
 
-- Its specifier has a known non-source extension, such as a stylesheet, data file, image, font or media file. Query strings and fragments are ignored when the extension is read. Such an import is ignored.
+- Its specifier has a known non-source extension: a stylesheet, a data or text file, an image, a font, a media file, `.html`, `.wasm`, or a Vue, Svelte or Astro component (`.vue`, `.svelte`, `.astro`). Query strings and fragments are ignored when the extension is read. Such an import is ignored.
 - Its specifier, taken lexically from the importing file's directory, points outside the project root or into a nested project. Such an import gets a scope warning instead (see *Scope Diagnostics*).
 - Its specifier, taken lexically, points into an excluded path. Such an import is ignored (see *Exclusions*).
 
@@ -317,6 +319,51 @@ An invalid value, such as `"strict"`, is a configuration error like any other: t
 
 When `depend` writes a configuration (`depend init`), `specifierPolicy` is omitted if it is `any`.
 
+## Configuration Validity
+
+**Planned (`dp-c2mg5-b`).** Every entry point checks a project's `depend.json` in the same way before it analyses the project, so the CLI, the language server and the API agree on whether a configuration is valid. Today they don't (see *Commands*, *Configuration errors*). A problem with the configuration is one of two kinds:
+
+- **A configuration failure:** the configuration can't be used. The project isn't analysed as though it were valid, and no part of the configuration is used on its own.
+- **A configuration warning:** the configuration is understood and is used exactly as written. Analysis continues, and the warning is reported alongside its results.
+
+How failures and warnings are represented, and how each interface presents them, isn't specified yet. They are decided with the shared outcome model of roadmap feature `dp-c2mg5`.
+
+Every check here depends on the configuration alone, never on the project's files, so it gives the same answer for a whole project and for a single document.
+
+**Failures.**
+
+- `depend.json` can't be read, isn't valid UTF-8, or starts with a UTF-8 byte-order mark.
+- It isn't valid JSON, comments and trailing commas included.
+- Its top-level value isn't a JSON object.
+- A key that the format doesn't define, at the top level or inside a declaration or a rule. There are no exceptions; `"$schema"` is rejected too.
+- A required field is missing (`namespace` and `patterns` in a declaration, `namespaces` and `allowImports` in a rule), a value has the wrong type, or a key appears twice in the same object.
+- An unknown `specifierPolicy` (see *Specifier Policy*).
+- A pattern that isn't valid glob syntax (see *Glob Syntax*). Every invalid pattern is reported, each with its collection (`folders` or `files`), its declaration's namespace, and the pattern.
+
+**Warnings.** None of them changes what the configuration means.
+
+- **An empty namespace name** (`""`), in a declaration or in a rule. It stays an ordinary namespace.
+- **A rule that names a namespace no declaration has,** in `namespaces` or `allowImports`. A declaration in either collection counts, with or without patterns. The rule still allows nothing for that name (see *Rule Evaluation*).
+- **A dead copy:** a pattern whose exact text appears again in a later declaration of the same collection. The later declaration always wins for the paths both match, so the earlier copy never decides any path (see *Pattern Ownership* and *Levels*). Patterns are compared as text: `src/*` and `src/**` aren't copies of each other.
+- **A pattern that can never match** the paths `depend` supplies, which are project-relative, with `/` separators, never empty, and with no leading `/` or `./`, no trailing `/`, and no `.`, `..` or empty component. These forms are recognised, when they don't occur inside an alternative (`{…}`), a character class (`[…]`) or an escape:
+  - a leading `/`, as in `/src/**`;
+  - a `.`, `..` or empty component, as in `./src/**`, `src/../lib/**` or `src//a.ts`;
+  - a trailing `/`, as in `src/` or `src/**/`, but not `**/`, which matches every path (see *Glob Syntax*);
+  - the empty pattern, `""`.
+
+  Other patterns that can never match aren't detected. The recognised forms follow today's glob behaviour, which may change ([`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns)).
+
+**Not reported.** These are valid and carry their ordinary meaning:
+
+- a valid pattern that matches no file in the project today. Whether it matches depends on the project's files, which change;
+- a declaration with no patterns. It classifies nothing (see *Levels*), but counts as declaring its namespace for the rule check above;
+- a namespace that appears in several declarations. That is how precedence is expressed (see *Pattern Ownership*);
+- a pattern repeated within one declaration, and repeated rules or allowed pairs, which carry no meaning (see *Pattern Ownership* and *Rule Evaluation*).
+
+Names are compared exactly as written. Whitespace isn't trimmed, so `" ui"` and `"ui"` are two names, and a name made only of spaces isn't empty.
+
+**In the language server,** a project whose configuration fails isn't analysed, while the server keeps running and serves the other projects. The failure is reported in its output channel, naming the project and the problem.
+
 ## Diagnostics Output
 
 The CLI prints rule violations first, then scope warnings, then specifier warnings. Within each group, diagnostics are ordered by project (projects in path order), then by source file path, then by position in the file, so the output is the same on every run. Each one is a `⚠ depends(<code>): …` block naming the file and position, with an excerpt of the source around the import. `<code>` is the violation kind (see *Rule Evaluation*), or `scope` or `specifier` for a warning.
@@ -333,7 +380,7 @@ In the LSP all diagnostics have warning severity. Scope and specifier warnings c
 
 ### Terms on each surface
 
-`design.md`, the CLI, the LSP, the API and the frontend share one vocabulary, and changing a term is one decision covering every surface it appears on ([`CLAUDE.md`, *One vocabulary across surfaces*](../CLAUDE.md#working-rules)). Each surface words its messages for its own medium. Today the terms for imports and for what the rules allow are:
+`doc.design.md`, the CLI, the LSP, the API and the frontend share one vocabulary, and changing a term is one decision covering every surface it appears on ([`CLAUDE.md`, *One vocabulary across surfaces*](../CLAUDE.md#working-rules)). Each surface words its messages for its own medium. Today the terms for imports and for what the rules allow are:
 
 | What it describes | This document | CLI | LSP | API | Frontend |
 |---|---|---|---|---|---|
@@ -387,9 +434,9 @@ Initialisation adds no namespace or rule semantics; the generated file is an ord
 
 **Planned.** `config-server` will change a project's `depend.json` through operations on the configuration's meaning. This section specifies what each operation does to the configuration.
 
-- **How operations are requested over HTTP** is the API contract's ([`config-server-api.md`, *Why operations, not whole files*](config-server-api.md#why-operations-not-whole-files), `dp-r8m85`).
+- **How operations are requested over HTTP** is the API contract's ([`doc.config-server-api.md`, *Why operations, not whole files*](doc.config-server-api.md#why-operations-not-whole-files), `dp-r8m85`).
 - **Building them** is roadmap feature `dp-ypuyg`: the allowed-pair operations in `dp-ypuyg-f`, the classification and namespace operations in `dp-ypuyg-g`. Which of them the first version includes, and in what order, is decided in `dp-ypuyg-a`.
-- **Still open** ([working document](config-server-mutation-design.md)): how an operation's result is laid out in the file (`dp-e9ryt`), what is refused as invalid (`dp-u8eqp`), and the shape of requests and responses (`dp-jc2vb`).
+- **Still open,** each decided in a ticket of [roadmap feature `dp-ypuyg`](roadmap.md#2-configuration-editing-api-dp-ypuyg): how an operation's result is laid out in the file (`dp-e9ryt`, in `dp-ypuyg-c`), what is refused as invalid (`dp-u8eqp`, in `dp-ypuyg-d`), and the shape of requests and responses (`dp-jc2vb`, in `dp-ypuyg-e`).
 
 None of this changes the format of `depend.json` or its semantics. There are no ids in the file and no list of namespaces.
 
@@ -452,7 +499,7 @@ Rules that complete the table:
 
 - **Anchors are resolved after the placed pattern has been taken out.** Taking a pattern out can merge two levels. In `[ui{a}, core{P}, ui{b}]`, removing `P` leaves one level `ui{a, b}`, so "above the level containing `a`" means above that merged level. That is the only consistent reading, because `a` and `b` mean the same once nothing separates them.
 - **An anchor equal to the placed pattern is refused.**
-- **A directory's two patterns are placed as one unit,** following the rules for `D/**`, the pattern that classifies its files. Otherwise the folder and its files could end up at different levels. What Classify does when `D` and `D/**` *already* disagree, in namespace or level, is still open ([working document, *Directory patterns that already disagree*](config-server-mutation-design.md#d3s-open-detail-directory-patterns-that-already-disagree)).
+- **A directory's two patterns are placed as one unit,** following the rules for `D/**`, the pattern that classifies its files. Otherwise the folder and its files could end up at different levels. What Classify does when `D` and `D/**` *already* disagree, in namespace or level, is still open, and decided in [`dp-ypuyg-g`](roadmap.md#2g-classification-and-namespace-operations-dp-ypuyg-g).
 - **Classifying an existing pattern moves it.** It never adds a second, dead copy. In a file written by `depend init`, classifying `src/a.ts` as `ui` changes the classification `{ "namespace": "src/a.ts", "patterns": ["src/a.ts"] }`.
 
 Why the default for an existing pattern. Suppose a level `ui` holds `{src/**, src/ui/**}`. Recolouring `src/ui/**` to `core` should make the `src/ui` files `core`, so the pattern has to beat `src/**`: it goes directly above its former level-mates. It still loses to every level that was above it, and still beats every level below. When that isn't what's wanted, the caller gives a placement. For example, recolouring `src/**` to `core` "below the level containing `src/ui/**`" keeps `src/ui` in `ui`.
@@ -575,7 +622,7 @@ depend --version | -V                                             the version
 | `lint` | The directory to lint. It is judged by the project that owns it (see *Project Boundaries*), and every project nested below it is linted too; only findings in files at or below it are reported (see *lint*). |
 | `init` | The directory to write `depend.json` in. Projects below it are nested and left out (see *Initialisation*). |
 | `lsp` | The root to discover projects below, as for `lint`. |
-| `config-server`, `config` | Where to start: the server's directory is the nearest directory at or above it that contains a `depend.json`, and the API discovers every project below that. Project ids are relative to the server's directory ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). |
+| `config-server`, `config` | Where to start: the server's directory is the nearest directory at or above it that contains a `depend.json`, and the API discovers every project below that. Project ids are relative to the server's directory ([`doc.config-server-api.md`, *Project ids*](doc.config-server-api.md#project-ids)). |
 
 A file given as the directory is an argument error (`not a directory`). For `lint` this is current behaviour only: whether `lint` will accept a file, to lint just that file, is undecided ([future ideas](future-ideas.md#smaller-ideas)).
 
@@ -609,7 +656,7 @@ Each interface reports a failure where it meets it, so the same problem is class
 | When loading | The project's analysis fails: `Failed to analyze project …` is logged as an error, exit `1` | `Depend configuration error: …` at startup; the project then gets no diagnostics | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
 | During analysis | The same as when loading | `Depend analysis error in <root>: …` after the startup analysis | `GET /api/config` succeeds; `GET /api/analysis` reports `failed` |
 
-Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is roadmap ticket `dp-c2mg5` ([roadmap](roadmap.md#1a-one-classification-of-configuration-states-for-the-cli-the-lsp-and-the-api-dp-c2mg5)).
+Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is part of roadmap feature `dp-c2mg5` ([roadmap](roadmap.md#1-consistent-project-outcomes-across-the-cli-the-lsp-and-the-api-dp-c2mg5)). **Planned (`dp-c2mg5-b`):** an invalid glob pattern becomes a failure detected before analysis, like the others, and every interface applies the same checks (see *Configuration Validity*).
 
 ### `lint`
 
@@ -631,7 +678,7 @@ Writes a starting `depend.json` in its directory: see *Initialisation*, includin
 
 Runs the language server over stdio, for an editor. stdout carries only the JSON-RPC protocol.
 
-- At startup it discovers the projects under its directory and loads each `depend.json` once. That snapshot is the project's configuration until the server restarts: the startup analysis and every later document analysis use it. Discovery and configuration errors are shown to the user as messages, and a project whose configuration can't be loaded isn't analysed.
+- At startup it discovers the projects under its directory and loads each `depend.json` once. That snapshot is the project's configuration until the server restarts: the startup analysis and every later document analysis use it. Discovery and configuration errors are shown to the user as messages, and a project whose configuration can't be loaded isn't analysed. **Planned (`dp-c2mg5-b`):** a configuration failure, an invalid pattern included, is reported in the server's output channel with the project it belongs to (see *Configuration Validity*).
 - It then analyses every project and publishes diagnostics for each file that has any. A project whose analysis fails (for example because a glob pattern in its `depend.json` is invalid; patterns are compiled only during analysis) is shown to the user as an error message, and its files get no diagnostics.
 - When a document is opened or saved, it analyses that document's text as the editor sends it, not the file on disk. A document opened through a symlink is analysed as its real file, the one the CLI analyses (see *Analysed Imports*): its real path decides its project, its namespaces and how its imports resolve, and its diagnostics are published to the document the editor opened. A path that cannot be resolved, for example because the file is no longer on disk, is used as it is. A document belongs to the one project that owns its path (see *Project Boundaries*). An excluded document gets no diagnostics. If a document's analysis fails, it gets no new diagnostics and the failure is only logged: the cause is its project's configuration, which was already reported at startup.
 - Diagnostics are described under *Diagnostics Output*.
@@ -639,9 +686,9 @@ Runs the language server over stdio, for an editor. stdout carries only the JSON
 
 ### `config-server`
 
-Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. Its directory and `--exclude` define which projects the API discovers. The HTTP routes are specified in [`config-server-api.md`](config-server-api.md): `/api` from *Conventions* to *Future mutations*, everything else in [*Routes outside `/api`*](config-server-api.md#routes-outside-api-serving-the-frontend).
+Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it is stopped. It is a long-running process of its own and shares no state with the language server. Its directory and `--exclude` define which projects the API discovers. The HTTP routes are specified in [`doc.config-server-api.md`](doc.config-server-api.md): `/api` from *Conventions* to *Future mutations*, everything else in [*Routes outside `/api`*](doc.config-server-api.md#routes-outside-api-serving-the-frontend).
 
-- **The server's directory:** the directory of the nearest `depend.json` at or above its directory (by default the current directory), so that `config` works from any subdirectory of a project. It is resolved once, at startup. Every project beneath it is listed, not only those under the starting directory, and project ids are relative to it ([`config-server-api.md`, *Project ids*](config-server-api.md#project-ids)). Started inside a nested project, the nested project is the server's directory, and the projects above it aren't listed. An excluded starting directory, such as `dist`, is not an error: the server serves the project above it. Which directory was chosen is logged at info level (`--verbose`).
+- **The server's directory:** the directory of the nearest `depend.json` at or above its directory (by default the current directory), so that `config` works from any subdirectory of a project. It is resolved once, at startup. Every project beneath it is listed, not only those under the starting directory, and project ids are relative to it ([`doc.config-server-api.md`, *Project ids*](doc.config-server-api.md#project-ids)). Started inside a nested project, the nested project is the server's directory, and the projects above it aren't listed. An excluded starting directory, such as `dist`, is not an error: the server serves the project above it. Which directory was chosen is logged at info level (`--verbose`).
 - **Address:** it binds `127.0.0.1` only; this is not configurable.
 - **Port:** `--port` defaults to `0`, which lets the operating system pick a free port, so several instances never collide. An explicit port is bound exactly.
 - **Readiness:** stdout carries exactly one line, `depend config-server listening on http://127.0.0.1:<port>`, with the actual port. It is flushed immediately, so a parent process reading a pipe receives it while the server keeps running. Nothing else is written to stdout.
@@ -656,7 +703,7 @@ Serves the web frontend (`depend-frontend`) and its JSON API over HTTP until it 
   2. `staging/` in the crate directory (`CARGO_MANIFEST_DIR`), the Vite output directory, in debug builds only.
 
   The working directory is never searched. The files themselves are read on each request, so a rebuilt frontend is served without a restart.
-- **No frontend:** the server still starts and serves the API. Frontend requests get `503` with an explanation ([`config-server-api.md`, *Routes outside `/api`*](config-server-api.md#routes-outside-api-serving-the-frontend)). A warning lists the directories checked; it is shown with `--verbose` or `RUST_LOG`.
+- **No frontend:** the server still starts and serves the API. Frontend requests get `503` with an explanation ([`doc.config-server-api.md`, *Routes outside `/api`*](doc.config-server-api.md#routes-outside-api-serving-the-frontend)). A warning lists the directories checked; it is shown with `--verbose` or `RUST_LOG`.
 
 ### `config`
 

@@ -78,7 +78,7 @@ Status:
   stroke-width: 3px;
 }
 
-/* The hit surface (docs/architecture.md, *Pointing at a connector*): an invisible stroke wider than any
+/* The hit surface (docs/doc.architecture.md, *Pointing at a connector*): an invisible stroke wider than any
    line, so a pointer within --hit-width / 2 of a curve picks it out. It
    takes the pointer whatever its paint, and paints nothing. */
 .hits {

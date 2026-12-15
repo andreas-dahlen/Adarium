@@ -1,4 +1,4 @@
-//! The command line (`docs/design.md`, *Commands*), as a user sees it: the
+//! The command line (`docs/doc.design.md`, *Commands*), as a user sees it: the
 //! default command, the directory argument, `--verbose` and `--exclude` on
 //! either side of the command, and argument errors. The parsing rules
 //! themselves are unit-tested in `src/args/parse_args.rs`.
