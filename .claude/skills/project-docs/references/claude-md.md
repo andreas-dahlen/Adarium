@@ -5,7 +5,7 @@ A project's `CLAUDE.md` is the entry point and working agreement for that projec
 It usually contains:
 
 - **a short introduction:** what the project is, what kind of design it aims for, and the essential context that shapes most changes;
-- **a documentation map:** which document owns what, and when to read it;
+- **a documentation map:** which document owns what, and when to read it, including the roadmap's `docs/implementation-specs/` folder once the project has one;
 - **working rules and conventions:** how changes are made here, named rather than numbered so other documents can cite them;
 - **constraints and critical invariants:** what an ordinary change could break without a compiler error or a failing test noticing, each as a short reminder that links to its explanation;
 - **verification:** the exact commands that check a change, and which checks apply to which kind of change;

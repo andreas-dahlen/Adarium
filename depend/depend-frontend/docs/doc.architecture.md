@@ -19,7 +19,7 @@ Related documents:
 
 - namespace membership (`dp-spxg3-a`);
 - the allowed relationships between namespaces, including those no import uses (`dp-spxg3-b`);
-- each project's outcome: complete, partial or failed (`dp-yc58u`);
+- each project's outcome: complete, partial or failed, with what is missing and why, as the API reports it (`dp-yc58u`);
 - editing the configuration (`dp-v5bvm-a`, `dp-v5bvm-b`), in a visual editor (primary) and a form editor (secondary), over the same backend operations. Which editors the first version has is decided in `dp-9skgj`.
 
 Only the configuration is ever edited. Source files and imports are never modified, and editing comes after the read-only workspace, not before it.
@@ -233,7 +233,7 @@ These decisions are agreed for `dp-spxg3`, and not built. How they are drawn is 
 - **The namespace selector lists the names observed in the analysis:** those in file memberships and in the allowed pairs. That union involves no configuration semantics, so the read-only workspace needs no backend list of namespaces. Whether a name is "in use" in the editing operations' sense is a backend judgement, which matters only for editing (`dp-ypuyg-g`). Folder labels aren't selector entries, but they stay available to the display, for example for how a collapsed folder is shown.
 - **Allowed relationships are shown read-only, with their own toggle, including those that no import uses** (`dp-spxg3-b`). The frontend uses `allowedPairs` as they are, and never expands rules itself. The pairs come from the backend for three reasons: a permitted import doesn't say which pair allowed it, and an unused pair leaves no trace, so the analysis can't stand in for them; pairs and memberships from one response describe one version of the file; and the pairs and the verdicts share one definition of what the rules allow ([`doc.architecture.md`, *Rules and violations*](../../docs/doc.architecture.md#rules-and-violations)).
 - **Relationships need namespace-level anchors.** A relationship connects two namespaces, not two files. Drawing `ui → domain` between every `ui` file and every `domain` file would turn one pair with 20 and 30 members into 600 lines, suggest file-to-file permissions that don't exist, and give a pair whose namespaces have no files nowhere to appear. Which anchor to use is open.
-- **A relationship's members are a lookup on memberships,** not an evaluation: the file nodes whose `namespaces` contain its name in either slot.
+- **A relationship's members are a lookup on memberships,** not an evaluation: the file nodes whose `fileMemberships` entry contains its name in either slot.
 
 ## Planned: editing in the workspace
 

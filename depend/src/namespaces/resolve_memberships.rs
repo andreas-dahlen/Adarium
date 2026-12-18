@@ -137,10 +137,17 @@ fn build_glob_set(patterns: &[String]) -> Result<GlobSet, globset::Error> {
     let mut builder = GlobSetBuilder::new();
 
     for pattern in patterns {
-        builder.add(Glob::new(pattern)?);
+        builder.add(compile_glob(pattern)?);
     }
 
     builder.build()
+}
+
+/// Compiles one pattern. The one place the glob options are chosen (all
+/// defaults), shared by matching and by `check_declarations`, so a pattern the
+/// check accepts always compiles here.
+pub(super) fn compile_glob(pattern: &str) -> Result<Glob, globset::Error> {
+    Glob::new(pattern)
 }
 
 #[cfg(test)]
@@ -215,6 +222,31 @@ mod tests {
         let folders = [declaration("ui", &["src/ui/"])];
 
         assert_eq!(folder_namespaces(&folders, &["src/ui"]), [None]);
+    }
+
+    /// A trailing separator matches nothing, except in a pattern made only of
+    /// `**` components, which matches every path (`globset`'s special case
+    /// for `**`). `check_declarations` relies on this exception.
+    #[test]
+    fn only_recursive_components_match_every_path_despite_a_trailing_separator() {
+        let paths = ["src", "src/ui", "a.ts"];
+
+        for pattern in ["**/", "**/**/"] {
+            let folders = [declaration("all", &[pattern])];
+            assert_eq!(
+                folder_namespaces(&folders, &paths),
+                [some("all"), some("all"), some("all")],
+                "{pattern}"
+            );
+        }
+        for pattern in ["src/**/", "*/**/", "**/*/"] {
+            let folders = [declaration("none", &[pattern])];
+            assert_eq!(
+                folder_namespaces(&folders, &paths),
+                [None, None, None],
+                "{pattern}"
+            );
+        }
     }
 
     #[test]

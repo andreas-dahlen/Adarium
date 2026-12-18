@@ -402,7 +402,10 @@ mod tests {
             ParsedFile::default(),
         );
 
-        ProjectSources { files }
+        ProjectSources {
+            files,
+            problems: Vec::new(),
+        }
     }
 
     fn resolve(

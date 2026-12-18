@@ -19,16 +19,16 @@ use tower_lsp_server::{
     },
 };
 
-use crate::config::DependConfig;
+use crate::project::ProjectConfig;
 
 struct LoadedProject {
     root: PathBuf,
     /// Roots of nested projects, relative to `root`. They are not part of this project.
     nested_roots: Vec<PathBuf>,
-    /// The project's one configuration snapshot, loaded at initialisation and
-    /// used by the startup analysis and every document analysis until the
-    /// server restarts. Shared, never copied.
-    config: Arc<DependConfig>,
+    /// The project's one configuration snapshot, loaded and checked at
+    /// initialisation, with its warnings, and used by the startup analysis and
+    /// every document analysis until the server restarts. Shared, never copied.
+    config: Arc<ProjectConfig>,
 }
 
 struct Backend {

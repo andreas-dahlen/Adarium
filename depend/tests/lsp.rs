@@ -589,31 +589,38 @@ async fn startup_analysis_publishes_warnings_without_opening_documents() {
     );
 }
 
-/// Loading `depend.json` checks only its JSON shape; globs are compiled during
-/// analysis. An invalid one therefore passes `initialize`, fails the startup
-/// analysis, and is reported to the user as an error message.
+/// Every project's configuration is checked when it is loaded, in
+/// `initialize`, invalid patterns included (`docs/doc.design.md`,
+/// *Configuration Validity*). A project whose configuration fails is left out
+/// and reported, naming the project, both in a message to the user and in
+/// the log, which the editor shows in the server's output channel. The other
+/// projects are still served.
 #[tokio::test]
-async fn failed_startup_analysis_is_shown_as_an_error_message() {
+async fn a_configuration_failure_names_its_project() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+    let root = temp.path().canonicalize().unwrap();
+    write(&root, "depend.json", "{}");
+    write(&root, "src/main.ts", "import { t } from './t';");
+    write(&root, "src/t.ts", "");
+    write(&root, "packages/keys/depend.json", r#"{ "rule": [] }"#);
     write(
-        root,
-        "depend.json",
+        &root,
+        "packages/globs/depend.json",
         r#"{ "folders": [{ "namespace": "app", "patterns": ["src/["] }] }"#,
     );
-    write(root, "src/main.ts", "export const main = 1;");
 
     let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
         .arg("lsp")
-        .arg(root)
+        .arg(&root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("Failed to start LSP server");
 
     let mut stdin = server.stdin.take().unwrap();
     let mut stdout = BufReader::new(server.stdout.take().unwrap());
+    let mut stderr = server.stderr.take().unwrap();
 
     send(
         &mut stdin,
@@ -625,35 +632,73 @@ async fn failed_startup_analysis_is_shown_as_an_error_message() {
         }),
     )
     .await;
-    receive(&mut stdout).await;
 
+    // The messages are sent during `initialize`, before its response.
+    let wait = async {
+        let mut messages = Vec::new();
+        loop {
+            let message = receive(&mut stdout).await;
+            if message["id"] == 1 {
+                return messages;
+            }
+            if message["method"] == "window/showMessage" {
+                messages.push(message["params"].clone());
+            }
+        }
+    };
+    let messages = tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+        .await
+        .expect("timed out waiting for the initialize response");
+
+    // The valid project is still analysed at startup.
     send(
         &mut stdin,
         serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
     )
     .await;
-
-    let wait = async {
-        loop {
-            let message = receive(&mut stdout).await;
-
-            if message["method"] == "window/showMessage" {
-                return message["params"].clone();
-            }
-        }
-    };
-    let params = tokio::time::timeout(std::time::Duration::from_secs(10), wait)
-        .await
-        .expect("timed out waiting for window/showMessage");
+    let main_uri = format!("file://{}", root.join("src/main.ts").display());
+    let diagnostics = receive_diagnostics(&mut stdout, &main_uri).await;
 
     server.kill().await.unwrap();
+    let mut log = String::new();
+    stderr.read_to_string(&mut log).await.unwrap();
 
-    assert_eq!(params["type"], 1, "MessageType::ERROR");
-    let message = params["message"].as_str().unwrap();
-    assert!(
-        message.starts_with(&format!("Depend analysis error in {}: ", root.display())),
-        "{message}"
-    );
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+
+    let mut texts: Vec<&str> = messages
+        .iter()
+        .map(|params| {
+            assert_eq!(params["type"], 1, "MessageType::ERROR");
+            params["message"].as_str().unwrap()
+        })
+        .collect();
+    texts.sort();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    for (text, project, cause) in [
+        (
+            texts[0],
+            "packages/globs",
+            "invalid glob pattern in depend.json",
+        ),
+        (texts[1], "packages/keys", "unknown field `rule`"),
+    ] {
+        let project = root.join(project);
+        assert!(
+            text.starts_with(&format!(
+                "Depend configuration error in {}: ",
+                project.display()
+            )),
+            "{text}"
+        );
+        assert!(text.contains(cause), "{text}");
+        assert!(
+            log.contains(&format!(
+                "The configuration of the project at {} can't be used",
+                project.display()
+            )),
+            "{log}"
+        );
+    }
 }
 
 /// `depend.json` is loaded once, during `initialize`, and that snapshot is
@@ -1165,5 +1210,75 @@ async fn a_document_opened_through_a_symlink_is_analysed_by_its_real_path() {
         messages,
         ["Import violates namespace dependency rules."],
         "{diagnostics:#?}"
+    );
+}
+
+/// A starting directory that can be searched but not listed: discovery fails,
+/// and the error message names the directory.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_discovery_failure_names_the_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let set_mode = |path: &std::path::Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    write(&root, "depend.json", "{}");
+    set_mode(&root, 0o311);
+    if std::fs::read_dir(&root).is_ok() {
+        set_mode(&root, 0o755);
+        eprintln!("skipped: permissions don't prevent reading here (running as root?)");
+        return;
+    }
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_depend"))
+        .arg("lsp")
+        .arg(&root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("Failed to start LSP server");
+
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+
+    send(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "processId": null, "capabilities": {}, "rootUri": null }
+        }),
+    )
+    .await;
+
+    // The message is sent during `initialize`, before its response.
+    let wait = async {
+        loop {
+            let message = receive(&mut stdout).await;
+
+            if message["method"] == "window/showMessage" {
+                return message["params"].clone();
+            }
+        }
+    };
+    let params = tokio::time::timeout(std::time::Duration::from_secs(10), wait).await;
+
+    server.kill().await.unwrap();
+    set_mode(&root, 0o755);
+
+    let params = params.expect("timed out waiting for window/showMessage");
+    assert_eq!(params["type"], 1, "MessageType::ERROR");
+    let message = params["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(&format!(
+            "Depend discovery error: could not list {} to discover projects: ",
+            root.display()
+        )),
+        "{message}"
     );
 }

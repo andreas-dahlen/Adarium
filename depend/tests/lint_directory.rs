@@ -399,3 +399,33 @@ fn an_unreadable_directory_above_gives_what_the_root_gives() {
     );
     assert!(!from_root.1.contains("x.ts"), "{}", from_root.1);
 }
+
+/// The owning project's root can't be listed, though it can be searched, so
+/// the owner is found and the directory can be read: discovery from the root
+/// fails, and the error names the root.
+#[cfg(unix)]
+#[test]
+fn an_unlistable_owner_root_is_an_error_naming_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().canonicalize().unwrap();
+    write(&ws, "depend.json", "{}");
+    write(&ws, "sub/a.ts", "export const a = 1;\n");
+    if !lock(&ws) {
+        return;
+    }
+
+    let result = lint(&ws.join("sub"));
+
+    set_mode(&ws, 0o755);
+
+    let (code, stdout, stderr) = result;
+    assert_eq!(code, Some(2), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains(&format!(
+            "Application failed: could not list {} to discover projects: ",
+            ws.display()
+        )),
+        "{stderr}"
+    );
+}

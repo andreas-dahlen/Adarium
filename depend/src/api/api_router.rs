@@ -1,8 +1,9 @@
 //! Routes under `/api`: the frontend's interface to the Rust backend.
 //!
 //! Handlers live in `api/`, one file per handler, and are registered in
-//! `api_router`. Shared types: `ApiState` here; `ApiError`, the error
-//! helpers and `ApiProjectFailure` in `api_returns.rs`.
+//! `api_router`. Shared types: `ApiState` here; `ApiError` and the error
+//! helpers in `api_returns.rs`; the typed problem, warning and failure
+//! records several responses share in `api_problems.rs`.
 //! Rules for every endpoint:
 //! - handlers are thin adapters over `project::` and `config::`: parse the
 //!   request, call the owning component, map the result to a DTO in the

@@ -135,6 +135,7 @@ mod tests {
             nodes: nodes.iter().map(PathBuf::from).collect(),
             edges,
             out_of_scope: vec![],
+            problems: vec![],
         }
     }
 

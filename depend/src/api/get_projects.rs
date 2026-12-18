@@ -5,16 +5,33 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 
-use super::project_id::{project_name, relative_id};
-use crate::api::api_returns::{ApiFailure, internal_error};
+use super::project_id::{path_to_id, project_name, relative_id};
+use crate::api::api_problems::{ApiCause, cause};
+use crate::api::api_returns::{ApiFailure, discovery_failed, internal_error};
 use crate::api::api_router::ApiState;
 
-use crate::project::{DiscoveredProject, discover_projects};
+use crate::project::{DiscoveredProject, DiscoveryProblem, discover_projects, owning_project};
 
+/// A discovery that couldn't list the server's directory is a `500`, never
+/// a `failed` list: no project can be served without it.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "ProjectList"))]
-pub(super) struct ApiProjectList {
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub(super) enum ApiProjectList {
+    /// Discovery read everything below the server's directory.
+    Ok(ApiProjectDiscovery),
+    /// Discovery couldn't read some paths, so a project inside one of them
+    /// may be missing from `projects`.
+    Partial(ApiProjectDiscovery),
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProjectDiscovery"))]
+pub(super) struct ApiProjectDiscovery {
     projects: Vec<ApiProjectSummary>,
+    /// What discovery couldn't read, sorted by path. `[]` exactly when the
+    /// list is `ok`.
+    problems: Vec<ApiDiscoveryProblem>,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,38 +50,87 @@ struct ApiProjectSummary {
     parent_id: Option<String>,
 }
 
+/// `project::DiscoveryProblem`: a path discovery couldn't read. A project
+/// inside it may be missing. `recurse` doesn't say whether a directory
+/// couldn't be listed or an entry couldn't be inspected, so there is no
+/// `kind`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DiscoveryProblem"))]
+#[serde(rename_all = "camelCase")]
+struct ApiDiscoveryProblem {
+    /// Relative to the server's directory, in the id encoding; `.` is the
+    /// server's directory itself, when its listing stopped partway.
+    path: String,
+    /// The project that owns the path, whose nested projects may then be
+    /// incomplete; `null` when no listed project contains it, so it concerns
+    /// only the run.
+    project_id: Option<String>,
+    cause: ApiCause,
+}
+
 /// `GET /api/projects`: every project (directory with a `depend.json`) under
-/// the server's directory, in discovery order. The paths are sorted, so a parent always
-/// comes before its children.
+/// the server's directory, in discovery order, and what discovery couldn't
+/// read. The paths are sorted, so a parent always comes before its children.
 pub(super) async fn get_projects(
     State(state): State<Arc<ApiState>>,
 ) -> Result<Json<ApiProjectList>, ApiFailure> {
     let root = state.root.clone();
 
     // Discovery walks the filesystem, so it stays off the async runtime.
-    let projects =
+    let discovery =
         tokio::task::spawn_blocking(move || discover_projects(&state.root, &state.exclusions))
             .await
             .map_err(|error| internal_error(error.to_string()))?
-            .map_err(|error| internal_error(error.to_string()))?;
+            .map_err(discovery_failed)?;
 
-    let projects = projects
+    let projects = discovery
+        .projects
         .iter()
-        .map(|project| {
-            project_summary(&root, project).ok_or_else(|| {
-                // Unreachable while discovery only returns paths under the
-                // root. The path goes to the log only, never to the client.
-                log::error!(
-                    "discovered project {} is not under the server's directory {}",
-                    project.root.display(),
-                    root.display()
-                );
-                internal_error("a discovered project is outside the server's directory".to_string())
-            })
-        })
+        .map(|project| project_summary(&root, project).ok_or_else(|| outside_root(&root, project)))
         .collect::<Result<_, _>>()?;
 
-    Ok(Json(ApiProjectList { projects }))
+    let problems = discovery
+        .problems
+        .iter()
+        .map(|problem| discovery_problem(&root, &discovery.projects, problem))
+        .collect::<Result<_, _>>()?;
+
+    let listing = ApiProjectDiscovery { projects, problems };
+    Ok(Json(if discovery.is_complete() {
+        ApiProjectList::Ok(listing)
+    } else {
+        ApiProjectList::Partial(listing)
+    }))
+}
+
+/// Unreachable while discovery only returns paths under the root. The path
+/// goes to the log only, never to the client.
+fn outside_root(root: &Path, project: &DiscoveredProject) -> ApiFailure {
+    log::error!(
+        "discovered project {} is not under the server's directory {}",
+        project.root.display(),
+        root.display()
+    );
+    internal_error("a discovered project is outside the server's directory".to_string())
+}
+
+fn discovery_problem(
+    root: &Path,
+    projects: &[DiscoveredProject],
+    problem: &DiscoveryProblem,
+) -> Result<ApiDiscoveryProblem, ApiFailure> {
+    let project_id = match owning_project(projects, &root.join(&problem.path)) {
+        Some(project) => {
+            Some(relative_id(root, &project.root).ok_or_else(|| outside_root(root, project))?)
+        }
+        None => None,
+    };
+
+    Ok(ApiDiscoveryProblem {
+        path: path_to_id(&problem.path),
+        project_id,
+        cause: cause(&problem.error),
+    })
 }
 
 /// `None` if the project or its parent is not under `root`.
@@ -129,7 +195,7 @@ mod tests {
         assert_json(
             &get(temp.path(), &[]).await,
             &format!(
-                r#"{{"projects":[{{"id":".","name":"{}","parentId":null}}]}}"#,
+                r#"{{"status":"ok","projects":[{{"id":".","name":"{}","parentId":null}}],"problems":[]}}"#,
                 root_name(temp.path())
             ),
         );
@@ -146,11 +212,11 @@ mod tests {
             &get(temp.path(), &[]).await,
             &format!(
                 concat!(
-                    r#"{{"projects":["#,
+                    r#"{{"status":"ok","projects":["#,
                     r#"{{"id":".","name":"{}","parentId":null}},"#,
                     r#"{{"id":"apps/web","name":"web","parentId":"."}},"#,
                     r#"{{"id":"packages/core","name":"core","parentId":"."}}"#,
-                    r#"]}}"#,
+                    r#"],"problems":[]}}"#,
                 ),
                 root_name(temp.path())
             ),
@@ -168,11 +234,11 @@ mod tests {
             &get(temp.path(), &[]).await,
             &format!(
                 concat!(
-                    r#"{{"projects":["#,
+                    r#"{{"status":"ok","projects":["#,
                     r#"{{"id":".","name":"{}","parentId":null}},"#,
                     r#"{{"id":"packages/a","name":"a","parentId":"."}},"#,
                     r#"{{"id":"packages/a/inner","name":"inner","parentId":"packages/a"}}"#,
-                    r#"]}}"#,
+                    r#"],"problems":[]}}"#,
                 ),
                 root_name(temp.path())
             ),
@@ -188,10 +254,10 @@ mod tests {
         assert_json(
             &get(temp.path(), &[]).await,
             concat!(
-                r#"{"projects":["#,
+                r#"{"status":"ok","projects":["#,
                 r#"{"id":"apps/web","name":"web","parentId":null},"#,
                 r#"{"id":"packages/core","name":"core","parentId":null}"#,
-                r#"]}"#,
+                r#"],"problems":[]}"#,
             ),
         );
     }
@@ -200,7 +266,10 @@ mod tests {
     async fn without_any_config_the_list_is_empty() {
         let temp = tempfile::tempdir().unwrap();
 
-        assert_json(&get(temp.path(), &[]).await, r#"{"projects":[]}"#);
+        assert_json(
+            &get(temp.path(), &[]).await,
+            r#"{"status":"ok","projects":[],"problems":[]}"#,
+        );
     }
 
     #[tokio::test]
@@ -212,8 +281,48 @@ mod tests {
         assert_json(
             &get(temp.path(), &["vendor"]).await,
             &format!(
-                r#"{{"projects":[{{"id":".","name":"{}","parentId":null}}]}}"#,
+                r#"{{"status":"ok","projects":[{{"id":".","name":"{}","parentId":null}}],"problems":[]}}"#,
                 root_name(temp.path())
+            ),
+        );
+    }
+
+    /// A directory discovery can't read makes the list partial. Its problem
+    /// names the project that owns the path, or no project when none does.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_incomplete_discovery_is_partial_and_names_what_it_couldnt_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let set_mode = |path: &Path, mode: u32| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(&root.join("packages/a"));
+        write_config(&root.join("packages/a/locked/inner"));
+        fs::create_dir_all(root.join("tools/locked")).unwrap();
+        set_mode(&root.join("packages/a/locked"), 0o000);
+        set_mode(&root.join("tools/locked"), 0o000);
+        let readable = fs::read_dir(root.join("tools/locked")).is_ok();
+
+        let response = get(root, &[]).await;
+        set_mode(&root.join("packages/a/locked"), 0o755);
+        set_mode(&root.join("tools/locked"), 0o755);
+        if readable {
+            eprintln!("skipped: permissions don't prevent listing here (running as root?)");
+            return;
+        }
+
+        assert_json(
+            &response,
+            concat!(
+                r#"{"status":"partial","projects":["#,
+                r#"{"id":"packages/a","name":"a","parentId":null}"#,
+                r#"],"problems":["#,
+                r#"{"path":"packages/a/locked","projectId":"packages/a","cause":"permission-denied"},"#,
+                r#"{"path":"tools/locked","projectId":null,"cause":"permission-denied"}"#,
+                r#"]}"#,
             ),
         );
     }

@@ -55,13 +55,13 @@ impl Backend {
             &project.root,
             relative_path,
             text,
-            &project.config,
+            &project.config.config,
             &self.exclusions,
             &project.nested_roots,
         ) {
             Ok(analysis) => analysis,
-            // Logged only: the cause is the project's startup config (its globs), which
-            // `handle_initialized` already reported once; a message per open/save would repeat it.
+            // Logged only. The configuration was checked when it was loaded, so its patterns
+            // compile; a message per open/save would repeat whatever else went wrong.
             Err(error) => {
                 log::error!("Failed to analyze document: {error}");
                 return;

@@ -3,6 +3,12 @@ import type { NamespacePattern } from "./NamespacePattern";
 import type { NamespaceRule } from "./NamespaceRule";
 import type { SpecifierPolicy } from "./SpecifierPolicy";
 
+/**
+ * A project's `depend.json`. It is read strictly (`docs/doc.design.md`,
+ * *Configuration Validity*): the file and every declaration and rule in it
+ * must be a JSON object, and a key the format doesn't define is an error at
+ * every level.
+ */
 export type DependConfig = { 
 /**
  * Absent means `"any"`: it is read as `any` when missing, and left out

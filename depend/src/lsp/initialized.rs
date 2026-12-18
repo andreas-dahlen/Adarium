@@ -3,9 +3,8 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use tower_lsp_server::ls_types::{InitializedParams, MessageType, Uri};
 
 use crate::{
-    config::DependConfig,
     lsp::{Backend, publish_diagnostics::publish_diagnostics},
-    project::{ProjectAnalysis, analyze_loaded_projects},
+    project::{ProjectAnalysis, ProjectConfig, analyze_loaded_projects},
 };
 
 impl Backend {
@@ -13,7 +12,7 @@ impl Backend {
         // Take the projects out of the lock so it is not held while analysis
         // runs. Each config is the snapshot loaded at initialisation, shared
         // with the document analyses, never read again.
-        let projects: Vec<(PathBuf, Vec<PathBuf>, Arc<DependConfig>)> = self
+        let projects: Vec<(PathBuf, Vec<PathBuf>, Arc<ProjectConfig>)> = self
             .projects
             .read()
             .await
@@ -40,7 +39,8 @@ impl Backend {
                 .collect();
             let results = analyze_loaded_projects(&loaded, &exclusions);
 
-            // Results are in input order: pair each with its project root.
+            // Reports are in input order, which is what attributes each to
+            // its project: pair each with its project root.
             projects
                 .into_iter()
                 .map(|(project_root, _, _)| project_root)
@@ -63,22 +63,28 @@ impl Backend {
             }
         };
 
-        for (project_root, result) in results {
-            let analysis = match result {
-                Ok(analysis) => analysis,
-                Err(error) => {
-                    log::error!("Failed to analyze project {:?}: {error}", project_root);
-                    self.client
-                        .show_message(
-                            MessageType::ERROR,
-                            format!(
-                                "Depend analysis error in {}: {error}",
-                                project_root.display()
-                            ),
-                        )
-                        .await;
-                    continue;
-                }
+        for (project_root, report) in results {
+            // Every project here has a configuration that loaded, so a
+            // failure is the source tree's or the later stages'. The messages
+            // are collected first, so no borrow of the report is held across
+            // an await.
+            let failures: Vec<String> = report.failures().map(ToString::to_string).collect();
+            for failure in failures {
+                log::error!("Failed to analyze project {:?}: {failure}", project_root);
+                self.client
+                    .show_message(
+                        MessageType::ERROR,
+                        format!(
+                            "Depend analysis error in {}: {failure}",
+                            project_root.display()
+                        ),
+                    )
+                    .await;
+            }
+
+            // Unavailable after a failure: its files get no diagnostics.
+            let Some(Ok(analysis)) = report.findings else {
+                continue;
             };
 
             // Source paths are relative to the project root.

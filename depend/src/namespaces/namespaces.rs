@@ -14,6 +14,11 @@ pub use resolve_namespace_edges::NamespaceEdge;
 
 pub use generate_file_declarations::generate_file_declarations;
 
+pub use check_declarations::{
+    Collection, DeclarationWarning, InvalidPattern, UnmatchableForm, check_declarations,
+};
+
+mod check_declarations;
 mod generate_file_declarations;
 mod resolve_memberships;
 mod resolve_namespace_edges;

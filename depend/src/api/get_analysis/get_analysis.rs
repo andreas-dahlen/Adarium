@@ -1,5 +1,6 @@
 mod build_tree;
 mod link_to_edges;
+mod stage_parts;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -10,11 +11,13 @@ use axum::extract::{Query, State};
 use serde::Serialize;
 
 use super::project_id::{path_to_id, project_name};
-use crate::api::api_returns::{ApiFailure, ApiProjectFailure, internal_error};
+use crate::api::api_problems::{ApiCause, ApiConfigFailure, ApiConfigWarning};
+use crate::api::api_returns::{ApiFailure, internal_error};
 use crate::api::api_router::ApiState;
 use crate::api::project_query::{ApiProjectQuery, find_requested_project, project_id_from};
 use crate::project::{
-    DiscoveredProject, ProjectReport, analyze_project_report, resolve_folder_memberships,
+    DiscoveredProject, Outcome, ProjectSnapshot, analyze_project_snapshot,
+    resolve_folder_memberships,
 };
 use crate::violations::describe_violation;
 use build_tree::{EntryKind, NodeIndex, build_tree, tree_node};
@@ -22,29 +25,193 @@ use link_to_edges::{
     EdgeKeys, api_specifier_form, edge_id, import_site, link_to_edges, map_scope_warnings,
     site_key, sorted_edges,
 };
+use stage_parts::stage_parts;
 
 // Response types: `docs/doc.config-server-api.md`, *The generated TypeScript types*. Every type serialised to
 // JSON is prefixed `Api`, so it never shadows the domain type it is built from.
 
+/// The outcome of the project's findings: `ok` and `partial` carry the
+/// analysis, `failed` only the stages' parts. Decided in `project/`
+/// (`ProjectSnapshot::findings_outcome`).
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export, rename = "AnalysisResult"))]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub(super) enum ApiAnalysisResult {
     Ok(ApiAnalysis),
-    Failed(ApiProjectFailure),
+    Partial(ApiPartialAnalysis),
+    Failed(ApiFailedAnalysis),
 }
 
+/// A complete analysis: every field is available.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Analysis"))]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ApiAnalysis {
     project_id: String,
+    #[serde(flatten)]
+    parts: ApiStageParts,
     nodes: Vec<ApiTreeNode>,
     edges: Vec<ApiDependencyEdge>,
-    violations: Vec<ApiViolation>,
     scope_warnings: Vec<ApiScopeWarning>,
+    file_memberships: Vec<ApiFileMembership>,
+    folder_memberships: Vec<ApiFolderMembership>,
+    violations: Vec<ApiViolation>,
     specifier_warnings: Vec<ApiSpecifierWarning>,
     allowed_pairs: Vec<ApiAllowedPair>,
+}
+
+/// An analysis that may be incomplete: the stages' parts say what couldn't
+/// be processed. The fields that come from the configuration are `null` when
+/// they couldn't be produced, never an empty list; the others are always
+/// available.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PartialAnalysis"))]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApiPartialAnalysis {
+    project_id: String,
+    #[serde(flatten)]
+    parts: ApiStageParts,
+    nodes: Vec<ApiTreeNode>,
+    edges: Vec<ApiDependencyEdge>,
+    scope_warnings: Vec<ApiScopeWarning>,
+    file_memberships: Option<Vec<ApiFileMembership>>,
+    folder_memberships: Option<Vec<ApiFolderMembership>>,
+    violations: Option<Vec<ApiViolation>>,
+    specifier_warnings: Option<Vec<ApiSpecifierWarning>>,
+    allowed_pairs: Option<Vec<ApiAllowedPair>>,
+}
+
+/// An analysis that couldn't be produced: only the stages' parts, which say
+/// why.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "FailedAnalysis"))]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ApiFailedAnalysis {
+    project_id: String,
+    #[serde(flatten)]
+    parts: ApiStageParts,
+}
+
+/// Each stage's own result, kept apart as `ProjectSnapshot` keeps them.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "StageParts"))]
+#[serde(rename_all = "camelCase")]
+struct ApiStageParts {
+    configuration: ApiConfigurationPart,
+    source_tree: ApiSourceTreePart,
+    /// The namespace, rule and specifier stages. `null` when they didn't
+    /// run, because the configuration or the source tree failed.
+    analysis: Option<ApiAnalysisPart>,
+}
+
+/// The configuration's warnings, or why it can't be used.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ConfigurationPart"))]
+#[serde(
+    tag = "status",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiConfigurationPart {
+    Ok { warnings: Vec<ApiConfigWarning> },
+    Failed { failure: ApiConfigFailure },
+}
+
+/// What the source tree couldn't process, or why it couldn't be built.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SourceTreePart"))]
+#[serde(
+    tag = "status",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiSourceTreePart {
+    /// `problems` is `[]` exactly when the source tree is complete.
+    Ok {
+        problems: Vec<ApiSourceTreeProblem>,
+    },
+    Failed {
+        failure: ApiSourceTreeFailure,
+    },
+}
+
+/// `dependencies::SourceTreeProblem`: a path the source tree couldn't
+/// process.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SourceTreeProblem"))]
+struct ApiSourceTreeProblem {
+    /// Relative to the project, in the node-id encoding; `.` is the project
+    /// root. For a file's problem it names a file node.
+    path: String,
+    #[serde(flatten)]
+    kind: ApiSourceTreeProblemKind,
+}
+
+/// `dependencies::SourceTreeProblemKind`, as the API names it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SourceTreeProblemKind"))]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiSourceTreeProblemKind {
+    /// A directory couldn't be listed: the files below it aren't analysed.
+    DirectoryNotListed { cause: ApiCause },
+    /// A directory's listing stopped partway: some files below it may not be
+    /// analysed.
+    ListingInterrupted { cause: ApiCause },
+    /// An entry's type couldn't be determined, so it was skipped.
+    EntryNotInspected { cause: ApiCause },
+    /// A source file couldn't be read. It is a node without its imports.
+    FileNotRead { cause: ApiCause },
+    /// A source file no longer existed when it was read. It is a node
+    /// without its imports.
+    FileDisappeared,
+    /// A source file isn't valid UTF-8. It is a node without its imports.
+    FileNotUtf8,
+    /// An import resolved to a file the walk didn't find. It is a node, but
+    /// it was never read.
+    MissedByWalk,
+}
+
+/// Why the source tree couldn't be built.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SourceTreeFailure"))]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiSourceTreeFailure {
+    /// The project root couldn't be listed.
+    RootNotListed { cause: ApiCause },
+}
+
+/// Whether the namespace, rule and specifier stages succeeded.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AnalysisPart"))]
+#[serde(
+    tag = "status",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiAnalysisPart {
+    Ok,
+    Failed { failure: ApiAnalysisFailure },
+}
+
+/// Why the later stages failed. With a checked configuration, only when a
+/// declaration's patterns are too large to compile together.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AnalysisFailure"))]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ApiAnalysisFailure {
+    AnalysisError { message: String },
 }
 
 /// `violations::AllowedPair`: namespace `source` may import namespace
@@ -69,16 +236,11 @@ enum ApiTreeNode {
         name: String,
         /// `None` only for the root, `"."`.
         parent_id: Option<String>,
-        /// The folder namespace of the folder's own path. Presentation
-        /// only: not used by rules, says nothing about the folder's
-        /// contents. Always `None` for the root.
-        namespace: Option<String>,
     },
     File {
         id: String,
         name: String,
         parent_id: String,
-        namespaces: Option<ApiNamespaceMembership>,
     },
     /// A nested project's root. Its contents are never listed.
     Project {
@@ -90,11 +252,27 @@ enum ApiTreeNode {
     },
 }
 
+/// The namespaces a file node's own path is in: `file` from the `files`
+/// declarations, `folder` from the `folders` declarations, each `None` when
+/// none matches. A file in no namespace has no entry.
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "NamespaceMembership"))]
-struct ApiNamespaceMembership {
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "FileMembership"))]
+#[serde(rename_all = "camelCase")]
+struct ApiFileMembership {
+    node_id: String,
     file: Option<String>,
     folder: Option<String>,
+}
+
+/// The folder namespace of a folder node's own path. Presentation only: not
+/// used by rules, says nothing about the folder's contents. A folder without
+/// one, and the root, have no entry.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "FolderMembership"))]
+#[serde(rename_all = "camelCase")]
+struct ApiFolderMembership {
+    node_id: String,
+    namespace: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -227,35 +405,125 @@ pub(super) async fn get_analysis(
 fn analysis_result(state: &ApiState, project_id: String) -> Result<ApiAnalysisResult, ApiFailure> {
     let project = find_requested_project(state, &project_id)?;
 
-    let analysis = analyze_project_report(&project.root, &state.exclusions, &project.nested_roots)
-        .and_then(|report| build_analysis(&project, project_id.clone(), &report));
+    let snapshot =
+        analyze_project_snapshot(&project.root, &state.exclusions, &project.nested_roots);
 
-    match analysis {
-        Ok(analysis) => Ok(ApiAnalysisResult::Ok(analysis)),
-        Err(error) => {
-            log::warn!("analysis of project {project_id} failed: {error}");
-            Ok(ApiAnalysisResult::Failed(ApiProjectFailure::new(
-                project_id, error,
-            )))
+    snapshot_result(&project, project_id, &snapshot)
+}
+
+/// The response for one analysis: its outcome, as `project/` decides it, and
+/// every stage's part, whatever the outcome.
+fn snapshot_result(
+    project: &DiscoveredProject,
+    project_id: String,
+    snapshot: &ProjectSnapshot,
+) -> Result<ApiAnalysisResult, ApiFailure> {
+    let parts = stage_parts(snapshot);
+
+    Ok(match snapshot.findings_outcome() {
+        Outcome::Complete => ApiAnalysisResult::Ok(
+            build_analysis(project, &project_id, snapshot)?.complete(project_id, parts),
+        ),
+        Outcome::Partial => ApiAnalysisResult::Partial(
+            build_analysis(project, &project_id, snapshot)?.partial(project_id, parts),
+        ),
+        Outcome::Failed => {
+            log_failures(&project_id, snapshot);
+            ApiAnalysisResult::Failed(ApiFailedAnalysis { project_id, parts })
+        }
+    })
+}
+
+fn log_failures(project_id: &str, snapshot: &ProjectSnapshot) {
+    if let Err(failure) = &snapshot.config {
+        log::warn!("the configuration of project {project_id} can't be used: {failure}");
+    }
+    if let Err(error) = &snapshot.graph {
+        log::warn!("the source tree of project {project_id} couldn't be built: {error}");
+    }
+    if let Some(Err(error)) = &snapshot.analysis {
+        log::warn!("the analysis of project {project_id} failed: {error}");
+    }
+}
+
+/// What an `ok` or `partial` response holds beside the stages' parts.
+struct BuiltAnalysis {
+    nodes: Vec<ApiTreeNode>,
+    edges: Vec<ApiDependencyEdge>,
+    scope_warnings: Vec<ApiScopeWarning>,
+    file_memberships: Vec<ApiFileMembership>,
+    folder_memberships: Vec<ApiFolderMembership>,
+    violations: Vec<ApiViolation>,
+    specifier_warnings: Vec<ApiSpecifierWarning>,
+    allowed_pairs: Vec<ApiAllowedPair>,
+}
+
+impl BuiltAnalysis {
+    fn complete(self, project_id: String, parts: ApiStageParts) -> ApiAnalysis {
+        ApiAnalysis {
+            project_id,
+            parts,
+            nodes: self.nodes,
+            edges: self.edges,
+            scope_warnings: self.scope_warnings,
+            file_memberships: self.file_memberships,
+            folder_memberships: self.folder_memberships,
+            violations: self.violations,
+            specifier_warnings: self.specifier_warnings,
+            allowed_pairs: self.allowed_pairs,
+        }
+    }
+
+    fn partial(self, project_id: String, parts: ApiStageParts) -> ApiPartialAnalysis {
+        ApiPartialAnalysis {
+            project_id,
+            parts,
+            nodes: self.nodes,
+            edges: self.edges,
+            scope_warnings: self.scope_warnings,
+            file_memberships: Some(self.file_memberships),
+            folder_memberships: Some(self.folder_memberships),
+            violations: Some(self.violations),
+            specifier_warnings: Some(self.specifier_warnings),
+            allowed_pairs: Some(self.allowed_pairs),
         }
     }
 }
 
+/// The tree, the edges and everything derived from the configuration. Only
+/// for an outcome that isn't failed, which guarantees every part succeeded:
+/// anything missing is a bug, a 500.
 fn build_analysis(
     project: &DiscoveredProject,
-    project_id: String,
-    report: &ProjectReport,
-) -> Result<ApiAnalysis, Box<dyn std::error::Error + Send + Sync>> {
-    let tree = build_tree(&report.graph.nodes, &project.nested_roots);
+    project_id: &str,
+    snapshot: &ProjectSnapshot,
+) -> Result<BuiltAnalysis, ApiFailure> {
+    let (Ok(graph), Ok(config), Some(Ok(analysis)), Some(allowed_pairs)) = (
+        &snapshot.graph,
+        &snapshot.config,
+        &snapshot.analysis,
+        snapshot.allowed_pairs.as_deref(),
+    ) else {
+        return Err(internal_error(
+            "the analysis is incomplete although it didn't fail".to_string(),
+        ));
+    };
+
+    let tree = build_tree(&graph.nodes, &project.nested_roots);
 
     // Exactly the folder nodes of the response, except the root: its
-    // namespace is always null.
+    // namespace is always absent.
     let folders: Vec<&Path> = tree
         .iter()
         .filter(|&&(path, kind)| kind == EntryKind::Folder && !path.as_os_str().is_empty())
         .map(|&(path, _)| path)
         .collect();
-    let folder_memberships = resolve_folder_memberships(&report.folder_patterns, &folders)?;
+    // The configuration was checked when it was loaded, so its folder
+    // patterns compile: a failure here is a bug.
+    let folder_memberships =
+        resolve_folder_memberships(&config.config.folders, &folders).map_err(|error| {
+            internal_error(format!("matching the folder declarations failed: {error}"))
+        })?;
 
     let node_index: NodeIndex = tree
         .iter()
@@ -263,28 +531,19 @@ fn build_analysis(
         .map(|(index, &(path, _))| (path, index))
         .collect();
 
-    let edges = sorted_edges(&report.graph.edges, &node_index);
+    let edges = sorted_edges(&graph.edges, &node_index);
     let edge_keys: EdgeKeys = edges
         .iter()
         .enumerate()
         .map(|(index, edge)| (site_key(&edge.source, &edge.dependency), index))
         .collect();
 
-    let root_name = project_name(project, &project_id);
+    let root_name = project_name(project, project_id);
 
-    Ok(ApiAnalysis {
+    Ok(BuiltAnalysis {
         nodes: tree
             .iter()
-            .map(|&(path, kind)| {
-                tree_node(
-                    path,
-                    kind,
-                    &root_name,
-                    &project_id,
-                    &report.memberships,
-                    &folder_memberships,
-                )
-            })
+            .map(|&(path, kind)| tree_node(path, kind, &root_name, project_id))
             .collect(),
         edges: edges
             .iter()
@@ -295,8 +554,34 @@ fn build_analysis(
                 site: import_site(&edge.source, &edge.dependency),
             })
             .collect(),
+        scope_warnings: map_scope_warnings(&analysis.findings.scope_warnings, &node_index),
+        file_memberships: tree
+            .iter()
+            .filter(|&&(_, kind)| kind == EntryKind::File)
+            .filter_map(|&(path, _)| {
+                analysis
+                    .memberships
+                    .get(path)
+                    .map(|membership| ApiFileMembership {
+                        node_id: path_to_id(path),
+                        file: membership.file().map(String::from),
+                        folder: membership.folder().map(String::from),
+                    })
+            })
+            .collect(),
+        folder_memberships: folders
+            .iter()
+            .filter_map(|&path| {
+                folder_memberships
+                    .get(path)
+                    .map(|namespace| ApiFolderMembership {
+                        node_id: path_to_id(path),
+                        namespace: namespace.clone(),
+                    })
+            })
+            .collect(),
         violations: link_to_edges(
-            &report.analysis.violations,
+            &analysis.findings.violations,
             &edge_keys,
             |violation| (&violation.source, &violation.dependency),
             |edge_id, violation| ApiViolation {
@@ -305,7 +590,7 @@ fn build_analysis(
             },
         ),
         specifier_warnings: link_to_edges(
-            &report.analysis.specifier_warnings,
+            &analysis.findings.specifier_warnings,
             &edge_keys,
             |warning| (&warning.source, &warning.dependency),
             |edge_id, warning| ApiSpecifierWarning {
@@ -313,16 +598,13 @@ fn build_analysis(
                 form: api_specifier_form(warning.form),
             },
         ),
-        scope_warnings: map_scope_warnings(&report.analysis.scope_warnings, &node_index),
-        allowed_pairs: report
-            .allowed_pairs
+        allowed_pairs: allowed_pairs
             .iter()
             .map(|pair| ApiAllowedPair {
                 source: pair.source.clone(),
                 target: pair.target.clone(),
             })
             .collect(),
-        project_id,
     })
 }
 
@@ -400,6 +682,27 @@ mod tests {
         root.file_name().unwrap().to_string_lossy().into_owned()
     }
 
+    /// The `fileMemberships` entry of a file node, without its `nodeId`;
+    /// `null` when the file has none.
+    fn file_membership(analysis: &Value, id: &str) -> Value {
+        assert_eq!(node(analysis, id)["kind"], "file");
+        analysis["fileMemberships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["nodeId"] == id)
+            .map_or(
+                Value::Null,
+                |entry| json!({ "file": entry["file"], "folder": entry["folder"] }),
+            )
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     #[tokio::test]
     async fn a_missing_or_empty_project_is_a_json_400() {
         let temp = tempfile::tempdir().unwrap();
@@ -432,6 +735,144 @@ mod tests {
         }
     }
 
+    /// A complete analysis has every stage's part, each `ok` and empty.
+    #[tokio::test]
+    async fn a_complete_analysis_reports_every_stage_as_ok() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(temp.path(), ".", "{}");
+        write(temp.path(), "src/main.ts", "");
+
+        let body = analysis(temp.path(), &[], "?project=.").await;
+
+        assert_eq!(
+            body["configuration"],
+            json!({ "status": "ok", "warnings": [] })
+        );
+        assert_eq!(
+            body["sourceTree"],
+            json!({ "status": "ok", "problems": [] })
+        );
+        assert_eq!(body["analysis"], json!({ "status": "ok" }));
+    }
+
+    /// The configuration's warnings come with the result, typed, and don't
+    /// make it partial: the configuration is used as written.
+    #[tokio::test]
+    async fn configuration_warnings_leave_the_analysis_ok() {
+        let temp = tempfile::tempdir().unwrap();
+        write_config(
+            temp.path(),
+            ".",
+            r#"{
+                "folders": [{ "namespace": "ui", "patterns": ["/src/**"] }],
+                "rules": [{ "namespaces": ["ui"], "allowImports": ["dbb"] }]
+            }"#,
+        );
+        write(temp.path(), "src/main.ts", "");
+
+        let body = analysis(temp.path(), &[], "?project=.").await;
+
+        assert_eq!(
+            body["configuration"]["warnings"],
+            json!([
+                {
+                    "kind": "never-matches",
+                    "collection": "folders",
+                    "declaration": 0,
+                    "namespace": "ui",
+                    "pattern": "/src/**",
+                    "form": "leading-slash",
+                },
+                {
+                    "kind": "undeclared-namespace",
+                    "rule": 0,
+                    "field": "allowImports",
+                    "namespace": "dbb",
+                },
+            ])
+        );
+    }
+
+    /// A source file that couldn't be read makes the analysis partial: the
+    /// tree and the findings are there, and the problem names the file node.
+    #[tokio::test]
+    async fn a_file_that_isnt_utf8_makes_the_analysis_partial() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(
+            root,
+            ".",
+            r#"{ "files": [{ "namespace": "app", "patterns": ["**"] }] }"#,
+        );
+        write(root, "src/main.ts", "import { l } from './latin';\n");
+        fs::write(
+            root.join("src/latin.ts"),
+            b"// caf\xe9\nimport { m } from './main';\n",
+        )
+        .unwrap();
+
+        let body = json_body(&get(root, &[], "?project=.").await, 200);
+
+        assert_eq!(body["status"], "partial", "{body}");
+        assert_eq!(
+            body["sourceTree"],
+            json!({
+                "status": "ok",
+                "problems": [{ "path": "src/latin.ts", "kind": "file-not-utf8" }],
+            })
+        );
+        assert_eq!(node(&body, "src/latin.ts")["kind"], "file");
+        assert_eq!(body["analysis"], json!({ "status": "ok" }));
+        assert_eq!(body["edges"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            body["violations"],
+            json!([{ "edgeId": "e1", "kind": "disallowed-import" }]),
+            "the findings are there, though partial"
+        );
+        assert_eq!(
+            file_membership(&body, "src/latin.ts"),
+            json!({ "file": "app", "folder": null })
+        );
+        assert_eq!(body["allowedPairs"], json!([]), "available, though partial");
+    }
+
+    /// A directory the walk couldn't list, and a file it couldn't read, are
+    /// problems with their causes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unreadable_paths_are_problems_with_their_cause() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "{}");
+        write(root, "src/main.ts", "");
+        write(root, "src/locked/hidden.ts", "");
+        write(root, "src/secret.ts", "");
+        set_mode(&root.join("src/locked"), 0o000);
+        set_mode(&root.join("src/secret.ts"), 0o000);
+        let readable = fs::read_dir(root.join("src/locked")).is_ok();
+
+        let body = json_body(&get(root, &[], "?project=.").await, 200);
+        set_mode(&root.join("src/locked"), 0o755);
+        set_mode(&root.join("src/secret.ts"), 0o644);
+        if readable {
+            eprintln!("skipped: permissions don't prevent reading here (running as root?)");
+            return;
+        }
+
+        assert_eq!(body["status"], "partial", "{body}");
+        assert_eq!(
+            body["sourceTree"]["problems"],
+            json!([
+                { "path": "src/locked", "kind": "directory-not-listed", "cause": "permission-denied" },
+                { "path": "src/secret.ts", "kind": "file-not-read", "cause": "permission-denied" },
+            ])
+        );
+        assert_eq!(node(&body, "src/secret.ts")["kind"], "file");
+    }
+
+    /// A configuration that can't be used fails the analysis, with its
+    /// typed reason. The source tree's part is still reported, and the
+    /// later stages didn't run.
     #[tokio::test]
     async fn an_invalid_config_is_a_failed_analysis() {
         let temp = tempfile::tempdir().unwrap();
@@ -440,10 +881,86 @@ mod tests {
 
         let body = json_body(&get(temp.path(), &[], "?project=packages%2Fa").await, 200);
 
+        assert_eq!(
+            body,
+            json!({
+                "status": "failed",
+                "projectId": "packages/a",
+                "configuration": {
+                    "status": "failed",
+                    "failure": {
+                        "kind": "invalid",
+                        "category": "syntax",
+                        "line": 1,
+                        "column": 2,
+                        "message": "expected ident",
+                    },
+                },
+                "sourceTree": { "status": "ok", "problems": [] },
+                "analysis": null,
+            })
+        );
+    }
+
+    /// When both stages fail, both failures are reported. A project whose
+    /// root can't be listed can't be discovered, so this builds the result
+    /// from a snapshot directly.
+    #[cfg(unix)]
+    #[test]
+    fn with_both_stages_failed_both_failures_are_reported() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write_config(root, ".", "not json");
+        set_mode(root, 0o311);
+        if fs::read_dir(root).is_ok() {
+            set_mode(root, 0o755);
+            eprintln!("skipped: permissions don't prevent listing here (running as root?)");
+            return;
+        }
+
+        let snapshot = crate::project::analyze_project_snapshot(root, &[], &[]);
+        set_mode(root, 0o755);
+        let project = DiscoveredProject {
+            root: root.to_path_buf(),
+            nested_roots: Vec::new(),
+            parent: None,
+        };
+
+        let Ok(result) = snapshot_result(&project, ".".to_string(), &snapshot) else {
+            panic!("a failed analysis is a response, not an error");
+        };
+        let body = serde_json::to_value(result).unwrap();
+
         assert_eq!(body["status"], "failed");
-        assert_eq!(body["projectId"], "packages/a");
-        assert!(!body["error"].as_str().unwrap().is_empty());
-        assert!(body.get("allowedPairs").is_none(), "{body}");
+        assert_eq!(body["configuration"]["status"], "failed");
+        assert_eq!(
+            body["sourceTree"],
+            json!({
+                "status": "failed",
+                "failure": { "kind": "root-not-listed", "cause": "permission-denied" },
+            })
+        );
+        assert_eq!(body["analysis"], Value::Null);
+    }
+
+    /// `/api/config` fails these too: both endpoints apply the same checks.
+    #[tokio::test]
+    async fn a_configuration_that_fails_its_checks_is_a_failed_analysis() {
+        for (contents, expected) in [
+            (r#"{ "rule": [] }"#, "invalid"),
+            (
+                r#"{ "folders": [{ "namespace": "app", "patterns": ["src/[", "x/{"] }] }"#,
+                "invalid-patterns",
+            ),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            write_config(temp.path(), ".", contents);
+
+            let body = json_body(&get(temp.path(), &[], "?project=.").await, 200);
+
+            assert_eq!(body["status"], "failed", "{contents}");
+            assert_eq!(body["configuration"]["failure"]["kind"], expected, "{body}");
+        }
     }
 
     /// Every pair the rules define, sorted and unique: unused pairs, a
@@ -573,7 +1090,6 @@ mod tests {
                 "id": ".",
                 "name": root_name(root),
                 "parentId": null,
-                "namespace": null,
             })
         );
         assert_eq!(
@@ -583,7 +1099,6 @@ mod tests {
                 "id": "src/ui",
                 "name": "ui",
                 "parentId": "src",
-                "namespace": null,
             })
         );
         assert_eq!(
@@ -593,13 +1108,14 @@ mod tests {
                 "id": "src/main.ts",
                 "name": "main.ts",
                 "parentId": "src",
-                "namespaces": null,
             })
         );
     }
 
+    /// Each file in a namespace has one entry, in node order; a file in none
+    /// has no entry.
     #[tokio::test]
-    async fn file_nodes_carry_their_namespaces() {
+    async fn file_memberships_are_listed_by_node() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         write_config(
@@ -617,20 +1133,26 @@ mod tests {
         let body = analysis(root, &[], "?project=.").await;
 
         assert_eq!(
-            node(&body, "src/main.ts")["namespaces"],
-            json!({ "file": "app", "folder": "ui" })
+            body["fileMemberships"],
+            json!([
+                { "nodeId": "src/ui/view.ts", "file": null, "folder": "ui" },
+                { "nodeId": "src/main.ts", "file": "app", "folder": "ui" },
+            ])
         );
-        assert_eq!(
-            node(&body, "src/ui/view.ts")["namespaces"],
-            json!({ "file": null, "folder": "ui" })
-        );
-        assert_eq!(node(&body, "other.ts")["namespaces"], Value::Null);
+        assert_eq!(file_membership(&body, "other.ts"), Value::Null);
     }
 
-    fn folder_namespace<'a>(analysis: &'a Value, id: &str) -> &'a Value {
+    /// The `folderMemberships` namespace of a folder node; `null` when it
+    /// has none.
+    fn folder_namespace(analysis: &Value, id: &str) -> Value {
         let node = node(analysis, id);
         assert_eq!(node["kind"], "folder", "{node}");
-        &node["namespace"]
+        analysis["folderMemberships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["nodeId"] == id)
+            .map_or(Value::Null, |entry| entry["namespace"].clone())
     }
 
     /// A folder is matched by its own path, like a file: `src/ui/**` matches
@@ -654,8 +1176,8 @@ mod tests {
 
         let body = analysis(root, &[], "?project=.").await;
 
-        assert_eq!(folder_namespace(&body, "src"), &Value::Null);
-        assert_eq!(folder_namespace(&body, "src/ui"), &Value::Null);
+        assert_eq!(folder_namespace(&body, "src"), Value::Null);
+        assert_eq!(folder_namespace(&body, "src/ui"), Value::Null);
         assert_eq!(folder_namespace(&body, "src/ui/components"), "ui");
         assert_eq!(folder_namespace(&body, "src/db"), "db");
     }
@@ -697,7 +1219,7 @@ mod tests {
 
         let body = analysis(root, &[], "?project=.").await;
 
-        assert_eq!(folder_namespace(&body, "."), &Value::Null);
+        assert_eq!(folder_namespace(&body, "."), Value::Null);
         assert_eq!(folder_namespace(&body, "src"), "all");
     }
 
@@ -715,9 +1237,9 @@ mod tests {
 
         let body = analysis(root, &[], "?project=.").await;
 
-        assert_eq!(folder_namespace(&body, "src/ui"), &Value::Null);
+        assert_eq!(folder_namespace(&body, "src/ui"), Value::Null);
         assert_eq!(
-            node(&body, "src/ui/view.ts")["namespaces"],
+            file_membership(&body, "src/ui/view.ts"),
             json!({ "file": "app", "folder": null })
         );
     }
@@ -746,7 +1268,7 @@ mod tests {
         let (without, with) = (&bodies[0], &bodies[1]);
 
         assert_eq!(folder_namespace(with, "src/ui"), "ui");
-        assert_eq!(node(with, "src/ui/view.ts")["namespaces"], Value::Null);
+        assert_eq!(file_membership(with, "src/ui/view.ts"), Value::Null);
         assert_eq!(with["edges"], without["edges"]);
         assert_eq!(with["violations"], without["violations"]);
         assert_eq!(
@@ -785,10 +1307,14 @@ mod tests {
             node_ids(&body),
             [".", "packages", "packages/a", "src", "src/main.ts"]
         );
-        assert_eq!(folder_namespace(&body, "."), &Value::Null);
-        assert_eq!(folder_namespace(&body, "packages"), "all");
-        assert_eq!(folder_namespace(&body, "src"), "all");
-        assert!(node(&body, "packages/a").get("namespace").is_none());
+        assert_eq!(folder_namespace(&body, "."), Value::Null);
+        assert_eq!(
+            body["folderMemberships"],
+            json!([
+                { "nodeId": "packages", "namespace": "all" },
+                { "nodeId": "src", "namespace": "all" },
+            ])
+        );
     }
 
     /// Only the outermost nested projects are nodes, as leaves; their ids

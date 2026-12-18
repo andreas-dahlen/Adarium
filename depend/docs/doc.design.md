@@ -85,7 +85,7 @@ have three levels:
 | 2 | `shared` | `src/shared/**` |
 | 3 (highest) | `ui` | `src/shared/widgets/**`, `lib/**` |
 
-What the levels leave out carries no meaning: how patterns are grouped into declarations, dead copies of patterns, the order of patterns inside a declaration, and declarations without patterns. So an empty declaration doesn't make a namespace exist anywhere; a namespace is visible only through its classifications or the allowed pairs that name it. The planned check of rule names is about names, not classifications: there, an empty declaration still counts as declaring its name (see *Configuration Validity*). Levels are the unit that editing the configuration works with (see *Editing the configuration*).
+What the levels leave out carries no meaning: how patterns are grouped into declarations, dead copies of patterns, the order of patterns inside a declaration, and declarations without patterns. So an empty declaration doesn't make a namespace exist anywhere; a namespace is visible only through its classifications or the allowed pairs that name it. The check of rule names is about names, not classifications: there, an empty declaration still counts as declaring its name (see *Configuration Validity*). Levels are the unit that editing the configuration works with (see *Editing the configuration*).
 
 ### Pattern Matching
 
@@ -110,7 +110,7 @@ Patterns are compiled with `globset`'s `Glob::new`, so every option is at its de
 
 - `*` crosses `/`, because `literal_separator` is off. `src/*` and `src/**` therefore match exactly the same paths.
 - `X/**` never matches `X` itself.
-- A trailing `/` in a pattern has no directory meaning: it is a literal character. Paths are never matched with a trailing separator, so such a pattern matches nothing. The one exception is the pattern `**/` on its own: `globset` reads a leading `**/` as `**`, so `**/` matches every path, exactly like `**`.
+- A trailing `/` in a pattern has no directory meaning: it is a literal character. Paths are never matched with a trailing separator, so such a pattern matches nothing. The exception is a pattern made only of `**` components, such as `**/` or `**/**/`: `globset` reads it as `**`, so it matches every path. `src/**/` and `*/**/` still match nothing.
 - `src{,/**}` does not match `src`: with `empty_alternates` off, the empty alternative is dropped.
 - Matching is case-sensitive on every platform.
 - `\` is a separator in patterns on Windows and an escape on Unix. Paths are normalised to `/` on Windows only.
@@ -131,7 +131,7 @@ A membership has one file slot and one folder slot, and the same namespace can f
 
 ### Directory Memberships
 
-A directory can have a folder namespace. It is **presentation data only**: it is shown on the folder nodes of `GET /api/analysis` ([`doc.config-server-api.md`, *`GET /api/analysis`*](doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), and nothing else uses it. The CLI and the LSP don't present directories.
+A directory can have a folder namespace. It is **presentation data only**: it is listed for the folder nodes of `GET /api/analysis`, in `folderMemberships` ([`doc.config-server-api.md`, *`GET /api/analysis`*](doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics)), and nothing else uses it. The CLI and the LSP don't present directories.
 
 - A directory is matched by its own project-relative path, against the `folders` declarations only, with the same globs and the same last-match-wins order as a file's folder namespace. There is no separate matching policy for directories.
   - `src/ui/**` matches the directories below `src/ui`, not `src/ui` itself (see *Glob Syntax*).
@@ -158,7 +158,7 @@ Because order, duplicates and grouping carry no meaning, a rule has no identity 
 
 - An import is allowed when any namespace of the source and any namespace of the dependency form an allowed pair.
 - Imports within the same namespace are **not** allowed implicitly. A namespace that may import itself needs a rule that says so.
-- Rule names aren't validated. A name in `namespaces` or `allowImports` that no declaration defines still forms allowed pairs, but it matches no file, so they allow nothing: a misspelt name shows up as violations, never as an allowed import. **Planned (`dp-c2mg5-b`):** such a name also produces a configuration warning; what the rule allows doesn't change (see *Configuration Validity*).
+- A name in `namespaces` or `allowImports` that no declaration defines still forms allowed pairs, but it matches no file, so they allow nothing: a misspelt name shows up as violations, never as an allowed import. It also produces a configuration warning, which doesn't change what the rule allows (see *Configuration Validity*).
 - An unclassified source or dependency is always a violation, whatever the rules say. An unresolved import has no target to classify, so it is an undefined dependency (see *Unresolved imports*).
 
 Every analysed import gets a verdict: it is either allowed or it is one violation, of exactly one kind. So an import without a violation is allowed. The first matching kind applies:
@@ -249,7 +249,7 @@ An excluded file is outside the analysis entirely:
 
 Resolved imports are judged by their resolved path, after symlinks are followed. Non-source imports are ignored first. Imports that leave the project root or point into a nested project get a scope warning before exclusions are considered.
 
-A source file that cannot be read, for example because it is not valid UTF-8, is not excluded. It stays in the dependency graph and is classified by its path like any other file, but it has no imports of its own. The failure is logged. Likewise, a resolved import target that the source walk did not find (for example in a directory that could not be listed) is added to the graph without its imports. Every resolved import therefore points at a file in the graph.
+A source file that cannot be read, for example because it is not valid UTF-8, is not excluded. It stays in the dependency graph and is classified by its path like any other file, but it has no imports of its own. The failure is logged, and recorded as a problem of the source tree, which makes the analysis partial: `GET /api/analysis` returns it ([`doc.config-server-api.md`, *The stages' parts*](doc.config-server-api.md#the-stages-parts)). Likewise, a resolved import target that the source walk did not find (for example in a directory that could not be listed) is added to the graph without its imports. Every resolved import therefore points at a file in the graph.
 
 ## Project Boundaries
 
@@ -321,12 +321,12 @@ When `depend` writes a configuration (`depend init`), `specifierPolicy` is omitt
 
 ## Configuration Validity
 
-**Planned (`dp-c2mg5-b`).** Every entry point checks a project's `depend.json` in the same way before it analyses the project, so the CLI, the language server and the API agree on whether a configuration is valid. Today they don't (see *Commands*, *Configuration errors*). A problem with the configuration is one of two kinds:
+Every entry point checks a project's `depend.json` in the same way when it loads it, before it analyses the project, so the CLI, the language server and the API agree on whether a configuration is valid (`dp-c2mg5-b`). A problem with the configuration is one of two kinds:
 
 - **A configuration failure:** the configuration can't be used. The project isn't analysed as though it were valid, and no part of the configuration is used on its own.
 - **A configuration warning:** the configuration is understood and is used exactly as written. Analysis continues, and the warning is reported alongside its results.
 
-How failures and warnings are represented, and how each interface presents them, isn't specified yet. They are decided with the shared outcome model of roadmap feature `dp-c2mg5`.
+How each interface presents a failure is in *Commands* (*Configuration errors*). Warnings are logged at warning level, which `lint` shows with `--verbose` and the language server in its output channel. The API returns both as typed records, warnings beside a result that stays complete ([`doc.config-server-api.md`, *Configuration warnings*](doc.config-server-api.md#configuration-warnings) and [*Configuration failures*](doc.config-server-api.md#configuration-failures)). How the CLI and the language server present them in more detail is being settled in roadmap ticket `dp-c2mg5-d`. How they are kept in the code is in [`doc.architecture.md`, *The configuration's problems*](doc.architecture.md#the-configurations-problems).
 
 Every check here depends on the configuration alone, never on the project's files, so it gives the same answer for a whole project and for a single document.
 
@@ -334,7 +334,7 @@ Every check here depends on the configuration alone, never on the project's file
 
 - `depend.json` can't be read, isn't valid UTF-8, or starts with a UTF-8 byte-order mark.
 - It isn't valid JSON, comments and trailing commas included.
-- Its top-level value isn't a JSON object.
+- Its top-level value isn't a JSON object, or a declaration or a rule isn't one. An array is never read in place of an object, even with its values in the right order.
 - A key that the format doesn't define, at the top level or inside a declaration or a rule. There are no exceptions; `"$schema"` is rejected too.
 - A required field is missing (`namespace` and `patterns` in a declaration, `namespaces` and `allowImports` in a rule), a value has the wrong type, or a key appears twice in the same object.
 - An unknown `specifierPolicy` (see *Specifier Policy*).
@@ -345,13 +345,13 @@ Every check here depends on the configuration alone, never on the project's file
 - **An empty namespace name** (`""`), in a declaration or in a rule. It stays an ordinary namespace.
 - **A rule that names a namespace no declaration has,** in `namespaces` or `allowImports`. A declaration in either collection counts, with or without patterns. The rule still allows nothing for that name (see *Rule Evaluation*).
 - **A dead copy:** a pattern whose exact text appears again in a later declaration of the same collection. The later declaration always wins for the paths both match, so the earlier copy never decides any path (see *Pattern Ownership* and *Levels*). Patterns are compared as text: `src/*` and `src/**` aren't copies of each other.
-- **A pattern that can never match** the paths `depend` supplies, which are project-relative, with `/` separators, never empty, and with no leading `/` or `./`, no trailing `/`, and no `.`, `..` or empty component. These forms are recognised, when they don't occur inside an alternative (`{…}`), a character class (`[…]`) or an escape:
+- **A pattern that can never match** the paths `depend` supplies, which are project-relative, with `/` separators, never empty, and with no leading `/` or `./`, no trailing `/`, and no `.`, `..` or empty component. These forms are recognised in a pattern that contains no alternative (`{…}`), character class (`[…]`) or escape (`\`), since each of those can make or break a match:
   - a leading `/`, as in `/src/**`;
   - a `.`, `..` or empty component, as in `./src/**`, `src/../lib/**` or `src//a.ts`;
-  - a trailing `/`, as in `src/` or `src/**/`, but not `**/`, which matches every path (see *Glob Syntax*);
+  - a trailing `/`, as in `src/` or `src/**/`, but not in a pattern made only of `**` components, such as `**/` or `**/**/`, which matches every path (see *Glob Syntax*);
   - the empty pattern, `""`.
 
-  Other patterns that can never match aren't detected. The recognised forms follow today's glob behaviour, which may change ([`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns)).
+  A pattern with several of these forms gets one warning. Other patterns that can never match aren't detected, among them every pattern with an alternative, a class or an escape. The recognised forms follow today's glob behaviour, which may change ([`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns)).
 
 **Not reported.** These are valid and carry their ordinary meaning:
 
@@ -380,7 +380,7 @@ In the LSP all diagnostics have warning severity. Scope and specifier warnings c
 
 ### Terms on each surface
 
-`doc.design.md`, the CLI, the LSP, the API and the frontend share one vocabulary, and changing a term is one decision covering every surface it appears on ([`CLAUDE.md`, *One vocabulary across surfaces*](../CLAUDE.md#working-rules)). Each surface words its messages for its own medium. Today the terms for imports and for what the rules allow are:
+`doc.design.md`, the CLI, the LSP, the API and the frontend share one vocabulary, and changing a term is one decision covering every surface it appears on ([`CLAUDE.md`, *One vocabulary across surfaces*](../CLAUDE.md#working-rules)). Each surface words its messages for its own medium. Today the terms for imports, for what the rules allow, and for the outcome of an analysis are:
 
 | What it describes | This document | CLI | LSP | API | Frontend |
 |---|---|---|---|---|---|
@@ -388,12 +388,17 @@ In the LSP all diagnostics have warning severity. Scope and specifier warnings c
 | Both sides classified, and no rule allows the import | "disallowed", kind `disallowed-import` | code `disallowed-import`: "Source … cannot import dependency …" | "Import violates namespace dependency rules." | `kind: "disallowed-import"` | status `disallowed` |
 | A side has no namespace | "unclassified", kinds `undefined-*` | codes `undefined-*`. The messages say a side "has no namespace" or doesn't "belong to a namespace", and use "unassigned source" and "unassigned dependency" as fallback labels | "… has no namespace defined." | `kind: "undefined-…"` | status `unclassified` |
 | Namespace A may import namespace B | a rule (`allowImports`), which defines **allowed pairs** | — | — | `allowedPairs` (`AllowedPair`) in `/api/analysis`; `NamespaceRule` in `/api/config` | — |
+| Whether a result is complete | an outcome: **complete**, **partial** or **failed** | not reported (`dp-c2mg5-d`) | not reported (`dp-c2mg5-d`) | `status: "ok"`, `"partial"` or `"failed"` | `ok` and `failed` only (`dp-yc58u`) |
+| Something a stage couldn't process | a **problem** of the source tree or of discovery | a warning log line, shown with `--verbose` | a log line in the output channel | `problems`: `SourceTreeProblem`, `DiscoveryProblem` | — |
+| Something in the configuration that deserves attention | a **configuration warning** | "Configuration warning in the project at …", shown with `--verbose` | the same line in the output channel | `warnings` (`ConfigWarning`) | — |
+| Why a result couldn't be produced | a **failure**; for the configuration, a **configuration failure** | an error log line | the configuration's in the output channel | `failure`: `ConfigFailure`, `SourceTreeFailure`, `AnalysisFailure` | the message of the old contract (`dp-yc58u-a`) |
 
 The surfaces differ in a few places. These differences are known, and are left as they are until a change of term is decided for every surface at once:
 
 - A missing namespace is "unclassified" in this document's prose, `undefined-*` in the codes, and "unassigned" in the CLI's fallback labels. Those labels appear in three of the four violation messages, all but `undefined-both-namespaces` (`src/violations/describe_violation.rs`).
 - This document uses "disallowed" for both kinds of violation ("Dependencies involving unclassified files are disallowed"), while `disallowed-import` is only one of them.
 - "Allowed" describes both an import's verdict and what the rules allow.
+- The API's `ok` is this document's "complete". "Warning" also names scope and specifier warnings, which are findings, so the configuration's are always "configuration warnings", never only "warnings", outside the configuration's own part of a response.
 
 ## Initialisation
 
@@ -644,19 +649,13 @@ Errors common to every command:
 
 An argument error stops `depend` before the command runs. The message names the argument, for example `error: invalid value 'src/a.ts' for '[directory]': not a directory`; when standard error is a terminal, it is coloured.
 
-**Configuration errors.** A project's `depend.json` can fail at two different moments:
+**Configuration errors.** Every interface checks a project's `depend.json` when it loads it, with the same checks (see *Configuration Validity*), so a configuration failure, an invalid glob pattern included, is the same failure everywhere:
 
-- **When the file is loaded:** invalid JSON, a missing required field, or an unknown `specifierPolicy`.
-- **During analysis:** an invalid glob pattern, which fails only when the patterns are compiled.
+| `lint` | `lsp` | `config-server` API |
+|---|---|---|
+| The project's analysis fails: `Failed to analyze project "<root>": …` is logged as an error, exit `1`. The other projects are still reported | At startup, `Depend configuration error in <root>: …` is shown as a message and logged as an error, so it also appears in the server's output channel. The project isn't analysed and its documents get no diagnostics; the other projects are served | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
 
-Each interface reports a failure where it meets it, so the same problem is classified differently:
-
-| Failure | `lint` | `lsp` | `config-server` API |
-|---|---|---|---|
-| When loading | The project's analysis fails: `Failed to analyze project …` is logged as an error, exit `1` | `Depend configuration error: …` at startup; the project then gets no diagnostics | `GET /api/config` and `GET /api/analysis` both report the project as `failed` |
-| During analysis | The same as when loading | `Depend analysis error in <root>: …` after the startup analysis | `GET /api/config` succeeds; `GET /api/analysis` reports `failed` |
-
-Every failure reaches the user as a message only. No interface tells the two kinds apart in a structured way. Giving them one meaning across the interfaces is part of roadmap feature `dp-c2mg5` ([roadmap](roadmap.md#1-consistent-project-outcomes-across-the-cli-the-lsp-and-the-api-dp-c2mg5)). **Planned (`dp-c2mg5-b`):** an invalid glob pattern becomes a failure detected before analysis, like the others, and every interface applies the same checks (see *Configuration Validity*).
+The message says what failed: `depend.json` couldn't be read, isn't valid UTF-8, starts with a byte-order mark, or is invalid, with `serde_json`'s description and its line and column; or every invalid glob pattern, each with its collection and namespace. It never contains an absolute path: each interface names the project itself. The API reports each failure as structured data instead, with its reason ([`doc.config-server-api.md`, *Configuration failures*](doc.config-server-api.md#configuration-failures)). In the CLI and the language server every failure still reaches the user as a message only; their presentation is roadmap ticket `dp-c2mg5-d`.
 
 ### `lint`
 
@@ -664,10 +663,10 @@ Lints its directory (see *The directory*) and prints the diagnostics (see *Diagn
 
 - It finds the project that owns the directory (see *Project Boundaries*) and analyses that project as a whole, with its configuration: imports are resolved and judged against the whole project, and nested projects keep their boundaries. Every project nested below the directory is analysed too, each with its own configuration.
 - It reports only the findings of files at or below the directory, each with its path relative to its own project's root. Linting `src` therefore reports exactly what linting the project's root reports for the files under `src`, in the same order, and from a project's root it reports everything, its nested projects included. A finding belongs to the file that contains the import, so an import into the directory from a file outside it is not reported.
-- Exit `1` when a reported finding is a rule violation, or when the analysis of any analysed project failed (for example because its `depend.json` is invalid; the failure is logged as an error).
+- Exit `1` when a reported finding is a rule violation, or when the analysis of any analysed project failed (for example because its `depend.json` is invalid). Each failure is logged as an error, `Failed to analyze project "<root>": …`: a project whose configuration fails and whose root can't be listed logs both, the configuration's first.
 - Exit `0` otherwise. Warnings never affect the exit code, and neither do violations outside the directory.
 - Exit `2` when no directory at or above it contains a `depend.json`: ``Application failed: no depend.json in <directory> or any directory above it; run `depend init` to create one``. A directory that holds several projects but no `depend.json` of its own, such as a monorepo root, can't be linted in one run; lint each project instead.
-- Exit `2` when the directory itself can't be read: `Application failed: could not read <directory>: …`. A directory it can't read *below* the project's root, such as one between the project's root and the directory, is only logged as a warning, as for discovery (see *Project Boundaries*): projects beneath it are not found, exactly as when linting from the project's root.
+- Exit `2` when the directory itself can't be read: `Application failed: could not read <directory>: …`. Exit `2` too when its project's root can't be listed, so its projects can't be discovered: `Application failed: could not list <root> to discover projects: …`. A directory it can't read *below* the project's root, such as one between the project's root and the directory, is only logged as a warning, as for discovery (see *Project Boundaries*): projects beneath it are not found, exactly as when linting from the project's root.
 - Exit `2` when the directory is excluded, meaning a component of its path below its project's root is an excluded name (see *Exclusions*), as in `dist` or `dist/sub`: `Application failed: <directory> is excluded from the analysis of the project at <root>`. A directory that merely contains excluded directories is linted as usual.
 
 ### `init`
@@ -678,9 +677,9 @@ Writes a starting `depend.json` in its directory: see *Initialisation*, includin
 
 Runs the language server over stdio, for an editor. stdout carries only the JSON-RPC protocol.
 
-- At startup it discovers the projects under its directory and loads each `depend.json` once. That snapshot is the project's configuration until the server restarts: the startup analysis and every later document analysis use it. Discovery and configuration errors are shown to the user as messages, and a project whose configuration can't be loaded isn't analysed. **Planned (`dp-c2mg5-b`):** a configuration failure, an invalid pattern included, is reported in the server's output channel with the project it belongs to (see *Configuration Validity*).
-- It then analyses every project and publishes diagnostics for each file that has any. A project whose analysis fails (for example because a glob pattern in its `depend.json` is invalid; patterns are compiled only during analysis) is shown to the user as an error message, and its files get no diagnostics.
-- When a document is opened or saved, it analyses that document's text as the editor sends it, not the file on disk. A document opened through a symlink is analysed as its real file, the one the CLI analyses (see *Analysed Imports*): its real path decides its project, its namespaces and how its imports resolve, and its diagnostics are published to the document the editor opened. A path that cannot be resolved, for example because the file is no longer on disk, is used as it is. A document belongs to the one project that owns its path (see *Project Boundaries*). An excluded document gets no diagnostics. If a document's analysis fails, it gets no new diagnostics and the failure is only logged: the cause is its project's configuration, which was already reported at startup.
+- At startup it discovers the projects under its directory and loads each `depend.json` once. That snapshot is the project's configuration until the server restarts: the startup analysis and every later document analysis use it. Each configuration is checked when it is loaded (see *Configuration Validity*). Discovery and configuration errors are shown to the user as messages. A discovery error names the directory that couldn't be listed: `Depend discovery error: could not list <directory> to discover projects: …`. A configuration failure, an invalid pattern included, names its project, `Depend configuration error in <root>: …`, and is also logged as an error, so it appears in the server's output channel. A project whose configuration fails isn't analysed, and the server keeps serving the others.
+- It then analyses every project and publishes diagnostics for each file that has any. A project whose analysis fails is shown to the user as an error message, `Depend analysis error in <root>: …`, and its files get no diagnostics. Its configuration has already been checked, so in practice this happens only when the project root can't be listed.
+- When a document is opened or saved, it analyses that document's text as the editor sends it, not the file on disk. A document opened through a symlink is analysed as its real file, the one the CLI analyses (see *Analysed Imports*): its real path decides its project, its namespaces and how its imports resolve, and its diagnostics are published to the document the editor opened. A path that cannot be resolved, for example because the file is no longer on disk, is used as it is. A document belongs to the one project that owns its path (see *Project Boundaries*). An excluded document gets no diagnostics. If a document's analysis fails, it gets no new diagnostics and the failure is only logged.
 - Diagnostics are described under *Diagnostics Output*.
 - **Known limitation:** each `depend.json` is read only at startup. A changed configuration takes effect only after the language server restarts.
 

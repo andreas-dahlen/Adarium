@@ -5,7 +5,8 @@ mod write_depend_config;
 pub const CONFIG_FILE_NAME: &str = "depend.json";
 
 pub use load_depend_config::{
-    DependConfig, NamespaceDeclaration, NamespaceRule, SpecifierPolicy, load_depend_config,
+    DependConfig, LoadError, NamespaceDeclaration, NamespaceRule, SpecifierPolicy,
+    load_depend_config,
 };
 
 pub use write_depend_config::write_depend_config;

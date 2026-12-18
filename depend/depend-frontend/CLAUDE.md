@@ -35,7 +35,7 @@ If the UI needs domain information that the API doesn't expose, extend the API (
 
 - fetches an absolute, same-origin path (`/api/…`), with ids passed through `encodeURIComponent`, because ids contain `/`;
 - rejects with the server's `{ "error": … }` message on a non-2xx status;
-- for a per-project endpoint, resolves with `status: 'ok' | 'failed'`. A broken `depend.json` is a state of the project to show the user, not a failed request.
+- otherwise resolves with the response, whose `status` is its outcome: `'ok'`, `'partial'` or `'failed'`, as far as the endpoint's type allows. A broken `depend.json`, an unreadable source file or an incomplete discovery is a state to show the user, not a failed request ([the contract's *Outcomes*](../docs/doc.config-server-api.md#outcomes)).
 
 Treat ids as opaque: compare them and pass them back, and show `name` to the user.
 
@@ -89,7 +89,7 @@ None of these is caught by the type check or a test.
 
 From `depend-frontend/`:
 
-- `pnpm run type` type-checks.
+- `pnpm run type` type-checks. **Until `dp-yc58u-a`,** it and `pnpm run build` fail: the generated API types follow the outcome contract, which `src/pages/Project.tsx`, `src/workspace/filesystem/collapsedFolderIndicators.ts` and `src/test/analysisFixture.ts` don't use yet. So `just build-frontend`, `just dist` and `just build-vscode` fail too; `just dev-frontend` doesn't type-check, and still runs ([roadmap](docs/roadmap.md#4a-adopt-the-outcome-contract-dp-yc58u-a)).
 - `pnpm run oxlint` and `pnpm run eslint` lint. Their configuration comes from the workspace's `lint` package.
 - `pnpm exec vitest run` runs the tests once (`pnpm run test` watches). They run in Vitest's Node environment with the Vite configuration, and need no configuration of their own. When you change a behaviour, add or update its test.
   - **Where tests live.** Tests are in `src/test/`, which mirrors `src/`. For example, the test of `src/workspace/imports/dependencyConnectors.ts` is `src/test/workspace/imports/dependencyConnectors.test.ts`.

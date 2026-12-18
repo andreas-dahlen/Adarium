@@ -4,6 +4,7 @@
 //! the rules every endpoint follows. `config_server` hosts this router; it
 //! holds no API logic itself.
 
+mod api_problems;
 mod api_returns;
 mod api_router;
 #[path = "get_analysis/get_analysis.rs"]

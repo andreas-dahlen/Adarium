@@ -1,17 +1,24 @@
-use std::fs;
+use std::fs::{self, ReadDir};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::dependencies::describe_source_tree_problem::{SourceTreeProblem, SourceTreeProblemKind};
 use crate::dependencies::is_excluded::{has_excluded_component, nested_root_containing};
 
 #[derive(Debug)]
 pub(super) struct ProjectPaths {
     pub(super) files: Vec<PathBuf>,
+    /// What the walk couldn't list or inspect, in the order it was met.
+    pub(super) problems: Vec<SourceTreeProblem>,
 }
 
 /// Every file under `root`, relative to it, except excluded ones. Symlinks
 /// are not followed: a symlinked file or directory is skipped (imports
 /// through a symlink are resolved to their real target by the resolver).
+///
+/// A root that can't be listed is an error. Below it, a directory that can't
+/// be listed and an entry that can't be inspected are recorded in
+/// `problems`, and the walk continues.
 pub(super) fn gather_paths(
     root: &Path,
     exclusions: &[String],
@@ -19,89 +26,102 @@ pub(super) fn gather_paths(
 ) -> io::Result<ProjectPaths> {
     let entries = fs::read_dir(root)?;
 
-    let mut paths = ProjectPaths { files: Vec::new() };
+    let mut paths = ProjectPaths {
+        files: Vec::new(),
+        problems: Vec::new(),
+    };
 
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                log::warn!(
-                    "Failed to read directory entry in {}: {error}",
-                    root.display()
-                );
-                continue;
-            }
-        };
-        load_node(&entry.path(), root, &mut paths, exclusions, excluded_paths);
-    }
-
-    fn load_node(
-        current: &Path,
-        root: &Path,
-        paths: &mut ProjectPaths,
-        exclusions: &[String],
-        excluded_paths: &[PathBuf],
-    ) {
-        if current.strip_prefix(root).is_ok_and(|relative| {
-            has_excluded_component(relative, exclusions)
-                || nested_root_containing(relative, excluded_paths).is_some()
-        }) {
-            return;
-        }
-
-        // `symlink_metadata` doesn't follow symlinks, so a symlink is seen
-        // as one and skipped. Following them could loop or leave the root.
-        let file_type = match fs::symlink_metadata(current) {
-            Ok(metadata) => metadata.file_type(),
-            Err(error) => {
-                log::warn!("Failed to read metadata of {}: {error}", current.display());
-                return;
-            }
-        };
-
-        if file_type.is_symlink() {
-            return;
-        }
-
-        if file_type.is_file() {
-            if let Ok(relative) = current.strip_prefix(root) {
-                paths.files.push(relative.to_path_buf());
-            }
-            return;
-        }
-
-        if !file_type.is_dir() {
-            return;
-        }
-
-        let entries = match fs::read_dir(current) {
-            Ok(entries) => entries,
-            Err(error) => {
-                log::warn!(
-                    "Failed to read directory entry in {}: {error}",
-                    current.display()
-                );
-                return;
-            }
-        };
-
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    log::warn!(
-                        "Failed to read directory entry in {}: {error}",
-                        current.display()
-                    );
-                    continue;
-                }
-            };
-
-            load_node(&entry.path(), root, paths, exclusions, excluded_paths)
-        }
-    }
+    walk_entries(
+        entries,
+        Path::new(""),
+        root,
+        exclusions,
+        excluded_paths,
+        &mut paths,
+    );
 
     Ok(paths)
+}
+
+/// `directory` is relative to `root`; the root itself is empty. Listing stops
+/// at the first entry error, which is recorded against `directory`.
+fn walk_entries(
+    entries: ReadDir,
+    directory: &Path,
+    root: &Path,
+    exclusions: &[String],
+    excluded_paths: &[PathBuf],
+    paths: &mut ProjectPaths,
+) {
+    for entry in entries {
+        match entry {
+            Ok(entry) => load_node(&entry.path(), root, exclusions, excluded_paths, paths),
+            Err(error) => {
+                paths.problems.push(SourceTreeProblem {
+                    path: directory.to_path_buf(),
+                    kind: SourceTreeProblemKind::ListingInterrupted(error),
+                });
+                break;
+            }
+        }
+    }
+}
+
+fn load_node(
+    current: &Path,
+    root: &Path,
+    exclusions: &[String],
+    excluded_paths: &[PathBuf],
+    paths: &mut ProjectPaths,
+) {
+    // Every walked path is built from `root`, so this can't fail.
+    let Ok(relative) = current.strip_prefix(root) else {
+        return;
+    };
+
+    // Checked before the entry is inspected, so an excluded entry is never
+    // inspected and never reported.
+    if has_excluded_component(relative, exclusions)
+        || nested_root_containing(relative, excluded_paths).is_some()
+    {
+        return;
+    }
+
+    // `symlink_metadata` doesn't follow symlinks, so a symlink is seen as one
+    // and skipped. Following them could loop or leave the root.
+    let file_type = match fs::symlink_metadata(current) {
+        Ok(metadata) => metadata.file_type(),
+        Err(error) => {
+            paths.problems.push(SourceTreeProblem {
+                path: relative.to_path_buf(),
+                kind: SourceTreeProblemKind::EntryNotInspected(error),
+            });
+            return;
+        }
+    };
+
+    if file_type.is_symlink() {
+        return;
+    }
+
+    if file_type.is_file() {
+        paths.files.push(relative.to_path_buf());
+        return;
+    }
+
+    // Sockets, FIFOs and other entries that are neither files nor
+    // directories are skipped without a record.
+    if !file_type.is_dir() {
+        return;
+    }
+
+    match fs::read_dir(current) {
+        Ok(entries) => walk_entries(entries, relative, root, exclusions, excluded_paths, paths),
+        Err(error) => paths.problems.push(SourceTreeProblem {
+            path: relative.to_path_buf(),
+            kind: SourceTreeProblemKind::DirectoryNotListed(error),
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -204,6 +224,24 @@ mod tests {
         let paths = gather_sorted(root).unwrap();
 
         assert_eq!(paths.files, vec![PathBuf::from("src/real/a.ts")]);
+    }
+
+    /// Sockets, like FIFOs and other entries that are neither files nor
+    /// directories, are skipped on purpose: they are not problems.
+    #[cfg(unix)]
+    #[test]
+    fn skips_sockets_without_a_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.ts"), "").unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(root.join("src/s.sock")).unwrap();
+
+        let paths = gather_sorted(root).unwrap();
+
+        assert_eq!(paths.files, vec![PathBuf::from("src/a.ts")]);
+        assert!(paths.problems.is_empty(), "{:?}", paths.problems);
     }
 
     /// A symlink back to an ancestor would otherwise be walked until the OS

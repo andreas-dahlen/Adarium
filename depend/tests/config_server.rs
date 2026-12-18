@@ -404,7 +404,9 @@ async fn lists_projects_under_the_root() {
     assert_eq!(root_only.header("content-type"), Some("application/json"));
     assert_eq!(
         root_only.body,
-        format!(r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}}]}}"#)
+        format!(
+            r#"{{"status":"ok","projects":[{{"id":".","name":"{root_name}","parentId":null}}],"problems":[]}}"#
+        )
     );
 
     std::fs::create_dir_all(server.root().join("packages/a")).unwrap();
@@ -415,7 +417,7 @@ async fn lists_projects_under_the_root() {
     assert_eq!(
         listed.body,
         format!(
-            r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}},{{"id":"packages/a","name":"a","parentId":"."}}]}}"#
+            r#"{{"status":"ok","projects":[{{"id":".","name":"{root_name}","parentId":null}},{{"id":"packages/a","name":"a","parentId":"."}}],"problems":[]}}"#
         )
     );
 }
@@ -469,6 +471,34 @@ async fn analyses_a_project_under_the_root() {
     let body: serde_json::Value = serde_json::from_str(&nested.body).unwrap();
     assert_eq!(body["status"], "ok");
     assert_eq!(body["projectId"], "packages/a");
+
+    // A source file that isn't UTF-8 makes the analysis partial; the tree
+    // and the findings are still there.
+    std::fs::write(server.root().join("src/latin.ts"), b"// caf\xe9\n").unwrap();
+
+    let partial = http(address, "GET", "/api/analysis?project=.").await;
+    assert_eq!(partial.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&partial.body).unwrap();
+    assert_eq!(body["status"], "partial");
+    assert_eq!(
+        body["sourceTree"]["problems"],
+        serde_json::json!([{ "path": "src/latin.ts", "kind": "file-not-utf8" }])
+    );
+    assert_eq!(body["violations"][0]["edgeId"], "e1");
+
+    // A configuration that can't be used fails the analysis, with its typed
+    // reason, and the source tree's part is still reported.
+    std::fs::write(server.root().join("depend.json"), "{ \"rule\": [] }").unwrap();
+
+    let failed = http(address, "GET", "/api/analysis?project=.").await;
+    assert_eq!(failed.status, 200);
+    let body: serde_json::Value = serde_json::from_str(&failed.body).unwrap();
+    assert_eq!(body["status"], "failed");
+    assert_eq!(body["configuration"]["failure"]["kind"], "invalid");
+    assert_eq!(body["configuration"]["failure"]["category"], "data");
+    assert_eq!(body["sourceTree"]["status"], "ok");
+    assert_eq!(body["analysis"], serde_json::Value::Null);
+    assert!(body.get("nodes").is_none(), "{body}");
 }
 
 /// The server's directory reaches the config endpoint, which discovers projects and reads
@@ -547,7 +577,7 @@ async fn serves_the_project_that_owns_its_directory() {
     assert_eq!(
         body,
         format!(
-            r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}},{{"id":"packages/a","name":"a","parentId":"."}},{{"id":"packages/b","name":"b","parentId":"."}}]}}"#
+            r#"{{"status":"ok","projects":[{{"id":".","name":"{root_name}","parentId":null}},{{"id":"packages/a","name":"a","parentId":"."}},{{"id":"packages/b","name":"b","parentId":"."}}],"problems":[]}}"#
         )
     );
 }
@@ -564,7 +594,7 @@ async fn inside_a_nested_project_serves_that_project() {
 
     assert_eq!(
         body,
-        r#"{"projects":[{"id":".","name":"a","parentId":null}]}"#
+        r#"{"status":"ok","projects":[{"id":".","name":"a","parentId":null}],"problems":[]}"#
     );
 }
 
@@ -581,7 +611,7 @@ async fn from_an_excluded_directory_serves_the_project_above() {
 
     assert!(
         body.starts_with(&format!(
-            r#"{{"projects":[{{"id":".","name":"{root_name}","parentId":null}}"#
+            r#"{{"status":"ok","projects":[{{"id":".","name":"{root_name}","parentId":null}}"#
         )),
         "{body}"
     );
@@ -1013,4 +1043,50 @@ async fn config_without_a_project_fails_without_opening_a_browser() {
 
     assert_fails_without_a_project(&mut server).await;
     assert!(!browser.was_run(), "no browser without a server");
+}
+
+/// Discovery fails when the server's directory can no longer be listed. Every
+/// endpoint that discovers answers `500` with the cause only: responses never
+/// contain an absolute path. The server's log names the directory.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_discovery_failure_is_a_500_without_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let set_mode = |path: &std::path::Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    let mut server = ServerProcess::spawn(&[]);
+    let address = server.read_address().await;
+    let root = server.root().canonicalize().unwrap();
+
+    set_mode(&root, 0o311);
+    if std::fs::read_dir(&root).is_ok() {
+        set_mode(&root, 0o755);
+        eprintln!("skipped: permissions don't prevent reading here (running as root?)");
+        return;
+    }
+
+    let projects = http(address, "GET", "/api/projects").await;
+    let config = http(address, "GET", "/api/config?project=.").await;
+    let logged = server.read_stderr_until("to discover projects").await;
+
+    set_mode(&root, 0o755);
+
+    let root_text = root.display().to_string();
+    for (label, response) in [("projects", &projects), ("config", &config)] {
+        assert_eq!(response.status, 500, "{label}: {}", response.body);
+        let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains("Permission denied"), "{label}: {error}");
+        assert!(
+            !response.body.contains(&root_text),
+            "{label}: {}",
+            response.body
+        );
+    }
+    assert!(
+        logged.contains(&format!("could not list {root_text} to discover projects")),
+        "{logged}"
+    );
 }

@@ -1,8 +1,10 @@
 # Project outcomes: stage investigations
 
-*Working document · started 2026-12-15 · under discussion: directions agreed for the source tree and for resolution's error handling, with resolution's open questions still to decide; configuration investigated and specified as Planned in doc.design.md; directions agreed for discovery, with protecting uncertain boundaries and its remaining questions open; nothing implemented*
+*Working document · started 2026-12-15 · updated 2026-12-17 · the stage investigations are complete and the shared principles are agreed; the implementation plan is under review; resolution's open questions are left to its own point; the source tree's point (`dp-c2mg5-f`), discovery's (`dp-c2mg5-h`), the configuration's (`dp-c2mg5-b`), the project's composition (`dp-c2mg5-a`) and the API's outcomes (`dp-c2mg5-c`) are implemented, the others aren't*
 
-Roadmap feature [`dp-c2mg5`](roadmap.md#1-consistent-project-outcomes-across-the-cli-the-lsp-and-the-api-dp-c2mg5) gives the CLI, the LSP and the API one meaning for an outcome: a complete result, a partial one, or a failure. Instead of designing that model up front, each stage of the backend is investigated on its own: its natural failures, what can still be produced, whether recovering is meaningful and trustworthy, and what it should return to its caller. This document holds those investigations while they are under discussion. The shared model is decided from them in `dp-c2mg5-a`. Then each stage's lasting decisions move to [`doc.design.md`](doc.design.md) (behaviour) or [`doc.architecture.md`](doc.architecture.md) (code organisation), and this document is removed.
+Roadmap feature [`dp-c2mg5`](roadmap.md#1-consistent-project-outcomes-across-the-cli-the-lsp-and-the-api-dp-c2mg5) gives the CLI, the LSP and the API one meaning for the outcome of an analysis: a complete result, a partial one, or a failure. Instead of designing that model up front, each stage of the backend was investigated on its own: its natural failures, what can still be produced, whether recovering is meaningful and trustworthy, and what it should return to its caller. The principles that came out of those investigations are agreed, and recorded as **Planned** in [`doc.architecture.md`, *How analysis problems are kept*](doc.architecture.md#how-analysis-problems-are-kept).
+
+This document holds two things. The [*Implementation plan*](#implementation-plan) comes first: the points the feature is built in, what each one follows and what it still has to settle. After it come the stage investigations whose points aren't all built, with the facts the points rely on. When a point is built, its lasting decisions move to [`doc.design.md`](doc.design.md) (behaviour), [`doc.architecture.md`](doc.architecture.md) (code organisation) or [`doc.config-server-api.md`](doc.config-server-api.md) (the HTTP contract), and its part of this document is removed. The document goes with the last point.
 
 Statements are marked by kind:
 
@@ -15,9 +17,170 @@ Statements are marked by kind:
 - **Deferred:** a question left to another investigation, named by id.
 - **Future:** a possible improvement outside the current work. It is recorded in [`future-ideas.md`](future-ideas.md), not here.
 
+## Implementation plan
+
+Each point below is a step of roadmap feature `dp-c2mg5`. The [roadmap](roadmap.md#1-consistent-project-outcomes-across-the-cli-the-lsp-and-the-api-dp-c2mg5) owns their order, status and dependencies. This section gives someone starting a point what they need without the conversations that produced it: the purpose, the scope, the decisions to follow, the questions still open, how to tell when it's done, and where the work probably lies. The facts each point relies on are in the stage investigations further down, which it links to.
+
+To take a point: read its section, the stage investigation it links to, the shared principles in [`doc.architecture.md`, *How analysis problems are kept*](doc.architecture.md#how-analysis-problems-are-kept), and [`CLAUDE.md`](../CLAUDE.md). Write a plan for review, settle the point's open questions in that plan, and implement only once the plan is approved. Then complete the ticket: the decisions move to their authoritative documents, and the point's section here is removed.
+
+### The order, and why
+
+The work goes in five stages:
+
+1. **Each stage keeps its problems.** The source tree, discovery and configuration record what they couldn't do, as data with a reason, instead of only logging it. All three are built ([`doc.architecture.md`, *The source tree's problems*](doc.architecture.md#the-source-trees-problems), [*How projects are discovered*](doc.architecture.md#how-projects-are-discovered) and [*The configuration's problems*](doc.architecture.md#the-configurations-problems)).
+2. **The project keeps independent results.** `project/` composes the stages, so that one stage's failure no longer throws away another's result. Built ([`doc.architecture.md`, *How a project's results are composed*](doc.architecture.md#how-a-projects-results-are-composed)).
+3. **The API reports `ok`, `partial` or `failed`,** and then returns the tree when the configuration can't be used. The first half is built ([`doc.config-server-api.md`, *Outcomes*](doc.config-server-api.md#outcomes)).
+4. **The CLI and the language server make failures and incomplete results visible.**
+5. **Resolution tells a missing target from an unknown one.** A decision point comes first, then its implementation.
+
+Resolution comes last for a concrete reason. Today, an import into a directory that can't be searched is reported as a violation, so `lint` exits `1`, even though the reason it gives is wrong. Once such an import becomes an unknown result, it is no longer a violation. Unless the API, the CLI and the language server can already show unknown results by then, the import disappears from every surface, and `lint` exits `0` without a word.
+
+| Point | Ticket | Depends on |
+|---|---|---|
+| [The tree when the configuration can't be used](#the-tree-when-the-configuration-cant-be-used-dp-c2mg5-e) | `dp-c2mg5-e` | none |
+| [The CLI and the language server show failures and incomplete results](#the-cli-and-the-language-server-show-failures-and-incomplete-results-dp-c2mg5-d) | `dp-c2mg5-d` | none |
+| [Decide how resolution tells missing from unknown](#decide-how-resolution-tells-missing-from-unknown-dp-c2mg5-g) | `dp-c2mg5-g` | none; can start at any time |
+| [Resolution reports unknown targets](#resolution-reports-unknown-targets-dp-c2mg5-i) | `dp-c2mg5-i` | `dp-c2mg5-g`, `dp-c2mg5-d` |
+
+### How the three levels apply to each stage
+
+The shared principles describe three levels: success, warning and error. What they mean depends on the stage, and not every stage uses all three. This table collects what the stage investigations agreed. It keeps the findings of linting out entirely: violations, scope warnings and specifier warnings are what an analysis produces, not problems with it. An import whose target is known to be missing stays a violation.
+
+| Stage | Error: no result | Warning: a result, with something to say | Not a problem at all |
+|---|---|---|---|
+| Discovery | The starting directory can't be listed | A directory or an entry below it couldn't be read, so a project may be missing from the list | Symlinks, excluded names, entries that are neither files nor directories |
+| Source tree | The project root can't be listed | A file couldn't be read, or disappeared before it was read; a directory couldn't be listed; an entry's type couldn't be determined; an imported file was missed by the walk. Each makes the result partial | Symlinks the walk skips, excluded names, nested project roots, non-source files, sockets, FIFOs |
+| Configuration | The file can't be read, parsed or accepted, or has an invalid pattern. The whole configuration is unusable; nothing of it is used | Empty namespace names, rules naming undeclared namespaces, dead copies, and patterns that can never match in the verified forms. The configuration is used as written | Declarations without patterns, and valid patterns that match no file |
+| Resolution | Never: it handles one import at a time (**Fact (code)**) | A target that couldn't be established. Which failures these are is decided in `dp-c2mg5-g` | Imports that leave the project (scope warnings, which are findings), and the kinds of import depend ignores |
+| Namespaces, rules, specifiers | None in practice: the configuration's patterns are checked when it is loaded, and an invalid glob was the only way to fail them (**Fact (code)**) | Only what they inherit from earlier stages | — |
+
+### The tree when the configuration can't be used (`dp-c2mg5-e`)
+
+- **Purpose:** a configuration failure hides the whole project in the workspace, although the tree doesn't depend on the configuration ([*The graph never sees configuration*](../CLAUDE.md#critical-reminders)).
+- **Scope:** `/api/analysis` returns `partial` when the configuration fails. The response holds the parts that don't need the configuration, `null` for the parts that do, and the configuration's failure.
+- **What it starts from:** the outcome semantics are specified and built ([`doc.config-server-api.md`, *Outcomes*](doc.config-server-api.md#outcomes)), and were shaped so that this point changes no type:
+  - the stages' parts are reported whatever the outcome, and a `partial` response can already hold a failed `configuration` part, with `analysis: null`;
+  - `PartialAnalysis` already types as `T | null` exactly the fields that come from the configuration: `fileMemberships`, `folderMemberships`, `violations`, `specifierWarnings` and `allowedPairs`. Memberships are lists beside the nodes, not fields on them, so that `null` can mean "unavailable" without colliding with "no namespace";
+  - the contract already states the edge verdict only while `violations` is available;
+  - `ProjectSnapshot::findings_outcome` judges the findings, which stay failed when the configuration fails. The tree's outcome is a second function beside it, not a new meaning for this one ([`doc.architecture.md`, *How a project's results are composed*](doc.architecture.md#how-a-projects-results-are-composed)). `scopeWarnings` come from the graph's `out_of_scope` today only through the later stages' findings; without a configuration they have to be taken from the graph.
+- **Decisions already made (Agreed):**
+  - the response never implies that there are no violations, or that every import is allowed;
+  - which parts are available and which aren't is explicit.
+- **Proposed:**
+  - **Included:** nodes, edges, scope warnings, the source tree's problems, and the configuration's failure.
+  - **`null`:** `fileMemberships`, `folderMemberships`, `violations`, `specifierWarnings` and `allowedPairs`.
+  - **What changes in the contract:** which situations make `/api/analysis` `partial`, and the example. That an edge carries no verdict while violations are `null` is already stated.
+- **Open:** the exact contents.
+- **Completion criteria:**
+  - a handler test covers each kind of configuration failure;
+  - the contract is updated;
+  - the frontend's `dp-yc58u-c` knows the result is available.
+- **Likely files:** `api/get_analysis/get_analysis.rs` and `build_tree.rs`; [`doc.config-server-api.md`](doc.config-server-api.md).
+
+### The CLI and the language server show failures and incomplete results (`dp-c2mg5-d`)
+
+- **Purpose:**
+  - **`lint` hides failures:**
+    - a project's failure is only an error log line, which `RUST_LOG=off` hides, and its exit code is `1`, the same as for violations;
+    - limitations are invisible;
+    - `lint` of a directory below a directory it can't read exits `0` without a word.
+  - **The language server shows some problems only in a pop-up, and others nowhere:**
+    - its discovery failure is shown only in a pop-up;
+    - its other problems never reach its output channel.
+- **Scope:**
+  - **The exit codes are investigated first.** Look at the current codes, how `lint` is used (CI and scripts) and the existing tests, then recommend a policy.
+  - **`lint` shows what it hides today.**
+    - It writes failures, problems and warnings where they can't be hidden.
+    - It fails when its directory can't be analysed.
+  - **The language server logs to its output channel:**
+    - discovery's failure and problems;
+    - each project's problems and warnings.
+  - **Messages are worded in pairs** ([`CLAUDE.md`, *Extension boundary*](../CLAUDE.md#extension-boundary)).
+  - **What it starts from:** each project's `ProjectReport` gives `lint` and the language server the configuration's warnings or failure, the source tree's problems or failure, and the findings, kept apart; `lint` already logs every failure. The outcome's meaning is decided in `project/` (`Outcome`, `Outcome::of_findings`); a report gets its outcome through the same rule as `ProjectSnapshot::findings_outcome`, and discovery's through `ProjectDiscovery::is_complete`. `owning_project` attributes a discovery problem to its project, as the API does. The terms are in [`doc.design.md`, *Terms on each surface*](doc.design.md#terms-on-each-surface). `retain_within` keeps, for `lint`'s directory, the findings below it, the source-tree problems at, below or above it, and every configuration problem and failure. Its known gap: an import into an unreadable sibling directory is a violation inside the directory, while the record explaining it is dropped; that is resolution's (`dp-c2mg5-i`). The model is in [`doc.architecture.md`, *How a project's results are composed*](doc.architecture.md#how-a-projects-results-are-composed).
+  - **What this point doesn't redo:** the language server's report of a configuration failure in its output channel is built ([`doc.design.md`, *lsp*](doc.design.md#lsp)). This point covers the rest:
+    - how `lint` presents every project failure, configuration failures included;
+    - how both surfaces present the configuration's warnings, the stages' problems and incomplete results.
+- **Decisions already made (Agreed):**
+  - the CLI and the language server mean the same thing, even where they present it differently;
+  - the language server reports problems in its output channel, not as editor diagnostics. That covers discovery's problems, limitations and warnings, and so unresolved or unknown imports never become a flood of editor diagnostics;
+  - the CLI adds problems to its output, instead of only logging them;
+  - presentation changes stay minimal, and focus on visibility;
+  - `lint` fails when the directory it was asked for can't be analysed ([*Project discovery*, *Agreed direction* 2](#agreed-direction-2)). Its exit code follows the policy chosen here; under today's understanding it is `2`;
+  - recovering or restarting never loses discovery's reason ([*Agreed direction* 3](#agreed-direction-2)).
+- **Open:**
+  - **The exit-code policy:** a failed project (`1` today), a partial result, and the agreed failure for an unanalysable directory.
+  - **Which further cases make `lint`'s directory unanalysable,** as opposed to a partial result: an unreadable directory *inside* it, or elsewhere in the owner's tree (discovery's [open question 3](#open-questions-1)).
+  - **Where the CLI writes problems,** and how they are summarised.
+  - **Whether the pop-ups stay.**
+- **Completion criteria:**
+  - the policy is agreed and specified in [`doc.design.md`](doc.design.md) (*lint*, *Diagnostics Output*);
+  - integration tests (`tests/lint_directory.rs`, `tests/diagnostics_output.rs`, `tests/lsp.rs`) cover each failure and limitation;
+  - a failure stays visible with `RUST_LOG=off`;
+  - the extension is rebuilt with `just build-vscode`.
+- **Likely files:** `main.rs`, `cli/`, `lsp/initialize.rs`, `lsp/initialized.rs`, `lsp/did_open.rs` and `lsp/diagnostics.rs`; [`doc.design.md`](doc.design.md).
+
+### Decide how resolution tells missing from unknown (`dp-c2mg5-g`)
+
+- **Purpose:** every failed resolution is a violation today. The agreed direction needs evidence that a target is missing, and how to get that evidence, where unknown results are kept, and how they are classified are still open.
+- **Scope:** a short decision point, not a new broad investigation. It builds on [*How `oxc_resolver` reports failure*](#how-oxc_resolver-reports-failure) and checks it against the resolver version in use. It then proposes:
+  - how each resolver outcome is classified: resolved, known missing or unknown;
+  - the evidence that makes a `NotFound` count as missing;
+  - where unknown imports are kept, and which component owns them;
+  - what debugging information they keep, and what reaches the CLI, the language server and the API;
+  - whether the implementation is staged: resolver errors other than `NotFound` first, the evidence for `NotFound` second.
+- **Decisions already made (Agreed),** from [*Dependency resolution*](#agreed-direction-1):
+  - a violation needs sufficient evidence that the target is missing;
+  - three results are distinguished;
+  - an inaccessible or otherwise problematic filesystem never turns into a missing-dependency violation automatically;
+  - useful information about unresolved imports is kept, for debugging and for the frontend;
+  - other kinds of import (`#` specifiers, `tsconfig.json` aliases, absolute specifiers) are separate work: [`dp-3mfd8`](roadmap.md#5-which-specifiers-are-analysed-as-relative-imports-dp-3mfd8) and future features.
+- **Proposed:**
+  - a dedicated collection for unknown imports, kept apart from the edges as `out_of_scope` is. It is a promising direction, not a decision;
+  - approach 4 of [*Approaches under consideration*](#approaches-under-consideration), still a candidate.
+- **Open:** the [*Open questions*](#open-questions) of the resolution investigation, 1 to 8.
+- **Completion criteria:**
+  - each open question has an agreed answer, recorded as Planned in [`doc.design.md`, *Unresolved imports*](doc.design.md#unresolved-imports) and, where code organisation is concerned, in [`doc.architecture.md`, *Edges and resolution*](doc.architecture.md#edges-and-resolution);
+  - the next point's scope is fixed.
+- **Likely files:** `dependencies/resolve_dependencies.rs`, read rather than changed; a probe program outside the project if needed.
+
+### Resolution reports unknown targets (`dp-c2mg5-i`)
+
+- **Purpose:** to build what `dp-c2mg5-g` decides, so that an import is reported as a violation only when its target is known to be missing.
+- **Scope:**
+  - resolution classifies each outcome and keeps unknown imports as decided;
+  - `project/` passes them on with the other problems;
+  - the API presents them following its conventions, and the CLI and the output channel following theirs, without flooding the editor.
+- **Decisions already made:** those of `dp-c2mg5-g`, and the reason this point comes last (see [*The order, and why*](#the-order-and-why)).
+- **Open:** whatever `dp-c2mg5-g` leaves to the implementation.
+- **Completion criteria:**
+  - the cases in [*Missing targets, inaccessible targets and resolver errors*](#missing-targets-inaccessible-targets-and-resolver-errors) are tests on the whole-project and the single-document paths;
+  - `./missing` is still a violation;
+  - an inaccessible target, or a malformed `package.json`, gives an unknown result that is visible on every surface;
+  - the specification and the API contract are updated.
+- **Likely files:** `dependencies/resolve_dependencies.rs`, `dependencies/build_graph.rs` and `dependencies.rs`, `project/`, `api/get_analysis/`, `cli/` and `lsp/`.
+
+### Deferred
+
+These are outside the plan. Each is either another ticket or idea, or was judged not essential to a coherent result.
+
+| Item | Why it is deferred |
+|---|---|
+| Parser errors ([`dp-8qgpe`](roadmap.md#7-parser-errors-and-recovered-syntax-dp-8qgpe)) | Its own investigation, not a prerequisite. If it decides that syntax errors are recorded, they join the source tree's problems |
+| Protecting directories whose boundary is uncertain | A proposal of the discovery investigation, not approved. The records from the source-tree and discovery points are the input it would need |
+| Richer records from `recurse` | A candidate. It changes a separate project, and depend can keep today's records |
+| Finding one project without discovering everything; telling a missed project from an unknown id (discovery, open question 4) | Not needed to report outcomes correctly |
+| Turning many limitations into a failure, such as a root `package.json` that makes every import unknown | No counting rule is agreed. Each part keeps its own outcome, so a rule can be added later |
+| Grouping one cause across stages, such as an unreadable directory recorded by discovery, the walk and resolution | Presentation. Each stage records only its own consequence |
+| Using discovery's records as evidence on the single-document path | An observation only. It belongs to `dp-c2mg5-g` if that point wants it, or to `dp-2rwdz` |
+| The language server's lifecycle: rediscovery and restarts | A separate investigation, with no ticket yet |
+| `dp-2rwdz`, `dp-tn3wv`, `dp-3mfd8`, and the idea about `oxc_resolver` and `package.json` | Already tickets or ideas of their own |
+| Normalising whitespace in names; diagnostics inside `depend.json`; a sturdier `init`; reading files the walk missed | Candidates or future ideas |
+| Scope warnings from `lint` when the configuration fails | Possible once the project keeps independent results, but it changes the CLI's output. The API gets them in the tree point |
+| The frontend's presentation of outcomes (`dp-yc58u`) | Frontend work, which follows the API point |
+
 ## Reading the source tree (`dp-c2mg5-f`)
 
-This stage finds a project's source files and reads them: the walk (`dependencies/gather_paths.rs`) and the reading of each source file (`dependencies/project_source.rs`). Together with resolution it builds the `DependencyGraph`. The investigation covered how files and directories that can't be read are represented, how they differ from files that were read and have no imports, what happens to imports into directories that couldn't be read, and what the graph should expose to later stages. The directions are agreed. The representation is still a proposal, and nothing is implemented.
+This stage finds a project's source files and reads them: the walk (`dependencies/gather_paths.rs`) and the reading of each source file (`dependencies/project_source.rs`). Together with resolution it builds the `DependencyGraph`. The investigation covered how files and directories that can't be read are represented, how they differ from files that were read and have no imports, what happens to imports into directories that couldn't be read, and what the graph should expose to later stages. The directions below are agreed and built. What they became, and the decisions that last, are in [`doc.architecture.md`, *The source tree's problems*](doc.architecture.md#the-source-trees-problems). This section stays while the resolution and discovery investigations rely on its facts.
 
 ### What happens today
 
@@ -49,7 +212,7 @@ The walk also leaves things out on purpose. These are established rules, not fai
 
 ### Agreed direction
 
-1. **An unreadable project root is a failure of this stage.** A source tree can't be built without inspecting its root. How that failure contributes to the project's outcome belongs to `dp-c2mg5-a`.
+1. **An unreadable project root is a failure of this stage.** A source tree can't be built without inspecting its root. It is kept in the project's results beside the configuration's ([`doc.architecture.md`, *How a project's results are composed*](doc.architecture.md#how-a-projects-results-are-composed)).
 2. **Paths that couldn't be processed are preserved, separately from the graph's nodes.**
    - The information explains what couldn't be processed and why.
    - It doesn't have to be tied to a graph node. Where a corresponding node exists, that association can be built later, when it is needed.
@@ -63,21 +226,11 @@ The walk also leaves things out on purpose. These are established rules, not fai
 5. **A missed file isn't presented as analysed.** If the walk didn't find or read a file that something later imports, the result must not pretend that the file was analysed. Recovering it, by walking again or by reading missed files, is out of scope (**Future**).
 6. **The fact that a directory couldn't be inspected is preserved.** What that means for imports into it is for the resolution investigation.
 7. **`init` stays as it is.** It can generate an incomplete configuration when the walk is incomplete, but making it more robust is not part of this feature (**Future**).
-
-### Implementation proposals (not approved)
-
-- **The record.** A list on `DependencyGraph`, sorted by path so that the output stays deterministic (the walk sees entries in the order the filesystem returns them). Each entry holds a path, which of the four cases it is, and a reason. A sketch, nothing more:
-
-  ```rust
-  pub struct Unprocessed { path: PathBuf, what: Unread, reason: (io::ErrorKind, String) }
-  enum Unread { FileContents, DirectoryListing, EntryType, MissedTarget }
-  ```
-
-  The exact representation and the error information are still to be worked out.
-- **A file whose contents couldn't be read stays a node,** so the graph invariant holds and the file is still classified by its path. The record, not an empty `ParsedFile`, is what marks it.
-- **A source file that disappears between the walk and the read** is recorded as a file whose contents couldn't be read.
-- **The `log::warn!` lines stay alongside the record,** and the misleading message about a directory is corrected. `CLAUDE.md`'s rule that a read failure "is logged with `log::warn!` and the run continues" then needs to say that it is recorded too.
-- **Sockets, FIFOs and other entries that are neither files nor directories** are intentional omissions, like symlinks.
+8. **A source file that can't be read stays a node,** so the graph invariant holds and the file is still classified by its path. Its problem is recorded, and the record, not an empty `ParsedFile`, is what marks it.
+9. **A source file that disappears between the walk and the read keeps a reason of its own,** distinct from a file that exists but can't be read.
+10. **Problems are recorded with explicit categories,** not as free text.
+11. **Sockets, FIFOs and other entries that are neither files nor directories are intentional omissions,** like symlinks. They produce no record.
+12. **A skipped symlink isn't a symlink problem.** The walk skipping a symlink is an intentional omission. A symlink problem met while resolving an actual import, such as a dangling link or a loop, belongs to resolution (`dp-c2mg5-g`).
 
 ### Deferred to other investigations
 
@@ -87,10 +240,7 @@ The walk also leaves things out on purpose. These are established rules, not fai
   - the single-document path, which never walks and so has no record of unreadable directories. Resolution considers it only where it bears on its own question; the path's wider differences are followed up in `dp-2rwdz`;
   - how the walk and resolution share the rules for which files are source files. Resolution recorded the facts, and the question is followed up in `dp-tn3wv`.
 - **Parsing (`dp-8qgpe`):** syntax errors. Decoding as UTF-8 belongs to this stage; what the parser does with text that decoded successfully doesn't.
-- **The shared outcome model (`dp-c2mg5-a`):**
-  - whether, and how, these records make a project's analysis partial;
-  - whether entries should carry their own state in general, beyond this stage;
-  - how the CLI, the LSP and the API present the records.
+- **The shared principles:** these records are problems that make a result partial ([*How the three levels apply to each stage*](#how-the-three-levels-apply-to-each-stage)). The API presents them ([`doc.config-server-api.md`, *The stages' parts*](doc.config-server-api.md#the-stages-parts)), and the CLI and the language server will in `dp-c2mg5-d`. Giving entries a state of their own beyond this stage isn't part of the plan.
 
 ### Future improvements
 
@@ -240,7 +390,7 @@ So, under the agreed direction, no `NotFound` can count as known missing today.
 The source-tree investigation left two questions about its records to this one ([*Reading the source tree*, *Deferred*](#deferred-to-other-investigations)):
 
 - **An import into a directory that couldn't be inspected** is exactly the case where resolution can't tell an absent target from an uninspectable one. The source tree's record of such directories is one possible source of the missing information (see *Approaches under consideration*, approach 1). **Fact (code):** the record would exist only on the whole-project path, and only for directories inside the project.
-- **A target the walk missed** resolves successfully: the resolver reaches it by name, so it isn't a missing or an unknown target. That it wasn't analysed is what the source tree's agreed record of missed targets covers. **Fact (code, ran)** for the resolution; the record is the source tree's agreed direction, not built.
+- **A target the walk missed** resolves successfully: the resolver reaches it by name, so it isn't a missing or an unknown target. That it wasn't analysed is what the source tree's agreed record of missed targets covers. **Fact (code, ran)** for the resolution; the record (`MissedByWalk`) is built.
 
 ### Which files are source files
 
@@ -283,7 +433,7 @@ The differences below are followed up separately in [`dp-2rwdz`](roadmap.md#9-di
 
 1. **Three results are distinguished:** a target that was resolved; a target that is known not to exist; and a target whose existence couldn't be established, because resolution met an error or a limitation.
 2. **Only a target known to be missing is reported as an unresolved-import violation** (`undefined-dependency-namespace`). An unknown result is never presented as a proven missing dependency.
-3. **A genuine `NotFound` stays distinguishable from an unexpected resolver error** (agreed when the step was planned; see [roadmap, *1.b*](roadmap.md#1b-dependency-resolution-dp-c2mg5-g)). Because the resolver itself reports inaccessible targets as `NotFound` (see *How `oxc_resolver` reports failure*), its error alone can't carry this distinction.
+3. **A genuine `NotFound` stays distinguishable from an unexpected resolver error** (agreed when the step was planned; see [roadmap, `dp-c2mg5-g`](roadmap.md#1h-decide-how-resolution-tells-a-missing-target-from-an-unknown-one-dp-c2mg5-g)). Because the resolver itself reports inaccessible targets as `NotFound` (see *How `oxc_resolver` reports failure*), its error alone can't carry this distinction.
 
 How the distinction is made, and how an unknown result is represented, are not decided.
 
@@ -309,7 +459,7 @@ None of these is approved. Each is a way to establish that a target is known to 
   - It misses inaccessible paths reached through a symlink (`./linkdir/x`, `./tolocked.ts`), and candidates the specifier doesn't name, such as a `package.json` `main` (`./mainlocked`).
   - A directory that can be listed but not searched produces a record for each entry, not one for the directory, so finding the relevant records means knowing the candidate names.
   - Anything that changed after the walk is invisible to it.
-- **Coupling:** none to `oxc_resolver`. It depends on the source tree's records, whose representation isn't decided and which aren't built.
+- **Coupling:** none to `oxc_resolver`. It depends on the source tree's records, which are built (`DependencyGraph.problems`, [`doc.architecture.md`, *The source tree's problems*](doc.architecture.md#the-source-trees-problems)).
 
 **2. Inspecting the named path after a `NotFound`.** depend checks the lexical target, and the candidates it can derive from the specifier, itself.
 
@@ -367,10 +517,10 @@ These need decisions. None of them is settled by the facts above.
 7. **What does an import with an unknown target become, and what do later stages see of it?**
    - **Fact (code):** a failed import is an edge without a target today. Every reader of `edge.target` treats that as missing: `build_graph`, the namespace stage (`resolve_namespace_edges`, `resolve_file_namespaces`), the specifier policy, `init` (`generate_file_declarations`) and `/api/analysis`.
    - **Fact (docs):** the API contract promises that "Unresolved imports remain edges, with `targetId: null`", and that an unresolved edge always has a violation.
-   - **One possibility:** keeping unknown imports out of `edges`, in a separate list, as `out_of_scope` already does on `DependencyGraph` and `FileGraph`. That leaves the downstream model unchanged, but they would then be presented nowhere until presentation is decided, and `/api/analysis` would return fewer edges.
+   - **One possibility:** keeping unknown imports out of `edges`, in a separate list, as `out_of_scope` already does on `DependencyGraph` and `FileGraph`. That leaves the downstream model unchanged, and `/api/analysis` would return fewer edges. **Proposal:** this dedicated collection is the promising direction, if it proves practical. It isn't decided. Its concern that unknown imports would be presented nowhere is met by the plan's order, which builds resolution only after the API, the CLI and the language server can show problems ([*The order, and why*](#the-order-and-why)).
    - **Another:** a third state on the edge itself, which changes every reader listed above and the contract's promises.
 
-   Not decided. How unknown imports count towards an outcome, and how they are presented, are deferred (see below).
+   Not decided: it is settled in `dp-c2mg5-g`, with what the collection keeps for debugging and for the frontend.
 8. **Is a resolved path that is no longer a file an unknown result,** a record like the source tree's missed files, or does it stay dropped? **Fact (code):** depend's own check, `Path::is_file()`, returns `false` for any error, so it can't tell a deleted file from one that became inaccessible either.
 
 ### Findings followed up elsewhere
@@ -384,269 +534,15 @@ These are kept out of this investigation by agreement. Their facts stay in the s
 
 ### Deferred to other investigations
 
-- **The shared outcome model (`dp-c2mg5-a`):** whether imports with unknown targets make a project's analysis partial, and whether an outcome applies to one document's analysis as it does to a project's.
-- **Presentation (`dp-c2mg5-c`, `dp-c2mg5-d`):** how an import with an unknown target is shown in the API, the CLI and the editor.
+- **The shared principles:** an import with an unknown target is a problem that makes a result partial ([*How the three levels apply to each stage*](#how-the-three-levels-apply-to-each-stage)). Whether a document's analysis follows the same rules as a project's is part of `dp-c2mg5-g`'s decision.
+- **Presentation:** how an import with an unknown target is shown in the API, the CLI and the editor is built in `dp-c2mg5-i`, following the API's [*Outcomes*](doc.config-server-api.md#outcomes) and the conventions of `dp-c2mg5-d`, and without a flood of editor diagnostics.
 - **Parsing (`dp-8qgpe`):** which statements produce imports, including `import()` and `require()`.
-
-## How `depend.json` is loaded and interpreted (`dp-c2mg5-b`)
-
-This stage reads a project's `depend.json` and turns it into a configuration the analysis can use: the namespace declarations in `folders` and `files`, the rules, and the specifier policy. The investigation covered what can go wrong between reading the file and using its patterns, what depend does in each case, how the CLI, the language server and the API differ, and what information about a problem survives to the caller.
-
-**Status: investigation complete; nothing implemented.**
-
-- **Specified:** the decided behaviour is specified as **Planned** in [`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity), with Planned notes in the specification's other affected sections and in the API contract.
-- **Kept here:** the facts the implementation will need, the outcome categories and the principle of preserving details (whose home is `dp-c2mg5-a`), the implementation proposals, and one candidate that isn't approved.
-- **Open:** where invalid patterns are detected, which is for the implementation plan, and whether names are normalised.
-
-The facts were established by reading `config/`, `namespaces/`, `project/`, `lsp/` and `api/`, by running the debug build (the CLI, the language server and `config-server`) on one small test project per case, and by a probe program that matches patterns with `globset` 0.4.21, the version depend uses.
-
-### How configuration is loaded today
-
-**One loader, no validation of its own. Fact (code).** `config::load_depend_config` (`config/load_depend_config.rs`) reads `<root>/depend.json` with `fs::read_to_string` and deserialises it with `serde_json::from_str` into `DependConfig`:
-
-- `folders`, `files` and `rules` default to empty, and `specifierPolicy` defaults to `any`;
-- a declaration requires `namespace` and `patterns`; a rule requires `namespaces` and `allowImports`;
-- unknown keys aren't rejected: no struct has `deny_unknown_fields`.
-
-**Patterns are checked only when they are compiled. Fact (code).** `namespaces/resolve_memberships.rs` compiles each declaration's patterns with `Glob::new`, with every option at its default (`build_glob_set`), and returns at the first error (`?`). Patterns are compiled afresh by every use:
-
-- `resolve_namespaces`, once per whole-project analysis;
-- `resolve_file_namespaces`, at every document the language server analyses;
-- `resolve_folder_memberships`, for the folder memberships `/api/analysis` shows.
-
-**Rules aren't validated at all. Fact (code, docs).** `violations::allowed_pairs` turns them into pairs; a name no declaration defines forms pairs that match no file. [`doc.design.md`, *Rule Evaluation*](doc.design.md#rule-evaluation) says so: "a misspelt name shows up as violations, never as an allowed import".
-
-**Who loads the file, and when. Fact (code).**
-
-| Caller | When `depend.json` is loaded |
-|---|---|
-| CLI `lint` | Per project, in `project::analyze_project_report`, after the source tree has been walked, parsed and resolved |
-| Language server | Once per project in `initialize` (`lsp/initialize.rs`), calling `config::load_depend_config` directly, before any analysis. That copy serves until the server restarts |
-| `GET /api/config` | On each request, calling `config::load_depend_config` directly. Patterns aren't compiled |
-| `GET /api/analysis` | On each request, through `analyze_project_report`, like the CLI |
-
-Discovery decides which projects exist, and it accepts only a regular file named `depend.json` (the `recurse` library). It never reads the file. So a `depend.json` that can't be read or parsed still makes a project, and its problem appears when the file is loaded. A file can be "missing" for a discovered project only if it is deleted after discovery, which `fs::read_to_string` reports like any other read error. **Fact (code).**
-
-### What happens in each case
-
-Every row is **Fact (ran)**, on a project whose `src/a.ts` imports `src/b.ts`.
-
-**The file is rejected when it is loaded.** The project isn't analysed:
-
-| Case | Message |
-|---|---|
-| Can't be read (mode `000`) | `Permission denied (os error 13)` |
-| Not valid UTF-8 | `stream did not contain valid UTF-8` |
-| Empty | `EOF while parsing a value at line 1 column 0` |
-| A UTF-8 byte-order mark before valid JSON | `expected value at line 1 column 1` |
-| A comment | `key must be a string at line 1 column 3` |
-| A trailing comma | `trailing comma at line 1 column 15` |
-| A required field is missing: `patterns`, or `allowImports` written as `allowImport` | `missing field \`patterns\` at line 1 column 31` |
-| A value has the wrong type: `"patterns": "src/**"`, `"folders": null` | `invalid type: string "src/**", expected a sequence at line 1 column 50` |
-| An unknown `specifierPolicy` (`"strict"`) | `unknown variant \`strict\`, expected one of \`any\`, \`explicit\`, \`source\`` |
-| A key written twice | `duplicate field \`rules\` at line 1 column 19` |
-
-**The file loads, but the analysis fails:**
-
-| Case | Message |
-|---|---|
-| An invalid pattern: `src/[` in `folders` and `x/{` in `files` | `error parsing glob 'src/[': unclosed character class; missing ']'`. Only the first is reported, without its collection or namespace |
-
-**The file is accepted without any message:**
-
-| Case | What happens |
-|---|---|
-| A top-level array: `[]`, or `["source", [{ "namespace": "app", "patterns": ["src/**"] }]]` | `serde_json` accepts an array where a struct is expected and reads the fields by position (Fact (code): its `deserialize_struct` takes `[` as well as `{`). `[]` loads as an empty configuration; the second loads as `specifierPolicy: "source"` with those `folders` |
-| Unknown keys at the top level (`"folder"`, `"rule"`) | Dropped. The project is analysed with no declarations and no rules, so every import is a violation |
-| Unknown keys inside a declaration or a rule (`"pattern"`, `"note"`) | Dropped |
-| A rule naming a namespace no declaration defines (`"ap"` for `"app"`) | The pair allows nothing: the import is `disallowed-import` |
-| An empty namespace name `""`, in a declaration and in a rule | Works as an ordinary namespace: the project passes |
-| Patterns that can never match: `./src/**`, `/src/**` | Match nothing: files are unclassified |
-| A pattern that matches no file in this tree (`scr/**`) | Matches nothing |
-
-### How the CLI, the language server and the API differ
-
-**Fact (ran)** unless marked.
-
-| | CLI `lint` | Language server | API |
-|---|---|---|---|
-| Rejected when loaded | `Failed to analyze project "<path>": <message>`, logged at `error` level; exit `1`, the same code as for violations; the other projects are still reported | A pop-up (`window/showMessage`): `Depend configuration error: <message>`, **without the project**. In one run, twelve such messages named none of their projects. The server keeps running, drops the project, and publishes no diagnostics for its documents, even when they are opened. Nothing is logged (Fact (code)) | `/api/config` and `/api/analysis` both return `200`, `{ "status": "failed", "error": "<message>" }` |
-| An invalid pattern | The same as a rejected file | The project *is* loaded. The startup analysis fails with a pop-up, `Depend analysis error in <root>: <message>`. Each opened document's analysis fails again and is only logged | `/api/config` returns `ok`; `/api/analysis` returns `failed` |
-| Accepted silently | Analysed | Analysed | `/api/config` returns the configuration as parsed, which hides a misspelt key: `{"rule": …}` comes back as an empty configuration |
-
-Two further differences. **Fact (code).**
-
-- **Order.** The CLI and `/api/analysis` walk, parse and resolve the whole project before they load its configuration. The language server loads first. When the project root can't be read and the configuration is invalid, the CLI reports the root and the language server the configuration.
-- **Where the language server's output goes.** The extension names an output channel for the client (`outputChannelName: 'Depend Language Server'`, `depend-vscode/src/lsp/languageClient.ts`), and the server's logs, on stderr, are where `log::error!` lines go. Configuration failures are only shown as pop-ups, not logged.
-
-### What information is available, and where it is lost
-
-**Fact (code).** Each stage has more information than reaches the caller. Up to `project/`, a failure is a `Box<dyn Error>`, from which the original type can still be recovered. The information is lost for good where each caller turns it into text: the CLI's `log::error!`, the language server's `format!`, and the API's `ApiProjectFailure::new(error.to_string())`.
-
-| Stage | What is available | Where it is lost | What it is needed for |
-|---|---|---|---|
-| Reading the file | `io::ErrorKind` (`NotFound`, `PermissionDenied`, `InvalidData` for text that isn't UTF-8) and the OS message. The path is known to the caller, but isn't in the message | The kind becomes text. The language server drops the project | Telling "deleted since discovery" from "no permission" from "not UTF-8"; naming the file |
-| Parsing and structure | `serde_json::Error`: a category (syntax, data, end of file, I/O), a line and column, and a message that names the field or type | The category, line and column survive only inside the text | Telling malformed JSON from a wrong structure; pointing at the place in the file |
-| Patterns | `globset::Error`: the pattern text and an error kind. The collection, declaration position and namespace are known where patterns are compiled (`compile_declarations`), but aren't attached | Everything after the first invalid pattern; the context of the one reported | Identifying each invalid pattern, as the agreed direction requires |
-| Semantic problems | Nothing is produced. The inputs (declarations and rules) are all available when the file is loaded | — | Naming the rule, declaration or names concerned |
-
-Positions in the file are lost for everything checked after parsing. **Fact (code):** `DependConfig` keeps no source positions, so a warning about a rule or a pattern can name it, but can't point at its line without a parse that keeps positions.
-
-### Which patterns can never match
-
-The agreed direction separates patterns that can never match the paths depend supplies from valid patterns that just match nothing today (see *Agreed direction*). Which patterns can never match depends on the exact paths depend matches and on how `globset` compares them.
-
-**The paths depend matches. Fact (code).**
-- **Which paths:** project-relative paths of files (the graph's nodes and the targets of edges) and, for `/api/analysis`, of directories. They come from the walk, or from stripping the project root from a resolved real path.
-- **How they are spelled:**
-  - `/` separators;
-  - no leading `/` or `./`, and no trailing `/`;
-  - no empty component (`//`), and no `.` or `..` component;
-  - never the empty path: the root is never matched.
-- **An exception on the single-document path:** a document whose real path can't be established (`lsp/did_open.rs`, when `canonicalize` fails) is used as the editor sent it. A path that isn't in its normal form could arrive that way. Not observed.
-
-**How `globset` matches them. Fact (code).** On Unix, `Candidate::new` takes a path's bytes as they are (`normalize_path` changes nothing), so a pattern is compared with exactly that spelling.
-
-**The probe's results. Fact (ran, probe).**
-
-| Patterns | Result | Why |
-|---|---|---|
-| `/src/**`, `/**` | Match nothing | A leading `/`: depend's paths are relative |
-| `./src/**`, `./**`, `src/./a.ts`, `**/./**`, `src/../src/a.ts`, `src/**/..`, `src//a.ts` | Match nothing | A literal `.`, `..` or empty component, which depend's paths never have |
-| `src/`, `src/**/`, `*/` | Match nothing | A trailing `/`: depend's paths never end with one |
-| `""`, the empty pattern | Valid; matches nothing | depend never matches the empty path |
-| `**/` | **Matches every path** | `globset` parses a leading `**/` as one token, and a glob that is only that token is special-cased to match everything (`Glob::regex`'s special case for `**`). So `**/` behaves like `**` |
-| `{/src/**,src/**}` | Matches `src/…` | Only one alternative has the leading `/` |
-| `{src/,lib/**}` | Can match `lib/…` | Only one alternative has the trailing `/` |
-| `src[/]a.ts`, `src\/a.ts` | Match `src/a.ts` | A character class, or an escaped character, can produce `/` |
-| `[.]/src/**` | Matches nothing | A class that can only produce `.` makes a `.` component |
-
-**What follows. Fact (code, ran).**
-- **The text of a pattern alone doesn't decide it.** Alternatives, character classes and escapes can each make or break a match.
-- **`globset` doesn't expose its parsed form.** Its public `Glob` API offers the pattern text, a compiled matcher, and the regular expression it builds (`Glob::regex`), but not the tokens. A check that is reliable for every pattern would have to reason about the regular expression, or parse the pattern again.
-- **Only some forms are established as never matching:** a leading `/`, a literal `.`, `..` or empty component, a trailing `/`, and the empty pattern, each when it occurs outside any alternative, class or escape.
-
-**`**/` is an exception to the trailing-`/` rule. Fact (docs, ran).** [`doc.design.md`, *Glob Syntax*](doc.design.md#glob-syntax) said that any pattern with a trailing `/` matches nothing, which holds for `src/` and `src/**/`, but not for `**/`. It now records `**/` as the exception it is: it matches every path, like `**`. Nothing changes this behaviour.
-
-### Agreed direction
-
-**The configuration checks** are specified as **Planned** in [`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity). That section is the authoritative statement; in short:
-
-1. **Strict parsing.** The top-level value must be an object, and unknown keys are rejected at every level, `"$schema"` included. Malformed JSON, wrong types, missing fields, duplicate keys and a byte-order mark are configuration failures. A JSON schema for editors is a possible future improvement (**Future**: [`future-ideas.md`, *A JSON schema for `depend.json`*](future-ideas.md#smaller-ideas)).
-2. **Invalid glob syntax is a configuration failure,** detected before analysis by every entry point, with every invalid pattern reported by collection, namespace and pattern. Where the check lives isn't decided (see *Implementation proposals*).
-3. **Patterns fall into three groups:**
-   - a valid pattern that matches no file today is ignored;
-   - one whose form can never match the paths depend supplies produces a warning;
-   - invalid syntax is a failure.
-
-   Only the forms verified in *Which patterns can never match* are recognised. Further detection waits for the separate investigation of glob mechanics (**Future**: [`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns)). `**/` keeps its current behaviour.
-4. **Last match wins,** as [`doc.design.md`, *Pattern Ownership*](doc.design.md#pattern-ownership) specifies. A dead copy produces a warning; a namespace repeated across declarations doesn't.
-5. **Names:**
-   - an empty name `""` produces a warning and stays a namespace;
-   - a declaration with no patterns is ignored, but counts as declaring its namespace;
-   - a rule naming a namespace no declaration has produces a warning, and analysis continues.
-6. **Recovery stays out of scope:** partial loading, and more permissive parsing, are separate future considerations ([`future-ideas.md`, *Smaller ideas*](future-ideas.md#smaller-ideas)).
-7. **The language server survives a project's configuration failure.** It keeps running, doesn't analyse that project, and reports the failure in its output channel with the project and the problem (Planned in [`doc.design.md`, *lsp*](doc.design.md#lsp)). Consistency means consistent outcomes, not identical behaviour or presentation: the CLI, the API and the language server may react to the same outcome differently.
-
-**For the shared model.** These have no other home until `dp-c2mg5-a` decides the model:
-
-8. **Three conceptual outcome categories:**
-   - **success**, where the operation works as intended;
-   - **warning**, where something isn't quite right but useful work can continue. Partial results, limitations and recoverable problems are kinds of warning;
-   - **failure**, where the operation can't fulfil its purpose.
-
-   A warning doesn't automatically stop useful work. These are categories, not technical states, and not every operation needs all three. The model and its representation are `dp-c2mg5-a`'s, not this stage's.
-9. **Meaningful details are preserved,** including the error's type and relevant context, until the caller decides how to present them. Different stages, and different kinds of problem, may keep different details in different shapes: there is no single structure for all of them.
-
-### Candidate: normalising whitespace in names (not approved)
-
-Trimming leading and trailing whitespace from namespace names is a reasonable direction, but changing the core semantics isn't approved. Points to consider:
-
-- `" frontend "` may reasonably mean `"frontend"`, and a name made only of whitespace may then count as empty, and produce the empty-name warning.
-- Normalisation would have to apply alike to declarations and to the names rules use. Otherwise a rule could fail to find, or wrongly find, its namespace.
-- Two names that differ only in whitespace would become one. How such a collision is reported, and what it means for precedence, needs care.
-- Which declaration wins must stay as predictable as it is today.
-
-Until something is decided, names are compared exactly as written. `" "` isn't empty, and doesn't warn.
-
-### Limitations
-
-Today's behaviour measured against the agreed direction:
-
-1. **Structurally wrong files are accepted.** A top-level array is read by position. Unknown keys are dropped, so a misspelt top-level key turns the configuration into an empty one.
-2. **An invalid pattern isn't a configuration failure.** It fails analysis instead, only the first is reported, and its collection and namespace aren't named. So the entry points disagree: `/api/config` calls the configuration `ok`, and the language server loads the project, then fails each analysis.
-3. **No warnings exist:** not for empty names, dead copies, patterns that can never match, or rules naming undeclared namespaces.
-4. **Details are reduced to text** by every caller, and the language server drops the project from its message.
-5. **The language server reports configuration failures as pop-ups only,** not in its output channel, and without the project.
-
-### Implementation proposals (not approved)
-
-**Where invalid patterns are detected.** The outcome is agreed: every entry point detects invalid patterns before analysis. The location isn't. The constraints are facts (see *How configuration is loaded today*):
-
-- the compile options exist in one place, `namespaces/resolve_memberships.rs` (`build_glob_set`, `Glob::new` with defaults);
-- patterns are compiled afresh by whole-project analysis, by each document the language server analyses, and for the API's folder memberships;
-- the language server and `/api/config` call `config::load_depend_config` directly, so a check that lives only in `project/`'s analysis path wouldn't reach them.
-
-The ownership split the options are measured against: `config/` loads and parses the file, `namespaces/` owns how patterns are compiled and matched, and `project/` can coordinate loading and checking for every caller.
-
-- **A. In the loader (`config/`).** `config/` would compile patterns itself:
-  - with `globset` directly, the compile options would exist in two places that must agree, the same kind of duplication as `is_source_file` and `EXTENSIONS` ([`dp-tn3wv`](roadmap.md#6-how-source-file-eligibility-is-defined-dp-tn3wv));
-  - through `namespaces/`, `config/` would depend on the component that depends on it.
-- **B. In `namespaces/`, coordinated by `project/`.** `namespaces/` offers a check that compiles every pattern and returns every failure with its context. `project/` offers one function that loads a project's configuration and runs the check, which the CLI, the language server and `/api/config` all use. The cost: patterns are compiled once to check them and again wherever they are used. That is once more per project analysis, and, if the check runs only at load, nothing more per document.
-- **C. Like B, but compiled once.** `namespaces/` returns the compiled patterns and later stages use them. The language server would then also stop recompiling every pattern for each document. It changes what `project/`, `namespaces/` and the entry points pass between them (`analyze_document`, `analyze_graph`, `LoadedProject`). It is a larger change, justified by performance more than by this stage's outcome.
-
-Whichever is chosen, `build_glob_set` collects every error instead of returning at the first. The checks that produce warnings (empty names, dead copies, patterns that can never match, undeclared names in rules) need only the configuration, not the tree. So they can run wherever loading is coordinated, apart from analysis.
-
-**Recognising patterns that can never match.** The agreed scope is the verified forms only, and only outside alternatives, classes and escapes. A simple check is enough for that: skip any pattern containing `{`, `[` or `\`, and look for the forms in the rest. That reads the pattern text, not `globset`'s parsed form, which it doesn't expose. Anything more complete waits for glob mechanics to be settled.
-
-**Strict structural validation. Fact (docs, code)** for the mechanics:
-- `#[serde(deny_unknown_fields)]` on `DependConfig`, `NamespaceDeclaration` and `NamespaceRule` rejects unknown keys.
-- It doesn't reject a top-level array, because `serde_json` reads a struct from an array whatever the struct's attributes. Requiring an object needs a separate check, for example parsing to a JSON value first, or a custom deserialiser.
-- The generated TypeScript types keep their shape.
-
-What strict parsing changes elsewhere:
-- **The API contract:** [`doc.config-server-api.md`, *`GET /api/config`*](doc.config-server-api.md#get-apiconfig-a-projects-configuration-as-parsed) says today that unknown keys are dropped, and that "glob patterns are not validated". Both statements change, so the contract changes when this is built.
-- **Writing operations:** `dp-e9ryt`'s question about unknown keys when operations write the file mostly disappears, because a file with unknown keys would no longer load.
-
-**Load before walking.** If the CLI and `/api/analysis` loaded and checked the configuration before walking the tree, as the language server does, a configuration failure would be found before the expensive work. Every entry point would also report the same problem when the root can't be read as well. What they would do with a tree they can still build belongs to `dp-c2mg5-e`.
-
-**Configuration checks and observations about the tree are different things.** Every check in *Agreed direction* items 1 to 5 is decided from the configuration alone, so it gives the same answer on every entry point and both analysis paths. Whether a pattern matches a file, or a namespace has any member, depends on the tree. That is why patterns matching no files are ignored here, and why such observations don't belong in configuration outcomes.
-
-**Preserving details.** Keep each stage's error typed until the boundary where `project/` returns its result, and turn it into text only where it is presented:
-- `io::Error`, with its kind;
-- `serde_json::Error`, with its category, line and column;
-- each pattern failure, with its collection, declaration position, namespace and pattern;
-- each warning, with the names or patterns it concerns.
-
-Not all of them need the same shape. Positions in `depend.json` are available only from the parser's errors; warnings found after parsing can name what they concern, but can't point at a line without a parse that keeps positions.
-
-**The language server's report.** Log each configuration failure with its project's root, at a level the default output channel shows. Whether a pop-up is also shown is presentation (`dp-c2mg5-d`).
-
-### Open questions
-
-1. **Where invalid patterns are detected:** one of the *Implementation proposals*, settled in the implementation plan of `dp-c2mg5-b`.
-2. **Normalising whitespace in names,** the candidate above: adopted, left for later, or dropped. Until something is decided, names are compared exactly as written.
-
-### Deferred to other investigations
-
-- **The shared outcome model (`dp-c2mg5-a`):**
-  - how the three categories are represented, and how a configuration's warnings and failures combine with the other stages' into a project's outcome;
-  - the shape of the preserved details;
-  - **a difference in terms:** the roadmap's `dp-c2mg5-a` names the outcomes "success, partial, failure", while the categories agreed here are "success, warning, failure", with a partial result as one kind of warning. `dp-c2mg5-a` resolves it when it defines the model.
-- **Presentation (`dp-c2mg5-c`, `dp-c2mg5-d`):**
-  - how the CLI, the language server and the API present configuration failures and warnings;
-  - the CLI's exit codes, which today don't tell a failure from violations;
-  - whether the language server also shows a pop-up;
-  - whether diagnostics are shown inside `depend.json`, which would need positions that `DependConfig` doesn't keep.
-- **The tree without a usable configuration (`dp-c2mg5-e`):** what `/api/analysis` returns when the configuration fails.
-- **Editing (`dp-ypuyg-d`, `dp-e9ryt`):** which names and patterns operations refuse, for example empty names, and whether they tidy away empty declarations and dead copies.
-- **Glob mechanics (Future, [`future-ideas.md`, *Intuitive directory patterns*](future-ideas.md#intuitive-directory-patterns)):** any further detection of patterns that can never match, and how the recognised forms change if glob semantics change.
 
 ## Project discovery (`dp-c2mg5-h`)
 
 Discovery decides which projects exist below a starting directory and, for each one, the nested project roots that bound it and the project that contains it. It runs before any project is analysed, and every later stage takes its boundaries from it. The investigation covered how projects are found, what discovery leaves out on purpose, what happens when it can't read something, what it returns to the CLI, the language server and the API, and what information about an incomplete walk survives to them.
 
-**Status: investigated; directions agreed on preserving discovery problems, on `lint` when its directory can't be analysed, on the language server finding no projects, and on entries that disappear during the walk. Protecting directories whose boundary is uncertain is a proposal, and the remaining questions are open. Nothing implemented.** The facts were established by reading `project/discover_projects.rs`, `project/find_project_root.rs`, the `recurse` library (`~/dev/rust-libs/recurse/src/lib.rs`), `main.rs`, `lsp/initialize.rs`, `lsp/did_open.rs` and `api/`, and by running the debug build on small test trees: `lint`, `init`, `config-server` with `curl`, and the language server driven over stdio by a script that sends `initialize`, `initialized` and `didOpen` and records the messages, diagnostics and log lines. Directories were made unreadable with three modes: `000` (neither listed nor searched), `311` (searched but not listed) and `644` (listed but not searched).
+**Status: investigated; directions agreed on preserving discovery problems, on `lint` when its directory can't be analysed, on the language server finding no projects, and on entries that disappear during the walk. Protecting directories whose boundary is uncertain is a proposal, and the remaining questions are open. Preserving the problems is implemented (`dp-c2mg5-h`, [`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered)); no caller presents them yet.** The facts were established by reading `project/discover_projects.rs`, `project/find_project_root.rs`, the `recurse` library (`~/dev/rust-libs/recurse/src/lib.rs`), `main.rs`, `lsp/initialize.rs`, `lsp/did_open.rs` and `api/`, and by running the debug build on small test trees: `lint`, `init`, `config-server` with `curl`, and the language server driven over stdio by a script that sends `initialize`, `initialized` and `didOpen` and records the messages, diagnostics and log lines. Directories were made unreadable with three modes: `000` (neither listed nor searched), `311` (searched but not listed) and `644` (listed but not searched).
 
 ### How discovery works today
 
@@ -669,9 +565,9 @@ Discovery decides which projects exist below a starting directory and, for each 
 **What `discover_projects` returns. Fact (code).**
 
 - `recurse` returns a `Discovery` whose `unreadable` field lists each path it couldn't read, relative to the root, with its `io::Error`.
-- `discover_project_roots` sorts that list by path, logs each entry at `warn` (`Failed to read <path> while discovering projects: <error>. A project inside it would not be found.`), and drops it.
+- `discover_projects` keeps that list as records in `ProjectDiscovery.problems`, sorted by path, and logs each at `warn` (`Failed to read <path> while discovering projects: <error>. A project inside it would not be found.`). Its callers use only the projects. Since `dp-c2mg5-h`; described in [`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered).
 - The project roots are the parents of the `depend.json` files found, sorted and without duplicates. For each, `nested_roots` is every discovered root strictly below it (all depths, relative), and `parent` is the closest discovered root strictly above it. Both are computed from the list alone, so they are exactly as complete as the list.
-- The result is `Result<Vec<DiscoveredProject>, Box<dyn Error + Send + Sync>>`. The error case is only the starting directory that couldn't be listed, and it carries the bare `io::Error`, without the path.
+- The error case is only the starting directory that couldn't be listed: a `DiscoveryRootUnreadable` that names it and keeps the `io::Error` as its source.
 
 **Who discovers, from where. Fact (code).**
 
@@ -700,7 +596,7 @@ Every row is **Fact (ran)** unless marked. *Warning* means a `log::warn!` line: 
 
 | Case | What discovery knows | What happens |
 |---|---|---|
-| The starting directory can't be listed (`311`) | the `io::Error`, without the path | Discovery fails. `lint` from a subdirectory: `Application failed: Permission denied (os error 13)`, exit `2`, no path. Language server: a pop-up `Depend discovery error: Permission denied (os error 13)`, no path, nothing logged; the server runs with no projects. API: the server starts (the upward search needs only search permission), then every `/api` request that discovers answers `500 {"error":"Permission denied (os error 13)"}`, `/api/config` of the root project included, although its `depend.json` is readable |
+| The starting directory can't be listed (`311`) | the `io::Error` and the path | Discovery fails. `lint` from a subdirectory: `Application failed: could not list <root> to discover projects: Permission denied (os error 13)`, exit `2`. Language server: a pop-up `Depend discovery error: could not list <directory> to discover projects: …`, nothing logged; the server runs with no projects. API: the server starts (the upward search needs only search permission), then every `/api` request that discovers answers `500 {"error":"Permission denied (os error 13)"}`, without the path by design (the server's log has it), `/api/config` of the root project included, although its `depend.json` is readable |
 | A directory below can be neither listed nor searched (`000`), with a nested project inside | its path and error | A warning. The project inside is missing from `lint`, the language server and `/api/projects` (`200`, only `"."`). A request for its id is `404 {"error":"unknown project"}`. `lint`'s exit code is decided by the other projects |
 | A directory below can be searched but not listed (`311`), with a nested project inside that the enclosing project imports | its path and error | The nested project is missed, and so is the boundary. Resolution still reaches its files by name, so the enclosing project analyses them as its own: an import that is a scope warning when the directory is readable (`it points into nested project 'gate/child'`) becomes an `undefined-dependency-namespace` violation, and the file becomes a node of the enclosing project. `/api/analysis` draws `gate/child` as an ordinary folder of the enclosing project, not as a project node. In the language server, a document opened in the missed project is analysed with the enclosing project's configuration (`Source file has no namespace defined` instead of a scope warning). `init` in the enclosing directory writes a file declaration and a rule for the nested project's file |
 | A project directory can be listed but not searched (`644`) | each entry's path and error: one record per entry | `…/p/depend.json` and `…/p/src` are each a warning, worded `A project inside it would not be found`; for `depend.json` the project missed is `p` itself. The source walk logs the same two entries again |
@@ -718,7 +614,7 @@ Every row is **Fact (ran)** unless marked. *Warning* means a `log::warn!` line: 
 
 | | `lint` | Language server | API |
 |---|---|---|---|
-| Starting directory unreadable | Exit `2`, message without the path (its own directory unreadable is checked first, with the path) | Pop-up without the path; server keeps running with nothing; not logged | Server starts; every request that discovers is `500`, without the path |
+| Starting directory unreadable | Exit `2`, naming the path (its own directory unreadable is checked first) | Pop-up naming the path; server keeps running with nothing; not logged | Server starts; every request that discovers is `500`, without the path, which only the log names |
 | A directory below unreadable | Warning, hidden by default; exit code unaffected | Warning in the output channel | Nothing in the response; a warning, hidden by default |
 | A project missed | Not analysed; nothing in the output | Not analysed; its documents belong to the enclosing project, if there is one | Not listed; its id is `404 unknown project` |
 | No project found | Impossible: the upward search fails first (exit `2`) | Silent | Only if the server's directory lost its `depend.json` after startup |
@@ -733,9 +629,9 @@ The three also start from different directories by design: `lint` from its direc
 | Point | What is available | What is lost | What it is needed for |
 |---|---|---|---|
 | `recurse_downwards` | Each unreadable path, relative to the root, with its `io::Error` (kind and OS message) | Which case it was: a directory that couldn't be listed, an entry whose type couldn't be determined, or a listing that failed partway. The path alone doesn't say, and the partway case names the directory, not the entry. A path that vanished (`NotFound`) is recorded like a failure | Wording a report correctly; telling a failure from a disappearance |
-| `discover_project_roots` | The sorted list | Everything: it is logged and dropped. `DiscoveredProject` has no field for it, and the function returns only the projects | Any caller telling a complete discovery from an incomplete one |
+| `discover_projects` | The sorted list, returned as `ProjectDiscovery.problems` | Nothing since `dp-c2mg5-h`, but no caller uses the records yet | Any caller telling a complete discovery from an incomplete one |
 | Not computed anywhere | Which discovered project, if any, owns each unreadable path (`owns_path` could tell) | — | Telling which project's boundaries may be wrong, and whether a problem concerns a project or only the run |
-| The starting directory's error | The `io::Error`, boxed; its kind can still be recovered by downcasting | The path, from the start. Each caller then turns the error into text: `Application failed: …`, `format!` into the pop-up, `internal_error(error.to_string())` | Naming what couldn't be read |
+| The starting directory's error | A `DiscoveryRootUnreadable`, boxed: the path and the `io::Error`, recoverable by downcasting | Each caller turns it into text: `Application failed: …`, `format!` into the pop-up, and the API's `discovery_failed`, which sends only the cause | Naming what couldn't be read |
 | The API's lookup by id | Whether discovery was complete (if it were kept) | A missed project and an unknown id are the same `404` | Telling the client that a project may exist but couldn't be seen |
 
 ### Discovery problems and problems of later stages
@@ -743,9 +639,9 @@ The three also start from different directories by design: `lint` from its direc
 The same unreadable directory can matter to several stages. What is discovery's own, and what isn't:
 
 - **Discovery's own:** the list of projects, and the boundaries derived from it (`nested_roots`, `parent`). An unreadable directory is a discovery problem because a project inside it may be missing from that list.
-- **The source tree's (`dp-c2mg5-f`):** the files inside an unreadable directory that belong to a discovered project. When a directory is inside a project, both walks meet it and both report it, each with its own consequence: missing projects, and missing files. The source tree's record of it is agreed (*Reading the source tree*, *Agreed direction*).
+- **The source tree's (`dp-c2mg5-f`):** the files inside an unreadable directory that belong to a discovered project. When a directory is inside a project, both walks meet it and both report it, each with its own consequence: missing projects, and missing files. The source tree's record of it is built ([`doc.architecture.md`, *The source tree's problems*](doc.architecture.md#the-source-trees-problems)).
 - **Resolution's (`dp-c2mg5-g`):** what an import into an unreadable directory becomes.
-- **Configuration's (`dp-c2mg5-b`):** everything about a `depend.json` once it has been found.
+- **Configuration's (`dp-c2mg5-b`, built: [`doc.architecture.md`, *The configuration's problems*](doc.architecture.md#the-configurations-problems)):** everything about a `depend.json` once it has been found.
 
 **Where discovery reaches into later stages. Fact (ran).** A missed nested project is not only a missing entry in a list. The enclosing project's boundary is then wrong, and when resolution can still reach the missed project's files (the `311` case), the enclosing project analyses, classifies and reports them with its own configuration, in `lint`, in `/api/analysis`, in the editor and in `init`. When resolution can't reach them (`000`), imports into them become false violations, which is resolution's case.
 
@@ -758,7 +654,7 @@ These describe today's behaviour. The *Agreed direction* below addresses some of
 1. **An incomplete discovery looks complete.** No caller can tell: `lint`'s exit code and output, `/api/projects`' `200`, and the language server's startup are the same as for a complete one. The only trace is a warning, hidden by default in the CLI and the API.
 2. **A missed nested project changes the enclosing project's results:** files analysed with the wrong configuration, scope warnings turned into violations, and, in the editor, documents judged by the wrong project. `init` writes declarations for them.
 3. **`lint` of a directory below an unreadable directory** reports nothing and exits `0`, although nothing in it was analysed. (Its own directory being unreadable is an error.)
-4. **A failure of the starting directory doesn't name the path** in `lint` (when it isn't `lint`'s own directory), the language server or the API.
+4. **A failure of the starting directory doesn't name the path in the API's response.** This is by design, because responses never contain an absolute path; the server's log names it. `lint` and the language server name it since `dp-c2mg5-h`.
 5. **The API's per-project endpoints depend on a discovery of the whole server's directory.** One unreadable starting directory makes every endpoint `500`, even for a project whose own files are readable. A missed project is `404 unknown project`.
 6. **The language server says nothing when it finds no projects.** And when its starting directory can't be listed, the reason is shown only in a pop-up: it isn't logged, so it never reaches the output channel. **Fact (ran).**
 7. **The records and their wording conflate cases:** an entry that couldn't be inspected is described as a directory with "a project inside it", including `depend.json` itself; an entry that vanished during the walk is reported as a failure to read; a listing that failed partway names only the directory.
@@ -766,8 +662,8 @@ These describe today's behaviour. The *Agreed direction* below addresses some of
 
 ### Agreed direction
 
-1. **Discovery problems are preserved.** `recurse` already returns what it couldn't read as data. depend no longer discards it after logging it: the information stays available for the shared outcome model and for later stages that need to know discovery was incomplete. The representation isn't decided (see *Implementation proposals*).
-2. **`lint` fails when the project it was asked for can't be established or analysed.** Reporting success is then misleading. Under the current understanding of the CLI's exit codes (`0` a successful analysis, `1` violations found, `2` the operation failed), this is exit `2`. How the outcome is represented is `dp-c2mg5-a`'s, and the wording is `dp-c2mg5-d`'s. Facts that bear on it:
+1. **Discovery problems are preserved.** Built in `dp-c2mg5-h`: see [`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered).
+2. **`lint` fails when the project it was asked for can't be established or analysed.** Reporting success is then misleading. Under the current understanding of the CLI's exit codes (`0` a successful analysis, `1` violations found, `2` the operation failed), this is exit `2`. Its representation, exit code and wording are `dp-c2mg5-d`'s. Facts that bear on it:
    - **The owner itself is reliable. Fact (code).** The upward search needs only search permission, which the argument parser's `canonicalize` has already shown for every directory above `lint`'s; any other error already fails with exit `2`.
    - **What fails today is analysing the directory. Fact (ran).** In `lint t5/gate/b`, the owner `t5` is established, but its walk can't list `gate`, so nothing in `b` is analysed, and a project nested in `b` can't be found. This is the case that exits `0` today and that the direction covers.
    - **The starting directory of discovery** (the owner's root) and `lint`'s own directory are already exit `2` today.
@@ -776,7 +672,7 @@ These describe today's behaviour. The *Agreed direction* below addresses some of
 
    Which further cases count as "can't be analysed", as opposed to a partial result, is an open question (see below).
 3. **Finding no projects is a meaningful state for the language server, not necessarily a failure.** The possibility of a running server that recovers when a project is created later is kept open. How it would recover (rediscovery, restarts driven by the extension, its lifecycle in general) belongs to a separate investigation, not to this one (see *Deferred*). **One constraint applies to any such work:** recovering or restarting must not silently lose the original reason discovery gave. The output channel keeps the useful error information.
-4. **An entry that disappears during the walk stays a discovery problem.** If an entry vanishes between being listed and being inspected, the resulting record is preserved like any other, for now. No special recovery is designed for it. The record keeps its `io::Error`, so a `NotFound` stays recognisable if that is ever wanted.
+4. **An entry that disappears during the walk stays a discovery problem.** Built in `dp-c2mg5-h`: the record keeps its `NotFound` ([`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered)).
 
 ### Proposal: protecting directories whose boundary is uncertain (not approved)
 
@@ -809,23 +705,24 @@ These describe today's behaviour. The *Agreed direction* below addresses some of
 
 Questions about representation and presentation are left to the steps named in *Deferred*.
 
-1. **Is an incomplete discovery a problem of the run, of the project that owns the unreadable path, or both?** The facts in *"It concerns the run, not one project"* suggest both, depending on where the path lies. The answer decides to whom a preserved record is attributed. For `dp-c2mg5-a`.
+1. **Is an incomplete discovery a problem of the run, of the project that owns the unreadable path, or both?** The facts in *"It concerns the run, not one project"* suggest both, depending on where the path lies. The answer decides to whom a preserved record is attributed. Answered for the API by `dp-c2mg5-c`: both, by where the path lies. `GET /api/projects` names the project that owns each path (`owning_project`), or none when the path concerns only the run, and the per-project responses don't repeat discovery's problems. Still open for `dp-c2mg5-d`.
 2. **Should directories whose boundary is uncertain be protected from later analysis,** and if so, how? See the proposal above.
-3. **Which cases make `lint`'s requested directory "not analysable",** and so exit `2` under *Agreed direction* 2, rather than a partial result? An unreadable directory between the owner and `lint`'s directory means nothing in it was analysed. Open: an unreadable directory *inside* `lint`'s directory, or elsewhere in the owner's tree, where some of the requested results were produced. Where the line falls between a failure and a partial result is for `dp-c2mg5-a`.
-4. **Should the API's per-project lookup depend on discovering the whole server's directory,** and should a lookup during an incomplete discovery be distinguishable from an unknown id? The behaviour is this question; its HTTP form is `dp-c2mg5-c`'s.
+3. **Which cases make `lint`'s requested directory "not analysable",** and so exit `2` under *Agreed direction* 2, rather than a partial result? An unreadable directory between the owner and `lint`'s directory means nothing in it was analysed. Open: an unreadable directory *inside* `lint`'s directory, or elsewhere in the owner's tree, where some of the requested results were produced. Where the line falls between a failure and a partial result is for `dp-c2mg5-d`.
+4. **Should the API's per-project lookup depend on discovering the whole server's directory,** and should a lookup during an incomplete discovery be distinguishable from an unknown id? The behaviour is this question. `dp-c2mg5-c` left the HTTP form as it was: a missed project is a `404`, like an unknown id, while `GET /api/projects` reports the incomplete discovery as `partial`.
 
 ### Implementation proposals (not approved)
 
-- **How discovery problems are preserved** (*Agreed direction* 1). `discover_projects` could return the records beside the projects, sorted by path for deterministic output, and keep the warning lines. Their shape follows `dp-c2mg5-a`.
-- **Attach the owning project in depend, not in `recurse`.** Whether a record falls inside a project is depend's notion (`owns_path`), and `recurse` knows nothing about projects.
-- **Name the path in the starting directory's error,** as `find_project_root` already does for the upward search.
+- **Attach the owning project in depend, not in `recurse`,** if open question 1 calls for it. Whether a record falls inside a project is depend's notion (`owns_path`), and `recurse` knows nothing about projects.
 - **Log the language server's discovery failure,** so that it reaches the output channel as well as the pop-up, as *Agreed direction* 3's constraint asks. Whether the pop-up stays is `dp-c2mg5-d`'s.
 
 ### Deferred to other investigations
 
-- **The shared outcome model (`dp-c2mg5-a`):** the representation of preserved discovery problems; the levels an outcome applies to (the run, a project) and the first open question; how discovery's records combine with the source tree's for a directory both walks met; how `lint`'s failure to analyse its directory is represented, and where a failure ends and a partial result begins (third open question).
+- **The plan's later points:**
+  - the representation of preserved discovery problems is built ([`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered)); the first open question is answered for the API and goes to `dp-c2mg5-d` for the CLI and the language server;
+  - `lint`'s failure to analyse its directory, and where a failure ends and a partial result begins (the third open question): `dp-c2mg5-d`;
+  - how discovery's records combine with the source tree's, for a directory both walks met: each stage keeps only its own consequence. Grouping them is deferred (see [*Deferred*](#deferred)).
 - **Resolution (`dp-c2mg5-g`):** whether imports into a directory whose boundary is uncertain are unknown results, if the protection proposal goes ahead.
-- **Presentation (`dp-c2mg5-c`, `dp-c2mg5-d`):** how each surface shows an incomplete discovery: `lint`'s message, a pop-up or the output channel, and the API's statuses and bodies, including the `404` and the `500` above. Also the exit code `1` for a project whose analysis fails, already deferred by the configuration investigation.
+- **Presentation:** how each surface shows an incomplete discovery. The API's is built (`GET /api/projects` is `partial`, [`doc.config-server-api.md`](doc.config-server-api.md#get-apiprojects-which-projects-exist)); the `404` for a missed project stays deferred (fourth open question). `lint`'s message, the pop-up and the output channel are `dp-c2mg5-d`'s, and so is the exit code `1` for a project whose analysis fails.
 - **The language server's lifecycle (a separate investigation; no ticket yet):** rediscovering projects, recovering when a project is created after startup, restarts driven by the extension, and projects created or removed while the server runs, whose list is fixed at startup like the configuration ([`doc.design.md`, *lsp*](doc.design.md#lsp)). *Agreed direction* 3's constraint on keeping the discovery reason applies to it.
 - **The single-document path (`dp-2rwdz`):** that the editor shows diagnostics for documents the whole-project path never analysed, such as those under an unreadable directory.
 - **Richer `recurse` records:** the candidate above, within the wider `dp-c2mg5` audit.

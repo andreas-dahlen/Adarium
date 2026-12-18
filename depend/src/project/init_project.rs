@@ -37,6 +37,7 @@ pub fn init_project(
 
     // `root` has no config yet, so every discovered project is nested in it.
     let nested_roots: Vec<PathBuf> = discover_projects(root, exclusions)?
+        .projects
         .into_iter()
         .filter_map(|project| project.root.strip_prefix(root).ok().map(Path::to_path_buf))
         .collect();

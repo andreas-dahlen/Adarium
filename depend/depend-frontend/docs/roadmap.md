@@ -77,20 +77,49 @@ The read-only workspace: namespace membership becomes visible, and for any names
 
 ## 4. Show project outcomes (dp-yc58u)
 
-The workspace shows each project's outcome as the backend defines it, complete, partial or failed, so that the frontend presents the same outcomes as the CLI and the LSP. A project whose configuration can't be used shows why, from what the API reports rather than by parsing a message. Where the API returns a partial result, the workspace shows what it contains and makes clear what is missing, never presenting it as complete.
+The API reports every result as `ok`, `partial` or `failed`, with typed reasons ([contract, *Outcomes*](../../docs/doc.config-server-api.md#outcomes)). The workspace shows each project's outcome as the backend defines it, so that the frontend presents the same outcomes as the CLI and the language server, and never presents an incomplete result as complete.
 
-The frontend states its requirements on its own: what users need to be told about each outcome. Those requirements inform the API's design in the root roadmap's `dp-c2mg5-c` without holding it up. The workspace's presentation is designed once that contract is specified.
+**What the frontend needs to do.** These are the requirements; how the workspace shows each one is open, and decided in the steps below.
+
+1. **Tell the outcomes apart from `status`,** never by inferring them from what a response contains.
+2. **Show a `partial` result, and that it is partial.** The tree and the findings are there, but the user must be able to see that the result is incomplete, what is affected and why: each of `sourceTree.problems`, with its kind and cause. A file that wasn't read (`file-not-read`, `file-disappeared`, `file-not-utf8`, `missed-by-walk`) must not look like a file that imports nothing, and a directory that couldn't be listed may hide files the tree doesn't show ([contract, *The stages' parts*](../../docs/doc.config-server-api.md#the-stages-parts)).
+3. **Never show unavailable information as empty, or as a verdict.** A `null` list isn't an empty one: no violations to show isn't "no violations", a file without an available membership isn't "unclassified", and no edge is "allowed" while `violations` is unavailable. Folder indicators count only what is known.
+4. **Show why a result failed,** from the typed fields: every failed stage, not only the first, each with its reason, such as the line and column of invalid JSON or each invalid pattern with its namespace. A `message` is shown only where the API sends one.
+5. **Show configuration warnings** with `ok` and `partial` results, without making those results look incomplete or broken ([contract, *Configuration warnings*](../../docs/doc.config-server-api.md#configuration-warnings)).
+6. **Show an incomplete discovery** in the project list: that projects may be missing, where, and in which project, or that it concerns the whole run ([contract, *`GET /api/projects`*](../../docs/doc.config-server-api.md#get-apiprojects-which-projects-exist)).
+7. **Word it all in the frontend,** with the shared vocabulary: complete, partial and failed; problems, configuration warnings and failures ([`doc.design.md`, *Terms on each surface*](../../docs/doc.design.md#terms-on-each-surface)).
 
 | Label | Step | Id | Status | Depends on |
 |---|---|---|---|---|
-| 4 | Show each project's outcome | dp-yc58u | Needs decisions | none |
+| 4.a | Adopt the outcome contract | dp-yc58u-a | Ready | none |
+| 4.b | Show problems, warnings and failures | dp-yc58u-b | Needs decisions | dp-yc58u-a, dp-axg95 |
+| 4.c | Show the tree when the configuration can't be used | dp-yc58u-c | Blocked | dp-yc58u-a |
 
-### 4 Show each project's outcome (dp-yc58u)
-- **Outcome:** each project's outcome is shown in the workspace, including what a partial result doesn't contain.
-- **Needs:** the root roadmap's `dp-c2mg5-c`, the API's outcome semantics, and `dp-c2mg5-e`, the file tree returned when the configuration can't be used.
+### 4.a Adopt the outcome contract (dp-yc58u-a)
+- **Outcome:** the frontend uses the API's outcome contract, and builds again. Until it does, `pnpm run type` and `pnpm run build` fail, and so do `just build-frontend`, `just dist` and `just build-vscode`, which build the frontend first:
+  - `src/pages/Project.tsx` handles all three statuses. A `partial` analysis renders its tree as an `ok` one does, and says that it is incomplete; today it renders nothing. A `failed` one says that it failed, without the removed `error` field;
+  - the collapsed folders' indicators (`src/workspace/filesystem/collapsedFolderIndicators.ts`) read a file's membership from `fileMemberships`, where a file without an entry is unclassified, instead of from the node;
+  - the test fixture (`src/test/analysisFixture.ts`) builds the new shape, so the tests run against the contract again. They pass today only because the fixture still builds the old one;
+  - the configuration-derived fields of a `partial` analysis are typed `T | null`. Until `dp-yc58u-c` they are never `null`, and this step only has to satisfy the types without presenting `null` as empty (requirement 3);
+  - the temporary note in [`CLAUDE.md`, *Verifying a change*](../CLAUDE.md#verifying-a-change) is removed.
+- **References:** [contract, *Outcomes*](../../docs/doc.config-server-api.md#outcomes), [*Memberships*](../../docs/doc.config-server-api.md#memberships) and [*The generated TypeScript types*](../../docs/doc.config-server-api.md#the-generated-typescript-types).
+- **Open decisions:** the interim presentation of `partial` and `failed`. It is the least that keeps requirements 2 and 4 true, labelled as interim, and leaves the real presentation to `dp-yc58u-b`.
+
+### 4.b Show problems, warnings and failures (dp-yc58u-b)
+- **Outcome:** requirements 2, 4, 5 and 6 are met in the workspace and the project list.
+- **References:** [contract, *The stages' parts*](../../docs/doc.config-server-api.md#the-stages-parts), [*Configuration warnings*](../../docs/doc.config-server-api.md#configuration-warnings), [*Configuration failures*](../../docs/doc.config-server-api.md#configuration-failures) and [*`GET /api/projects`*](../../docs/doc.config-server-api.md#get-apiprojects-which-projects-exist); `dp-axg95`'s investigation of which diagnostics the workspace shows, and the editor plan's [*Layers, focus and presets*](architecture-editor-plan.md#layers-focus-and-presets), which proposes a diagnostics layer.
 - **Open decisions:**
-  - what users need to be told about each outcome: that a project can't be fully analysed, why, what still works and what is missing. These requirements can be stated now, in parallel with `dp-c2mg5-c`, which takes them into account;
-  - how the workspace shows each outcome, once `dp-c2mg5-c` has specified the contract.
+  - where and how each kind of information appears: on the tree, in an inspector, in a summary, or as a layer;
+  - how a file that wasn't read and a directory that couldn't be listed look in the tree;
+  - how much of a failure's detail is shown, and how the frontend words each `kind`;
+  - where an incomplete discovery is shown, and how a problem that concerns the whole run differs from one in a project;
+  - whether `/api/config`'s warnings and failures are shown before there is a form editor (`dp-9skgj`).
+
+### 4.c Show the tree when the configuration can't be used (dp-yc58u-c)
+- **Outcome:** when the configuration can't be used, the workspace shows the project's tree, edges, scope warnings and problems from the `partial` analysis, with the configuration's failure, and meets requirement 3: no verdicts, memberships or allowed pairs are implied, and no folder indicator counts what isn't known.
+- **Needs:** the root roadmap's `dp-c2mg5-e`, which returns that tree. Blocked until it exists.
+- **References:** the root roadmap's [`dp-c2mg5-e`](../../docs/roadmap.md#1f-return-the-tree-from-apianalysis-when-the-configuration-cant-be-used-dp-c2mg5-e).
+- **Open decisions:** how the import layer and its visibility switches behave without verdicts.
 
 ## 5. Decide the editing experience (dp-9skgj)
 

@@ -5,7 +5,7 @@ use axum::extract::Query;
 use axum::extract::rejection::QueryRejection;
 use serde::Deserialize;
 
-use super::api_returns::{ApiFailure, bad_request, internal_error, not_found};
+use super::api_returns::{ApiFailure, bad_request, discovery_failed, not_found};
 use super::api_router::ApiState;
 use super::project_id::find_project;
 use crate::project::{DiscoveredProject, discover_projects};
@@ -41,7 +41,8 @@ pub(super) fn find_requested_project(
     project_id: &str,
 ) -> Result<DiscoveredProject, ApiFailure> {
     let projects = discover_projects(&state.root, &state.exclusions)
-        .map_err(|error| internal_error(error.to_string()))?;
+        .map_err(discovery_failed)?
+        .projects;
 
     find_project(&state.root, &projects, project_id)
         .cloned()

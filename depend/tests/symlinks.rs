@@ -76,3 +76,26 @@ fn a_symlinked_directory_does_not_duplicate_files() {
         "unexpected output:\n{stdout}"
     );
 }
+
+/// `lint` given a symlink to a directory inside the project lints the real
+/// directory: its directory is resolved to its real path, which is what
+/// findings and source-tree problems are compared with when they are kept for
+/// the directory (`docs/doc.design.md`, *Commands*, *The directory*).
+#[test]
+fn linting_through_a_symlinked_directory_reports_the_real_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    write(&root, "depend.json", "{}");
+    write(&root, "src/ui/view.ts", "import { m } from '../model';");
+    write(&root, "src/model.ts", "import { v } from './ui/view';");
+    symlink("src/ui", root.join("ui-link")).unwrap();
+
+    let (real_success, real_stdout) = analyze(&root.join("src/ui"));
+    let (link_success, link_stdout) = analyze(&root.join("ui-link"));
+
+    assert!(!real_success, "expected a violation, got:\n{real_stdout}");
+    assert!(real_stdout.contains("src/ui/view.ts"), "{real_stdout}");
+    assert!(!real_stdout.contains("src/model.ts"), "{real_stdout}");
+    assert_eq!(link_success, real_success);
+    assert_eq!(link_stdout, real_stdout);
+}

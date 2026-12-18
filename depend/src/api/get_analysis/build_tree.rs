@@ -3,9 +3,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{ApiNamespaceMembership, ApiTreeNode};
+use super::ApiTreeNode;
 use crate::api::project_id::{join_id, path_to_id};
-use crate::namespaces::NamespaceMembership;
 
 /// What a tree node is. Folders and project nodes sort before files among
 /// siblings.
@@ -117,13 +116,13 @@ fn walk_tree<'a>(
     tree
 }
 
+/// A node of the tree. Nodes carry only the source tree: memberships, which
+/// come from the configuration, are separate lists.
 pub(super) fn tree_node(
     path: &Path,
     kind: EntryKind,
     root_name: &str,
     project_id: &str,
-    memberships: &HashMap<PathBuf, NamespaceMembership>,
-    folder_memberships: &HashMap<PathBuf, String>,
 ) -> ApiTreeNode {
     let id = path_to_id(path);
     let name = path
@@ -138,18 +137,11 @@ pub(super) fn tree_node(
             id,
             name,
             parent_id,
-            namespace: folder_memberships.get(path).cloned(),
         },
         EntryKind::File => ApiTreeNode::File {
             id,
             name,
             parent_id: parent_id.unwrap_or_default(),
-            namespaces: memberships
-                .get(path)
-                .map(|membership| ApiNamespaceMembership {
-                    file: membership.file().map(String::from),
-                    folder: membership.folder().map(String::from),
-                }),
         },
         EntryKind::Project => ApiTreeNode::Project {
             id,

@@ -9,36 +9,44 @@ use tower_lsp_server::{
 };
 
 use crate::{
-    config::load_depend_config,
     lsp::{Backend, LoadedProject},
-    project::discover_projects,
+    project::{discover_projects, load_project_config},
 };
 
 impl Backend {
-    /// Discovers the projects and loads each `depend.json` once; errors are
-    /// shown to the user. Returns the server's capabilities.
+    /// Discovers the projects and loads and checks each `depend.json` once.
+    /// A project whose configuration fails is left out, and its failure is
+    /// logged, which puts it in the output channel, and shown to the user,
+    /// each naming the project. Returns the server's capabilities.
     pub(super) async fn handle_initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
         log::info!("Starting Depend language server");
         match discover_projects(&self.root, &self.exclusions) {
             Ok(discovered) => {
-                for project in &discovered {
+                for project in &discovered.projects {
                     log::info!("Discovered project: {:?}", project.root);
                 }
 
                 let mut projects = Vec::new();
 
-                for project in discovered {
-                    match load_depend_config(&project.root) {
-                        Ok(config) => projects.push(LoadedProject {
+                for project in discovered.projects {
+                    match load_project_config(&project.root) {
+                        Ok(loaded) => projects.push(LoadedProject {
                             root: project.root,
                             nested_roots: project.nested_roots,
-                            config: Arc::new(config),
+                            config: Arc::new(loaded),
                         }),
-                        Err(error) => {
+                        Err(failure) => {
+                            log::error!(
+                                "The configuration of the project at {} can't be used, so the project isn't analysed: {failure}",
+                                project.root.display()
+                            );
                             self.client
                                 .show_message(
                                     MessageType::ERROR,
-                                    format!("Depend configuration error: {error}"),
+                                    format!(
+                                        "Depend configuration error in {}: {failure}",
+                                        project.root.display()
+                                    ),
                                 )
                                 .await;
                         }

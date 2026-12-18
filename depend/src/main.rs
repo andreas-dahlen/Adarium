@@ -123,6 +123,7 @@ async fn main() -> std::process::ExitCode {
                 // analysed.
                 let projects: Vec<(PathBuf, Vec<PathBuf>)> =
                     discover_projects(&owner_root, &exclusions)?
+                        .projects
                         .into_iter()
                         .filter(|project| {
                             project.root == owner_root || project.root.starts_with(&root)
@@ -135,17 +136,22 @@ async fn main() -> std::process::ExitCode {
                 let mut analysis = ProjectAnalysis::default();
                 let mut analysis_failed = false;
 
-                for ((project_root, _), result) in projects.iter().zip(results) {
-                    match result {
-                        Ok(mut project_analysis) => {
-                            // Only what lies at or below the directory is reported.
-                            project_analysis.retain_within(project_root, &root);
-                            analysis.append(&mut project_analysis);
-                        }
-                        Err(error) => {
-                            log::error!("Failed to analyze project {:?}: {error}", project_root);
-                            analysis_failed = true;
-                        }
+                // Reports are in input order, which is what attributes each to
+                // its project.
+                for ((project_root, _), mut report) in projects.iter().zip(results) {
+                    // Only what belongs to the directory is kept: its findings,
+                    // the source-tree problems that could affect it, and the
+                    // project's configuration problems and failures.
+                    report.retain_within(project_root, &root);
+
+                    // Every failure is kept, in the order the work ran.
+                    for failure in report.failures() {
+                        log::error!("Failed to analyze project {:?}: {failure}", project_root);
+                        analysis_failed = true;
+                    }
+
+                    if let Some(Ok(mut findings)) = report.findings {
+                        analysis.append(&mut findings);
                     }
                 }
 

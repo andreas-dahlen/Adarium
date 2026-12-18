@@ -57,13 +57,37 @@ A request can fail in two different ways, and the frontend should treat them dif
 | `405` | A known endpoint called with another method than `GET`/`HEAD`. The `Allow` header says `GET,HEAD`. |
 | `500` | The server itself failed, for example while looking for projects. |
 
-**The project is broken, but the request worked:** `200`, with `status: "failed"` instead of `"ok"`. This happens when a project's `depend.json` is invalid JSON or can't be analysed. It is a state of the project worth showing to the user, not an error to retry.
+**The request worked, and the result says how complete it is:** `200`, with a `status`. It is a state of the project, or of the list of projects, worth showing to the user, not an error to retry:
+
+- `"ok"`: the result is complete;
+- `"partial"`: a result was produced, but something couldn't be processed, such as a source file that couldn't be read. The response says what and why, and never presents the result as complete;
+- `"failed"`: the result couldn't be produced, for example because `depend.json` is invalid. The response says why, as typed data.
 
 ```json
-{ "status": "failed", "projectId": "packages/core", "error": "expected value at line 1 column 1" }
+{
+  "status": "failed",
+  "projectId": "packages/core",
+  "failure": { "kind": "invalid", "category": "syntax", "line": 1, "column": 2, "message": "expected ident" }
+}
 ```
 
-So a per-project call has three outcomes, and a client function can mirror that: it rejects for request failures and resolves with `status: "ok" | "failed"` otherwise. `src/api/getConfig.ts` already works this way:
+Which endpoint can return which outcome:
+
+| Endpoint | `ok` | `partial` | `failed` |
+|---|---|---|---|
+| `GET /api/projects` | yes | discovery couldn't read some directories, so a project may be missing | no: that's a `500` |
+| `GET /api/analysis` | yes | some source files or directories couldn't be read | the configuration can't be used, or the analysis couldn't run |
+| `GET /api/config` | yes | no | the configuration can't be used |
+
+A few rules hold everywhere:
+
+- **Violations and warnings don't decide the outcome.** An analysis with violations can be `ok`. A configuration with warnings is `ok` too: its warnings come with it.
+- **Unavailable is `null`, never `[]`.** `[]` always means "available, and empty".
+- **Reasons are data, not sentences.** Each problem, warning and failure has a `kind` and the fields that kind needs; you word them yourself. Only three details come as a `message`, because they have no structured form: serde_json's explanation of invalid JSON, globset's explanation of an invalid pattern, and `analysis-error`.
+
+Contract: [*Outcomes*](docs/doc.config-server-api.md#outcomes), with every kind of warning and failure.
+
+So a client function rejects for request failures and resolves with the outcome otherwise, narrowing on `status`:
 
 ```ts
 const response = await fetch(`/api/config?project=${encodeURIComponent(projectId)}`, {
@@ -71,7 +95,7 @@ const response = await fetch(`/api/config?project=${encodeURIComponent(projectId
 })
 if (!response.ok) throw new Error(await errorMessage(response))   // 400, 404, 500
 const result = (await response.json()) as ConfigResult             // ok | failed
-if (result.status === 'failed') { /* show result.error for this project */ }
+if (result.status === 'failed') { /* show result.failure for this project */ }
 ```
 
 ### JSON conventions
@@ -84,17 +108,24 @@ Lists every project under the server's directory, without analysing any of them.
 
 ```json
 {
+  "status": "ok",
   "projects": [
     { "id": ".", "name": "repo", "parentId": null },
     { "id": "packages/a", "name": "a", "parentId": "." },
     { "id": "packages/a/inner", "name": "inner", "parentId": "packages/a" }
-  ]
+  ],
+  "problems": []
 }
 ```
 
 - `parentId` is the id of the closest project that contains this one, or `null` at the top level. A parent always comes before its children, so you can build a nested list in one pass.
 - `name` is the directory name, for display. It is not unique: use `id` as the key.
 - The list is empty when there are no projects. The only error is `500`.
+- **`partial` means a project may be missing.** When discovery couldn't read a directory, each such path is in `problems`, with a `cause` (`permission-denied`, `not-found` or `other`) and the `projectId` of the project it lies in, or `null` when it lies in none. That project's nested projects may be incomplete.
+
+```json
+{ "path": "packages/a/locked", "projectId": "packages/a", "cause": "permission-denied" }
+```
 
 Frontend client: `getProjects()` in `src/api/getProjects.ts`.
 
@@ -102,16 +133,30 @@ Frontend client: `getProjects()` in `src/api/getProjects.ts`.
 
 Analyses one project, exactly as `depend lint` does, and returns everything needed to draw it: a file tree, the imports between files, the problems found, and what the configuration permits. This is the main endpoint for a tree or graph view.
 
-A successful response has six lists:
+An `ok` or `partial` response has these lists:
 
 | Field | What it holds |
 |---|---|
 | `nodes` | The file tree: folders, source files, and nested projects (shown collapsed) |
 | `edges` | One entry per relative import statement: which file imports which |
+| `scopeWarnings` | Imports that leave the project (outside its root, or into a nested project). These are not edges. |
+| `fileMemberships` | Which namespaces each file is in, by `nodeId`. A file with no entry is in no namespace |
+| `folderMemberships` | The namespace of each folder's own path, by `nodeId`. A label only: it says nothing about the files inside |
 | `violations` | Imports the project's rules don't allow, each pointing at an edge |
 | `specifierWarnings` | Imports written in a form the project's `specifierPolicy` rejects, each pointing at an edge |
-| `scopeWarnings` | Imports that leave the project (outside its root, or into a nested project). These are not edges. |
 | `allowedPairs` | What the project's rules permit: which namespace may import which, whether or not any import does |
+
+The last five come from `depend.json`. In a `partial` response they may be `null`, meaning they couldn't be produced, never that there are none; today they are always present.
+
+Every response, `failed` included, also reports each stage on its own:
+
+| Field | `status: "ok"` | `status: "failed"` |
+|---|---|---|
+| `configuration` | `warnings`, such as a rule naming a namespace nothing declares | `failure`: why `depend.json` can't be used |
+| `sourceTree` | `problems`: what couldn't be read, `[]` when nothing | `failure`: the project root couldn't be listed |
+| `analysis` (`null` when it didn't run) | the rules were evaluated | `failure`: `analysis-error`, with a message |
+
+A `partial` analysis has `sourceTree.problems`. Each has a `path` and a `kind`; `file-not-read`, `file-disappeared`, `file-not-utf8` and `missed-by-walk` name a file node that is in the tree without its imports, so show it as not analysed, not as a file that imports nothing. `directory-not-listed`, `listing-interrupted` and `entry-not-inspected` mean files below that path may be missing from the tree altogether. Contract: [*The stages' parts*](docs/doc.config-server-api.md#the-stages-parts).
 
 ### How the lists relate
 
@@ -120,7 +165,8 @@ The three relationships are kept apart, and that is the key to rendering the res
 - **The tree** is only `parentId` on each node. The root `"."` has `parentId: null`.
 - **The imports** are only `edges`: `sourceId` → `targetId`. Both are node ids. `targetId` is `null` when the import didn't resolve, so there is nothing to draw a line to. It is never the same as `sourceId`: a file that imports itself has no edge for it.
 - **The diagnostics** point at edges by `edgeId`. A `scopeWarning` carries its own `sourceId` and `targetId` instead, because it isn't an edge.
-- **The permissions** are `allowedPairs`: `{ "source": "app", "target": "ui" }` means files in `app` may import files in `ui`. They relate namespaces, not nodes, so they never point at nodes or edges. A namespace's files are the file nodes with that name in either slot of their `namespaces`.
+- **The memberships** are `fileMemberships` and `folderMemberships`, which point at nodes by `nodeId`.
+- **The permissions** are `allowedPairs`: `{ "source": "app", "target": "ui" }` means files in `app` may import files in `ui`. They relate namespaces, not nodes, so they never point at nodes or edges. A namespace's files are the file nodes whose `fileMemberships` entry has that name in either slot.
 
 So to show the problems on a file, collect the violations and specifier warnings whose edge has that file as `sourceId`, plus the scope warnings with that `sourceId`. A folder's problems are its descendants' problems; the frontend adds them up. One edge can have both a violation and a specifier warning.
 
@@ -134,14 +180,15 @@ Take a project whose `depend.json` puts `src/main.ts` in the namespace `app` and
 {
   "status": "ok",
   "projectId": ".",
+  "configuration": { "status": "ok", "warnings": [] },
+  "sourceTree": { "status": "ok", "problems": [] },
+  "analysis": { "status": "ok" },
   "nodes": [
-    { "kind": "folder", "id": ".", "name": "repo", "parentId": null, "namespace": null },
-    { "kind": "folder", "id": "src", "name": "src", "parentId": ".", "namespace": null },
-    { "kind": "folder", "id": "src/ui", "name": "ui", "parentId": "src", "namespace": null },
-    { "kind": "file", "id": "src/ui/view.ts", "name": "view.ts", "parentId": "src/ui",
-      "namespaces": { "file": null, "folder": "ui" } },
-    { "kind": "file", "id": "src/main.ts", "name": "main.ts", "parentId": "src",
-      "namespaces": { "file": "app", "folder": null } }
+    { "kind": "folder", "id": ".", "name": "repo", "parentId": null },
+    { "kind": "folder", "id": "src", "name": "src", "parentId": "." },
+    { "kind": "folder", "id": "src/ui", "name": "ui", "parentId": "src" },
+    { "kind": "file", "id": "src/ui/view.ts", "name": "view.ts", "parentId": "src/ui" },
+    { "kind": "file", "id": "src/main.ts", "name": "main.ts", "parentId": "src" }
   ],
   "edges": [
     { "id": "e1", "sourceId": "src/main.ts", "targetId": "src/ui/view.ts", "specifier": "./ui/view",
@@ -151,9 +198,14 @@ Take a project whose `depend.json` puts `src/main.ts` in the namespace `app` and
       "location": { "start": { "line": 2, "column": 19 }, "end": { "line": 2, "column": 30 } },
       "excerpt": { "before": "import { view } from './ui/view'", "line": "import { x } from './missing'", "after": null } }
   ],
+  "scopeWarnings": [],
+  "fileMemberships": [
+    { "nodeId": "src/ui/view.ts", "file": null, "folder": "ui" },
+    { "nodeId": "src/main.ts", "file": "app", "folder": null }
+  ],
+  "folderMemberships": [],
   "violations": [{ "edgeId": "e2", "kind": "undefined-dependency-namespace" }],
   "specifierWarnings": [],
-  "scopeWarnings": [],
   "allowedPairs": [{ "source": "app", "target": "ui" }]
 }
 ```
@@ -167,7 +219,7 @@ The full example in the contract, with a nested project, a scope warning and spe
 - **Node kinds.** `kind` is `"folder"`, `"file"` or `"project"`. A `project` node is a nested project: its contents are never listed, and its `projectId` is the id to request if the user opens it.
 - **Which files appear.** Only what depend analyses: source files (`.js`, `.ts`, `.jsx`, `.tsx` and their variants) and the folders above them. Empty folders, other files, `--exclude`d paths and the inside of nested projects are left out.
 - **Order.** Nodes come depth-first, each before its children. Within a folder, folders and projects come first, then files, each group by name. You can build the tree in one pass.
-- **Namespaces.** A file's `namespaces` says which namespace its own path is in, from the `files` declarations and from the `folders` declarations, or is `null` if neither matches. A folder's `namespace` is only a label for the folder's own path. It says nothing about the files inside, and rules never use it.
+- **Namespaces.** A file's `fileMemberships` entry says which namespace its own path is in, from the `files` declarations and from the `folders` declarations; a file without an entry is in neither. A folder's `folderMemberships` entry is only a label for the folder's own path. It says nothing about the files inside, and rules never use it.
 - **Allowed pairs.** They are the rules expanded, each pair once and sorted, so use them as they are. Never expand `rules` from `GET /api/config` yourself: that response comes from a separate reading of `depend.json`. The pairs include pairs no import uses, a namespace's pair with itself, and pairs naming a namespace that no file has, for example a misspelt name in a rule. Which pair permits a particular import isn't in the response.
 - **Positions.** `location` covers the specifier's string literal, quotes included. Lines and columns are 1-based, and columns count UTF-16 code units, the same as JavaScript string indices, so you can use them directly. `end` is exclusive.
 - **Excerpt.** `before`, `line` and `after` are the source lines around the import, for showing it in context. `before` or `after` is `null` at the start or end of the file; `""` is an existing empty line.
@@ -175,7 +227,7 @@ The full example in the contract, with a nested project, a scope warning and spe
   - violation `kind`: `undefined-both-namespaces`, `undefined-source-namespace`, `undefined-dependency-namespace`, `disallowed-import`;
   - specifier warning `form`: `exact`, `substituted`, `inferred`, `directory-index`;
   - scope warning `reason`: `outside-root` (`targetId: null`) or `nested-project` (`targetId` is a project node).
-- **Failure.** If the project can't be analysed, for example because a glob in its `depend.json` is invalid, the response is `200` with `status: "failed"`. Request errors: `400`, `404`, `500`.
+- **Outcome.** A project with an unreadable source file is `partial`: show its tree, and what couldn't be read. If the project can't be analysed, for example because a glob in its `depend.json` is invalid, the response is `200` with `status: "failed"` and only the stages' parts, which say why. Request errors: `400`, `404`, `500`.
 
 Field-by-field definitions: contract, [*`GET /api/analysis`*](docs/doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics).
 
@@ -202,9 +254,10 @@ What to expect from `config`:
 
 - `folders`, `files` and `rules` are always present, as `[]` when the file leaves them out, and keep the file's order. Order matters: when several declarations match a path, the last one wins, so a view shouldn't merge declarations by name.
 - `specifierPolicy` is left out when it is `"any"`.
-- It is the parsed content, not the file's text: formatting is lost, and keys depend doesn't know are dropped.
-- Glob patterns aren't checked here. A config with an invalid pattern comes back `"ok"`, while `GET /api/analysis` for the same project returns `"failed"`.
-- An unreadable or invalid `depend.json` gives `200` with `status: "failed"`. Request errors: `400`, `404`, `500`.
+- It is the parsed content, not the file's text: formatting is lost.
+- It is checked exactly as every entry point checks it, so `config` and `analysis` always agree on whether a project's configuration fails. An unknown key (`"$schema"` included) or an invalid glob pattern makes it fail.
+- An unreadable or invalid `depend.json` gives `200` with `status: "failed"` and a typed `failure`, such as `{ "kind": "invalid-patterns", "patterns": [...] }` with each invalid pattern's declaration. It is never `partial`. Request errors: `400`, `404`, `500`.
+- Configuration warnings, such as a rule naming a namespace no declaration has, come in `warnings` beside an `"ok"` configuration, returned as written. Each names its declaration or rule by index, with its namespace and pattern.
 
 Frontend client: `getConfig(projectId)` in `src/api/getConfig.ts`.
 

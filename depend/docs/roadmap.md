@@ -23,111 +23,43 @@ It owns which work is planned, its order, each ticket's status and its dependenc
 | The HTTP contract of `config-server` | [`doc.config-server-api.md`](doc.config-server-api.md) |
 | How the code is organised and why | [`doc.architecture.md`](doc.architecture.md) |
 | Ideas nobody has committed to | [`future-ideas.md`](future-ideas.md) |
-| The stage investigations of feature `dp-c2mg5`: agreed directions, proposals and deferred questions | [`project-outcomes-investigation.md`](project-outcomes-investigation.md), a working document |
+| Feature `dp-c2mg5`'s implementation plan, each step's agreed decisions, proposals and open questions, and the stage investigations behind them | [`project-outcomes-investigation.md`](project-outcomes-investigation.md), a working document |
 
 ## 1. Consistent project outcomes across the CLI, the LSP and the API (dp-c2mg5)
 
-Configuration validity is split in two today. **Invalid JSON** fails when `depend.json` is parsed, and **an invalid glob** fails later, during namespace resolution. So the interfaces classify the same problem differently: the language server calls the first a configuration error and the second an analysis error, the CLI doesn't distinguish them, and `/api/config` succeeds where `/api/analysis` fails. Every failure reaches the interfaces as an untyped message, and any failure discards everything, including what could still be produced reliably, such as the file tree. Other failures are recovered from but leave no trace in the result: a source file that can't be read stays in the graph as a file without imports, and imports into a directory that can't be read look unresolved, so they are reported as violations. Both are only logged as warnings, which aren't shown by default.
+Every interface now checks a project's configuration in the same way ([`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity)), and `project/` keeps the configuration's and the source tree's results independently ([`doc.architecture.md`, *How a project's results are composed*](doc.architecture.md#how-a-projects-results-are-composed)). The API reports each result as `ok`, `partial` or `failed`, with typed reasons ([`doc.config-server-api.md`, *Outcomes*](doc.config-server-api.md#outcomes)). But it doesn't yet show what could still be produced when the configuration fails, such as the file tree. In the CLI and the language server, a failure still reaches the user only as a message, and other failures leave no visible trace: a source file that can't be read stays in the graph as a file without imports, and is only logged as a warning, which isn't shown by default. On every surface, imports into a directory that can't be read look unresolved, so they are reported as violations.
 
-This feature gives every entry point one backend meaning for an outcome: a complete result, a partial one where useful results were produced but something couldn't be fully processed, or a failure to produce the required result. A partial result never presents itself as complete. The interfaces may present the same outcome differently, but they share the same domain information.
+This feature gives every entry point one backend meaning for an outcome: a complete result, a partial one where useful results were produced but something couldn't be fully processed, or a failure to produce the required result. A partial result never presents itself as complete, and information that couldn't be produced is never presented as empty. The interfaces may present the same outcome differently, but they share the same domain information. Outcomes are kept apart from the findings of linting: an analysis can succeed with violations, or find none and still be incomplete.
 
-The shared model isn't designed up front. Each part of the backend is investigated on its own first: its natural failures, what can still be produced, whether recovering is meaningful and trustworthy, and what it returns to its caller. The shared model is then decided from those findings (`dp-c2mg5-a`). Reading the source tree comes first, and resolution builds on its decisions about directories that can't be read. Configuration, discovery and parsing (`dp-8qgpe`, a feature of its own) don't depend on them or on each other. The API and the CLI and LSP then present the outcomes, so those two steps can be investigated in parallel. Returning the file tree when the configuration can't be used is the API's first partial result.
+Each stage of the backend was investigated first, and the principles that came out of it are agreed and recorded as **Planned** in [`doc.architecture.md`, *How analysis problems are kept*](doc.architecture.md#how-analysis-problems-are-kept). The steps below build them. Each stage keeps its own problems first, then `project/` composes the stages' results, then the API, the CLI and the language server show them. Resolution comes last, because it turns some of today's violations into unknown results, which must already be visible somewhere when that happens. Each step's purpose, scope, agreed decisions, open questions and completion criteria are in the working document's [*Implementation plan*](project-outcomes-investigation.md#implementation-plan). Parser errors (`dp-8qgpe`) are a feature of their own and not a prerequisite.
 
 | Label | Step | Id | Status | Depends on |
 |---|---|---|---|---|
-| 1.a | Reading the source tree | dp-c2mg5-f | Ready | none |
-| 1.b | Dependency resolution | dp-c2mg5-g | Ready | dp-c2mg5-f |
-| 1.c | How `depend.json` is loaded and interpreted | dp-c2mg5-b | Ready | none |
-| 1.d | Project discovery | dp-c2mg5-h | Ready | none |
-| 1.e | Decide the shared outcome model | dp-c2mg5-a | Needs decisions | dp-c2mg5-f, dp-c2mg5-g, dp-c2mg5-b, dp-c2mg5-h, dp-8qgpe |
-| 1.f | Define the API's outcome semantics | dp-c2mg5-c | Needs decisions | dp-c2mg5-a, dp-c2mg5-b |
-| 1.g | Present outcomes in the CLI and the LSP | dp-c2mg5-d | Needs decisions | dp-c2mg5-a, dp-c2mg5-b |
-| 1.h | Return the tree from `/api/analysis` when the configuration can't be used | dp-c2mg5-e | Needs decisions | dp-c2mg5-a, dp-c2mg5-c |
+| 1.f | Return the tree from `/api/analysis` when the configuration can't be used | dp-c2mg5-e | Ready | none |
+| 1.g | The CLI and the language server show failures and incomplete results | dp-c2mg5-d | Ready | none |
+| 1.h | Decide how resolution tells a missing target from an unknown one | dp-c2mg5-g | Ready | none |
+| 1.i | Resolution reports unknown targets | dp-c2mg5-i | Needs decisions | dp-c2mg5-g, dp-c2mg5-d |
 
-### 1.a Reading the source tree (dp-c2mg5-f)
-- **Outcome:** the walk and the reading of source files preserve what they couldn't process, and its reason, instead of only logging it. The direction is agreed and recorded in the working document [*Project outcomes: stage investigations*, *Reading the source tree*](project-outcomes-investigation.md#reading-the-source-tree-dp-c2mg5-f): an unreadable project root fails this stage; other paths that couldn't be processed are preserved apart from the graph's nodes, in four cases; intentional omissions such as symlinks stay distinct from failures; a source file that isn't valid UTF-8 counts as unreadable; and a missed file is never presented as analysed. What remains is an implementation plan, reviewed before anything is built. How this stage contributes to an outcome is decided in `dp-c2mg5-a`, and what its records mean for imports is decided in `dp-c2mg5-g`.
-- **References:**
-  - [`doc.architecture.md`, *The graph invariant*](doc.architecture.md#the-graph-invariant), and [*How projects are discovered*](doc.architecture.md#how-projects-are-discovered), for the behaviours the source walk shares with discovery;
-  - [`CLAUDE.md`, *Rust conventions*](../CLAUDE.md#rust-conventions): a failure to read something is logged with `log::warn!` and the run continues;
-  - [`doc.design.md`, *Analysed Imports*](doc.design.md#analysed-imports) and [*Exclusions*](doc.design.md#exclusions), for the symlink rules and today's handling of a file that can't be read.
-- **Open decisions:** the representation of the preserved information and of its reasons, and the other proposals in the working document, none of them approved yet: an unreadable file staying a node, a file that disappears before it is read, the warning logs, and entries that are neither files nor directories. Also, whether this is built before `dp-c2mg5-a` decides the shared model.
+### 1.f Return the tree from `/api/analysis` when the configuration can't be used (dp-c2mg5-e)
+- **Outcome:** `/api/analysis` returns the project's tree as a `partial` result when its configuration fails: the parts that don't need the configuration, `null` for those that do, and the configuration's failure. The response never implies that there are no violations or that every import is allowed. That the graph never sees the configuration ([`CLAUDE.md`, *Critical reminders*](../CLAUDE.md#critical-reminders)) is what makes it possible.
+- **References:** the plan's [*The tree when the configuration can't be used*](project-outcomes-investigation.md#the-tree-when-the-configuration-cant-be-used-dp-c2mg5-e), with what the built outcome semantics already provide; [`doc.config-server-api.md`, *Outcomes*](doc.config-server-api.md#outcomes) and [*`GET /api/analysis`*](doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics).
+- **Open decisions:** exactly which parts are included and which are `null`. **Proposed:** nodes, edges, scope warnings and the source tree's problems included; `fileMemberships`, `folderMemberships`, `violations`, `specifierWarnings` and `allowedPairs` `null`.
+- **Needed by:** the frontend's `dp-yc58u-c`.
 
-### 1.b Dependency resolution (dp-c2mg5-g)
-- **Outcome:** resolution's error handling distinguishes a resolved target, a target known not to exist, and a target whose existence couldn't be established, and only the second is reported as an unresolved-import violation. This step decides how that distinction is made and what an import becomes in each case.
-- **Why it depends on `dp-c2mg5-f`:** it starts from what the source tree preserves: directories that couldn't be inspected, and targets the walk missed. Interpreting that information for imports was deliberately left to this step ([*Reading the source tree*, *Deferred*](project-outcomes-investigation.md#deferred-to-other-investigations)). When a directory can be neither listed nor searched, an import into it fails to resolve today and is reported as a violation.
-- **References:** [`doc.design.md`, *Analysed Imports*](doc.design.md#analysed-imports), [*Resolution*](doc.design.md#resolution) and [*Unresolved imports*](doc.design.md#unresolved-imports); [`doc.architecture.md`, *Edges and resolution*](doc.architecture.md#edges-and-resolution).
-- **Agreed direction:** an unresolved-import violation is reported only when the target is known to be missing; an unknown result is never presented as a proven missing dependency. A genuine `NotFound` stays distinguishable from an unexpected resolver error. Recorded in the working document [*Project outcomes: stage investigations*, *Dependency resolution*](project-outcomes-investigation.md#dependency-resolution-dp-c2mg5-g), with today's behaviour.
-- **Open decisions:** detailed in the working document's *Open questions*. The resolver reports some inaccessible targets as `NotFound`, so its error alone can't carry the direction. To decide: what information establishes that a target is known to be missing, on the whole-project and the single-document paths; which failures are unknown, a malformed `package.json` among them; what an import with an unknown target becomes and what later stages see of it; and whether a resolved path that is no longer a file is an unknown result. The investigation's other findings are followed up in `dp-2rwdz`, `dp-tn3wv` and `dp-3mfd8`, and in an idea about `oxc_resolver` ([`future-ideas.md`](future-ideas.md#smaller-ideas)).
+### 1.g The CLI and the language server show failures and incomplete results (dp-c2mg5-d)
+- **Outcome:** `lint` makes failures, problems and warnings visible where they can't be hidden, and fails when the directory it was asked for can't be analysed. The language server reports discovery's problems, each project's limitations and its warnings in its output channel, not as editor diagnostics. The two mean the same thing, presented for their own medium. The language server's report of a configuration failure is already built ([`doc.design.md`, *lsp*](doc.design.md#lsp)).
+- **References:** the plan's [*The CLI and the language server show failures and incomplete results*](project-outcomes-investigation.md#the-cli-and-the-language-server-show-failures-and-incomplete-results-dp-c2mg5-d); [`doc.design.md`, *lint*](doc.design.md#lint), [*lsp*](doc.design.md#lsp) and [*Diagnostics Output*](doc.design.md#diagnostics-output); [`CLAUDE.md`, *Extension boundary*](../CLAUDE.md#extension-boundary); discovery's records, in [`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered).
+- **Open decisions:** the exit-code policy, recommended after investigating today's behaviour and its practical consequences; which further cases make `lint`'s directory unanalysable rather than partial; where the CLI writes problems; whether the language server's pop-ups stay.
 
-### 1.c How `depend.json` is loaded and interpreted (dp-c2mg5-b)
-- **Outcome:** decided and recorded in [`doc.design.md`](doc.design.md): which problems with a project's `depend.json` make its loading fail and which are warnings, and how each is identified. Then implemented, in the component that owns each check. How the interfaces present the result is `dp-c2mg5-c`'s and `dp-c2mg5-d`'s. Findings that bear on the shared model go to `dp-c2mg5-a` rather than being decided here.
-- **References:**
-  - the decided behaviour, **Planned**: [`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity). Parsing is strict, rejecting unknown keys and anything but an object. Every invalid glob pattern is a failure, found before analysis. Empty names, rules naming undeclared namespaces, dead copies and patterns that can never match produce warnings;
-  - the investigation's facts, and its proposals for the implementation: the working document [*Project outcomes: stage investigations*, *How `depend.json` is loaded and interpreted*](project-outcomes-investigation.md#how-dependjson-is-loaded-and-interpreted-dp-c2mg5-b);
-  - how each interface classifies a configuration failure today, in [`doc.design.md`, *Commands*](doc.design.md#commands) (*Configuration errors*);
-  - what `/api/config` returns today, in [`doc.config-server-api.md`, *`GET /api/config`*](doc.config-server-api.md#get-apiconfig-a-projects-configuration-as-parsed).
-- **Open decisions,** for the implementation plan:
-  - where invalid patterns are detected. The working document compares proposals, keeping `config/`, `namespaces/` and `project/` to their roles, and shows what compiling patterns more than once costs;
-  - how failures and warnings are carried to the callers. This follows the shared model (`dp-c2mg5-a`), so its shapes aren't decided here.
+### 1.h Decide how resolution tells a missing target from an unknown one (dp-c2mg5-g)
+- **Outcome:** a decision, recorded as **Planned** in [`doc.design.md`](doc.design.md#unresolved-imports): how each resolver outcome is classified as resolved, known missing or unknown; what evidence makes a `NotFound` count as missing; where unknown imports are kept and who owns them; what they keep for debugging and for the frontend; and whether the implementation is staged. It checks what `oxc_resolver` actually exposes against the version in use, building on the investigation rather than repeating it. More kinds of import are separate work (`dp-3mfd8`).
+- **References:** the plan's [*Decide how resolution tells missing from unknown*](project-outcomes-investigation.md#decide-how-resolution-tells-missing-from-unknown-dp-c2mg5-g); the investigation's [*Dependency resolution*](project-outcomes-investigation.md#dependency-resolution-dp-c2mg5-g), with its agreed direction, approaches and open questions; [`doc.design.md`, *Analysed Imports*](doc.design.md#analysed-imports); [`doc.architecture.md`, *Edges and resolution*](doc.architecture.md#edges-and-resolution).
+- **Open decisions:** the investigation's open questions 1 to 8. **Proposed:** a dedicated collection for unknown imports, kept apart from the edges as `out_of_scope` is; approach 4 is the candidate for establishing absence.
 
-  Normalising whitespace in names is a candidate in the working document, not part of this ticket unless it is adopted.
-
-### 1.d Project discovery (dp-c2mg5-h)
-- **Outcome:** decisions on what discovery reports when it can't read a directory, so that a project inside it may be missed. Discovery finds the projects before any of them is analysed, so what it can't read concerns the run, not one project.
-- **References:** [`doc.architecture.md`, *How projects are discovered*](doc.architecture.md#how-projects-are-discovered), and `recurse`'s crate documentation, whose `Discovery::unreadable` already returns what it couldn't read as data; [`doc.design.md`, *Project Boundaries*](doc.design.md#project-boundaries).
-- **To investigate:**
-  - discovery's failure cases: the starting directory, a directory below it, and an entry that can't be inspected;
-  - what `discover_projects` returns to its callers, who today get only the projects found, while what couldn't be read is only logged;
-  - the upward search (`find_project_root`) and its failures;
-  - which callers need to know that a project may have been missed: `lint`, the language server's startup, and `/api/projects`.
-
-### 1.e Decide the shared outcome model (dp-c2mg5-a)
-- **Outcome:** the shared outcome model, decided from the findings of the steps before it and recorded as **Planned** in [`doc.architecture.md`](doc.architecture.md) and [`doc.design.md`](doc.design.md). Its three outcomes are agreed as concepts: success, where the operation produced a complete result; partial, where useful results were produced but something couldn't be fully processed; and failure, where the operation couldn't produce the required result. Where they apply, how they are represented and how they combine is what this step decides. This step is a decision only: the first code that uses the model comes with the steps after it. Conflicts and gaps it finds in the existing principles and documentation are identified, but unrelated documentation isn't rewritten.
-- **References:**
-  - the decisions of `dp-c2mg5-f`, `dp-c2mg5-g`, `dp-c2mg5-b`, `dp-c2mg5-h` and `dp-8qgpe`, and the questions they defer to this step, collected in the working document [*Project outcomes: stage investigations*](project-outcomes-investigation.md);
-  - [`CLAUDE.md`, *Rust conventions*](../CLAUDE.md#rust-conventions): the error type that crosses component boundaries, and the rule that a problem with one file or one import never aborts the run;
-  - [`doc.design.md`, *Terms on each surface*](doc.design.md#terms-on-each-surface).
-- **To investigate:**
-  - at which levels an outcome applies: an entry in a list, a file, a stage's output, a project, a run;
-  - whether a stage returns useful partial data alongside its errors, as a parser can;
-  - how outcomes are combined into a project's outcome, for example whether one file that can't be read makes the project's analysis partial;
-  - where classification belongs in the architecture ([`doc.architecture.md`, *Who owns what*](doc.architecture.md#who-owns-what));
-  - how the model fits the critical reminders *Stages talk only through their output structs*, *One analysis path for the CLI and the LSP* and *Deterministic output* ([`CLAUDE.md`](../CLAUDE.md#critical-reminders));
-  - the vocabulary for outcomes that every surface shares ([`CLAUDE.md`, *One vocabulary across surfaces*](../CLAUDE.md#working-rules)).
-  - the names of the outcomes. The categories agreed during `dp-c2mg5-b` are success, warning and failure, with a partial result as one kind of warning, while this ticket's *Outcome* says success, partial and failure ([working document, *Deferred to other investigations*](project-outcomes-investigation.md#how-dependjson-is-loaded-and-interpreted-dp-c2mg5-b)).
-
-### 1.f Define the API's outcome semantics (dp-c2mg5-c)
-- **Outcome:** one set of outcome semantics for the whole API, not a convention for the configuration endpoints alone, specified in [`doc.config-server-api.md`](doc.config-server-api.md), with the existing endpoints changed to follow it. Future mutations follow it too, through `dp-ypuyg-e`. The contract makes it impossible to confuse information that is unavailable with an empty result.
-- **References:**
-  - the contract's [*Errors*](doc.config-server-api.md#errors), [*Project failures*](doc.config-server-api.md#project-failures) and [*Future mutations*](doc.config-server-api.md#future-mutations-how-writes-will-work);
-  - the API guide's [*Two kinds of failure*](../README.md#two-kinds-of-failure);
-  - the requirements the frontend states in its `dp-yc58u`: what users need to be told about each outcome. This step takes them into account at the contract boundary, but doesn't wait for the frontend's work ([`CLAUDE.md`, *The frontend states its needs*](../CLAUDE.md#working-rules)).
-- **To investigate:**
-  - how a failed request, a project's outcome and a partial result relate to HTTP status codes, across the existing endpoints and future mutations;
-  - whether responses carry explicit outcome states, and how failures are typed;
-  - how a partial result says what wasn't evaluated or couldn't be produced;
-  - whether `/api/projects` reports each project's outcome;
-  - whether a failure that isn't about the configuration, such as a project root that can't be read, is a project outcome or a server error;
-  - the principles mutations follow, which `dp-ypuyg-e` applies.
-- **Needed by:** the frontend's `dp-yc58u`.
-
-### 1.g Present outcomes in the CLI and the LSP (dp-c2mg5-d)
-- **Outcome:** the CLI and the language server consume the shared outcomes and present them in ways that suit how each is used. They are decided together so that their behaviour stays aligned ([`CLAUDE.md`, *One analysis path for the CLI and the LSP*](../CLAUDE.md#critical-reminders)). Partial results in these two entry points, if the outcome model supports them, are part of this step. It also makes a failed `lint` visible: today a project's failure is only an error log line, so `RUST_LOG=off` hides it while the exit code is still `1`.
-- **References:** [`doc.design.md`, *lint*](doc.design.md#lint), [*lsp*](doc.design.md#lsp) and [*Diagnostics Output*](doc.design.md#diagnostics-output); [`CLAUDE.md`, *Extension boundary*](../CLAUDE.md#extension-boundary), for the messages that are worded in pairs.
-- **To investigate:**
-  - how the CLI reports failures and limitations: where they are written, their wording, and its exit codes for each outcome;
-  - which outcomes still load a project in the language server, when and how often it tells the user, and whether a document of a degraded project gets diagnostics;
-  - which failures permit partial results in the CLI and the LSP;
-  - whether diagnostics inside `depend.json` itself are in scope. They would need positions in the JSON, and the extension sends the server only JavaScript and TypeScript documents ([`doc.architecture.md`, *The extension*](doc.architecture.md#the-extension)).
-
-### 1.h Return the tree from `/api/analysis` when the configuration can't be used (dp-c2mg5-e)
-- **Outcome:** `/api/analysis` returns the project's file tree when its configuration can't be used, provided the tree can be produced independently and reliably. It is the API's first partial result: it uses the representation `dp-c2mg5-c` defines and says what it doesn't contain. That the graph never sees the configuration ([`CLAUDE.md`, *Critical reminders*](../CLAUDE.md#critical-reminders)) is what makes it possible.
-- **References:** [`doc.config-server-api.md`, *`GET /api/analysis`*](doc.config-server-api.md#get-apianalysis-one-project-as-a-tree-its-imports-and-its-diagnostics); [`doc.architecture.md`, *Why the stages are kept apart*](doc.architecture.md#why-the-stages-are-kept-apart).
-- **To investigate:**
-  - what the API can reliably return when the configuration can't be used: which parts of the response are included and which are withheld, and for which configuration states;
-  - how the partial result signals its limitations, in `dp-c2mg5-c`'s representation;
-  - how `project::analyze_project_report`, which loads the configuration partway through its run, is restructured.
-- **Needed by:** the frontend's `dp-yc58u`.
+### 1.i Resolution reports unknown targets (dp-c2mg5-i)
+- **Outcome:** an import is reported as an unresolved-import violation only when its target is known to be missing. An import whose target couldn't be established is an unknown result, kept as `dp-c2mg5-g` decides and visible in the API, the CLI and the language server's output channel. It comes after `dp-c2mg5-d`, as after the API's outcomes, which are built ([*Outcomes*](doc.config-server-api.md#outcomes)), because it removes violations that are visible today.
+- **References:** the plan's [*Resolution reports unknown targets*](project-outcomes-investigation.md#resolution-reports-unknown-targets-dp-c2mg5-i).
+- **Open decisions:** those `dp-c2mg5-g` leaves to the implementation.
 
 ## 2. Configuration editing API (dp-ypuyg)
 
@@ -143,8 +75,8 @@ The first version's scope comes first, so that the write-path decisions only hav
 | 2.a | Decide the first version's operations and their order | dp-ypuyg-a | Ready | none |
 | 2.b | Auth: a per-launch token and a `Host` check | dp-ypuyg-b | Ready | none |
 | 2.c | Safe writing | dp-ypuyg-c | Needs decisions | dp-ypuyg-a |
-| 2.d | Validation | dp-ypuyg-d | Needs decisions | dp-ypuyg-a, dp-c2mg5-b |
-| 2.e | The operation request model | dp-ypuyg-e | Needs decisions | dp-ypuyg-a, dp-ypuyg-c, dp-ypuyg-d, dp-c2mg5-c |
+| 2.d | Validation | dp-ypuyg-d | Needs decisions | dp-ypuyg-a |
+| 2.e | The operation request model | dp-ypuyg-e | Needs decisions | dp-ypuyg-a, dp-ypuyg-c, dp-ypuyg-d |
 | 2.f | Relationship operations | dp-ypuyg-f | Needs decisions | dp-ypuyg-b, dp-ypuyg-e |
 | 2.g | Classification and namespace operations | dp-ypuyg-g | Needs decisions | dp-ypuyg-b, dp-ypuyg-e |
 
@@ -202,39 +134,37 @@ The first version's scope comes first, so that the write-path decisions only hav
       - **Editors and other processes don't take a lock.** An editor's save in the milliseconds between the server's read and its rename would be overwritten. A version check narrows that window, but can't close it without the other writer's cooperation.
       - **Two `config-server` processes on the same root** don't share an in-process lock. They would see each other's completed writes through a version, but not a write in progress. An advisory file lock could close this: an idea in [`future-ideas.md`](future-ideas.md#smaller-ideas).
       - **A rename replaces the file's inode,** so a hard link to `depend.json` stops being shared. A symlinked `depend.json` can't be a project, because discovery skips it, so writing through a symlink doesn't arise, short of the file being replaced by a symlink after discovery.
-  - `dp-e9ryt`, how operations are written into the file: unknown keys and formatting; how Disallow splits a grouped rule; where Classify's edits land among the declarations; whether meaningless mentions (empty or dead declarations, rules with no pairs) are tidied away, including on Rename and Delete; and what happens to a declaration that Classify empties, such as one of `depend init`'s per-file declarations.
+  - `dp-e9ryt`, how operations are written into the file: formatting; how Disallow splits a grouped rule; where Classify's edits land among the declarations; whether meaningless mentions (empty or dead declarations, rules with no pairs) are tidied away, including on Rename and Delete; and what happens to a declaration that Classify empties, such as one of `depend init`'s per-file declarations.
 
-    Today, writing a loaded configuration back through `DependConfig` would reformat the file. `write_depend_config` serialises with `serde_json::to_string_pretty`, so the file would get two-space indentation, keys in the struct's order, absent collections as `[]`, no explicit `"specifierPolicy": "any"`, and no unknown keys. Only the last can change the configuration's meaning, when an unknown key was meant to be something: a typo such as `"rule"`, or a property of a future version. The options for unknown keys and formatting:
-    - **a. Write `DependConfig` and accept the loss:** unknown keys are dropped silently; key order is fixed and formatting normalised. No cost.
-    - **b. Write `DependConfig`, and refuse files with unknown keys with a `422` naming them:** nothing is lost, because the write is refused; key order is fixed and formatting normalised. It costs one more parse, as `serde_json::Value`, to list the keys.
-    - **c. Edit as `serde_json::Value`:** unknown keys and key order are kept; formatting is normalised. Operations would navigate JSON by key name, beside the typed struct the rest of the code uses. Key order is kept only because `serde_json`'s `preserve_order` feature is enabled in this build, transitively, by `oxc_resolver` (`cargo tree -e features -i serde_json`). depend doesn't request it, so an `oxc_resolver` update could drop it without any compiler error. Choosing c means deciding whether to declare the feature explicitly.
-    - **d. Format-preserving text edits:** everything is kept. It needs a new dependency or a hand-written JSON span editor: the largest change.
-    - **e. Reject unknown keys at load time (`deny_unknown_fields`):** a file with them fails to load everywhere. That changes the CLI's and the LSP's contract: a project that works today would fail.
-    - **Proposed:** b, with formatting normalised. It keeps one typed representation, never destroys anything the user wrote, and turns a silent typo into a visible message at the moment it would cause harm. A file written by `depend init` or by the API never has unknown keys, so the refusal affects only hand-edited files, whose authors can fix them. The normalised formatting is the `to_string_pretty` output that `init` produces. The file's schema doesn't change, but its formatting does on the first write, and an explicit `"specifierPolicy": "any"` is removed.
+    Today, writing a loaded configuration back through `DependConfig` would reformat the file. `write_depend_config` serialises with `serde_json::to_string_pretty`, so the file would get two-space indentation, keys in the struct's order, absent collections as `[]`, and no explicit `"specifierPolicy": "any"`. None of that changes the configuration's meaning. Unknown keys no longer arise: parsing is strict, so a file with one fails to load everywhere and can't be edited ([`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity)). So the only open question about what writing does to the file's text is its formatting. The options:
+    - **Write `DependConfig` and accept the reformatting:** key order is fixed and formatting normalised. No cost.
+    - **Edit as `serde_json::Value`:** key order is kept; formatting is normalised. Operations would navigate JSON by key name, beside the typed struct the rest of the code uses. Key order is kept only because `serde_json`'s `preserve_order` feature is enabled in this build, transitively, by `oxc_resolver` (`cargo tree -e features -i serde_json`). depend doesn't request it, so an `oxc_resolver` update could drop it without any compiler error. Choosing this means deciding whether to declare the feature explicitly.
+    - **Format-preserving text edits:** everything is kept. It needs a new dependency or a hand-written JSON span editor: the largest change.
+    - **Proposed:** formatting is normalised when the configuration is written. Writing `DependConfig` keeps one typed representation. The normalised formatting is the `to_string_pretty` output that `init` produces. The file's schema doesn't change, but its formatting does on the first write, and an explicit `"specifierPolicy": "any"` is removed.
 
 ### 2.d Validation (dp-ypuyg-d)
 - **Outcome:** a decided and implemented answer to which operations are refused, and how editing treats a configuration that is already broken.
 - **References:**
   - the contract's open question on which files a request may name ([`doc.config-server-api.md`, *Open questions*](doc.config-server-api.md#open-questions)). `project::owns_path` ignores `--exclude` names;
   - the contract's [*Errors*](doc.config-server-api.md#errors): an invalid body is already a `400`.
-- **Open decisions:** `dp-u8eqp`, covering the following. Its proposals were first written for operations on positions; those about globs, duplicates and empty names still apply. This ticket decides the behaviour: what is refused, why, and what a refusal names. The status codes in its proposals are provisional: how a refusal is represented over HTTP, its status code included, is `dp-ypuyg-e`'s, following the API's outcome semantics (`dp-c2mg5-c`).
+- **Open decisions:** `dp-u8eqp`, covering the following. Its proposals were first written for operations on positions; those about globs, duplicates and empty names still apply. This ticket decides the behaviour: what is refused, why, and what a refusal names. The status codes in its proposals are provisional: how a refusal is represented over HTTP, its status code included, is `dp-ypuyg-e`'s, following the API's outcome semantics ([`doc.config-server-api.md`, *Outcomes*](doc.config-server-api.md#outcomes)).
   - invalid globs. **Proposed:** the patterns a request introduces or changes must compile with the same `Glob::new` the analysis uses, or the request is a `422` naming the pattern. Patterns elsewhere in the file aren't rechecked, so the API can still repair a file that has a bad pattern somewhere else. The check belongs in `namespaces/`, which owns glob compilation;
   - empty or whitespace names. **Proposed:** an empty namespace name is refused with a `422`: it is almost certainly a mistake, and nothing can usefully refer to it. This is stricter than the loader, so it needs approval;
   - duplicate names, declarations, patterns and rules. **Proposed:** they are allowed. The format allows them, and duplicate names are meaningful;
   - pairs that name namespaces with no classifications. **Proposed,** for operations on positions, so it may not carry over: undefined namespaces in rules are allowed, as in the format, because a misspelt name already shows up as violations;
   - which paths may be subjects;
-  - a `depend.json` that is already invalid: what can be edited, what is refused, and whether an edit may leave unrelated problems that were already there. The configuration states, and whether a configuration with invalid patterns keeps enough usable meaning to permit repairs, come from `dp-c2mg5-b`. To investigate:
+  - a `depend.json` that is already invalid: what can be edited, what is refused, and whether an edit may leave unrelated problems that were already there. A configuration loads whole or fails: one with an invalid pattern anywhere, or any other failure, has no usable meaning ([`doc.design.md`, *Configuration Validity*](doc.design.md#configuration-validity)). To investigate:
     - whether a refusal caused by the configuration's state is a different kind of refusal from one caused by the request;
     - whether the contract's planned `422`, which reads "the resulting config would be invalid" ([*Future mutations*](doc.config-server-api.md#future-mutations-how-writes-will-work)), describes the editing semantics this ticket arrives at.
 
 ### 2.e The operation request model (dp-ypuyg-e)
 - **Outcome:** one request model that every operation uses, decided and specified in the contract: the routing style, request and response formats, status codes, how "succeeded without change" is reported, and batches. The test clients can send request bodies. A malformed body is the contract's JSON `400`, not axum's plain-text `415` or `422`, so a handler takes its body as `Result<Json<…>, JsonRejection>`, as queries are taken today. Each operation's own route comes with the ticket that builds it, in this model.
-- **References:** [`doc.config-server-api.md`, *Future mutations*](doc.config-server-api.md#future-mutations-how-writes-will-work), and [*Project ids*](doc.config-server-api.md#project-ids): projects are named by `?project=<id>`, never in a path segment; [`doc.architecture.md`, *Adding an API endpoint*](doc.architecture.md#adding-an-api-endpoint): handlers only adapt domain functions; the API's outcome semantics (`dp-c2mg5-c`), which the status codes and every other part of a mutation's response follow.
+- **References:** [`doc.config-server-api.md`, *Future mutations*](doc.config-server-api.md#future-mutations-how-writes-will-work), and [*Project ids*](doc.config-server-api.md#project-ids): projects are named by `?project=<id>`, never in a path segment; [`doc.architecture.md`, *Adding an API endpoint*](doc.architecture.md#adding-an-api-endpoint): handlers only adapt domain functions; the API's outcome semantics ([`doc.config-server-api.md`, *Outcomes*](doc.config-server-api.md#outcomes)), which the status codes and every other part of a mutation's response follow.
 - **Open decisions:**
   - `dp-jc2vb`, the shape of requests and responses: routes, methods, request and response formats, status codes, how "succeeded without change" is reported, and batches, which rewiring (a Disallow and an Allow applied together) and a form row need. The inputs so far:
     - **The routing style** (an open question in the contract, [*Open questions*](doc.config-server-api.md#open-questions)): resources per kind of meaning (for example classifications, pairs and namespaces) keep HTTP methods as a signal of intent. One operations endpoint (`POST` with `{ "op": … }` or a list of them) makes batches trivial and gives one place for any version check, but makes every request look the same in logs and tools, and moves the whole request vocabulary into a tagged JSON union.
     - **The slot in a request:** in the route, as the file shows `folders` and `files` as separate keys, or a field of the body;
-  - **Refusals:** how each refusal that `dp-ypuyg-d` decides is represented over HTTP, its status code included, following `dp-c2mg5-c`. Among them are refusals caused by the configuration's state, as distinct from those caused by the request;
+  - **Refusals:** how each refusal that `dp-ypuyg-d` decides is represented over HTTP, its status code included, following the API's outcome semantics. Among them are refusals caused by the configuration's state, as distinct from those caused by the request;
   - **Node id or path in requests:** the contract leaves it open ([*Open questions*](doc.config-server-api.md#open-questions)). The `api_router` doc comment says clients never send filesystem paths, and the contract's own conventions say requests use the ids that queries returned;
   - **Mutation responses:** whether one should ever carry query data. Today the contract says no.
 - **To investigate:** the cost of refetching. After each change the frontend refetches `GET /api/analysis`, and the backend analyses the whole project on every request. That is probably acceptable; measure it on a real project.
@@ -356,7 +286,7 @@ A file with syntax errors is analysed from what the parser recovered, and the er
   - **Current behaviour:** what oxc's `ParserReturn` reports (`errors`, `panicked`), and what program it yields for recoverable and for fatal errors; how `parse_dependencies` uses the recovered statements, which it does without reading `errors`; and what that means for the edges, verdicts and warnings of a file with syntax errors.
   - **Intent:** whether the silence is deliberate, and what it protects. For example, the LSP analyses saved documents, which may be mid-edit.
   - **Possibilities to compare, none preferred:** remaining silent, logging, a warning or diagnostic, treating the file like one that can't be read, and any other the investigation finds.
-  - **Partial data:** whether the parser's recovered statements are useful, trustworthy data alongside its errors. The shared outcome model (`dp-c2mg5-a`) builds on the answer.
+  - **Partial data:** whether the parser's recovered statements are useful, trustworthy data alongside its errors. If syntax errors are to be recorded, they join the source tree's problems ([`doc.architecture.md`, *The source tree's problems*](doc.architecture.md#the-source-trees-problems)), following the principles in [`doc.architecture.md`, *How analysis problems are kept*](doc.architecture.md#how-analysis-problems-are-kept). This ticket isn't a prerequisite of `dp-c2mg5`.
   - **What belongs to depend:** which diagnostics are depend's and which TypeScript already reports. In the editor, TypeScript reports syntax errors itself, and the LSP shouldn't duplicate them unnecessarily.
   - **Consequences of each for each consumer:** the CLI's output and exit codes, the LSP's diagnostics while editing, and the API, where a new field or kind would be a contract change. The consumers need not report parser errors at all, nor handle them the same way.
 
@@ -394,7 +324,7 @@ The CLI and the language server's startup analyse a whole project's graph. When 
   - [`CLAUDE.md`, *One analysis path for the CLI and the LSP*](../CLAUDE.md#critical-reminders);
   - [`doc.design.md`, *lsp*](doc.design.md#lsp).
 - **To investigate:**
-  - **the differences found so far,** as a starting point: a file the walk missed, or couldn't decode as UTF-8, has no findings in the CLI or at the language server's startup, and its own findings once opened; the single-document path never walks, so it has none of the records of unprocessed paths that `dp-c2mg5-f` agreed to keep; both resolve against the disk, so unsaved changes to other files aren't seen; and a document that isn't on disk is still analysed;
+  - **the differences found so far,** as a starting point: a file the walk missed, or couldn't decode as UTF-8, has no findings in the CLI or at the language server's startup, and its own findings once opened; the single-document path never walks, so it has none of the source tree's records of unprocessed paths ([`doc.architecture.md`, *The source tree's problems*](doc.architecture.md#the-source-trees-problems)); both resolve against the disk, so unsaved changes to other files aren't seen; and a document that isn't on disk is still analysed;
   - whether there are others, and why each exists;
   - whether `doc.architecture.md`'s statement that the two paths "agree only because of" the graph invariant describes how far they agree: it holds for how targets are classified, not for which files are analysed;
   - how this relates to `dp-qyrpv`, which concerns when diagnostics are refreshed, and to `dp-c2mg5-d`, which decides how the language server presents outcomes.
@@ -412,7 +342,7 @@ The configuration's `{ "namespace": …, "patterns": […] }` entry is a *declar
 - **References:** [`doc.design.md`, *Terms on each surface*](doc.design.md#terms-on-each-surface) and [*Classifications and precedence*](doc.design.md#classifications-and-precedence-dp-bgvur); [`doc.config-server-api.md`, *The generated TypeScript types*](doc.config-server-api.md#the-generated-typescript-types).
 - **To investigate:**
   - **Where the terms differ:**
-    - Rust: `NamespaceDeclaration`, and `ProjectReport.folder_patterns`, which holds declarations;
+    - Rust: `NamespaceDeclaration`, the type of `DependConfig.folders` and `files`;
     - the generated TypeScript: `NamespacePattern`, the element type of `DependConfig.folders` and `files`;
     - the documents, the frontend and the editor plan;
     - whether *Terms on each surface* should record the outcome.
