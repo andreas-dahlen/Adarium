@@ -1,36 +1,82 @@
 ---
 name: explore
-description: "Take an idea, a roadmap ticket or the backlog to implementation-ready work by investigating it and working through its decisions with the user: challenging assumptions, decomposing work that is too broad, keeping implementation specs as it goes, and checking that a fresh context could implement the result."
+description: "Explore ideas, roadmap tickets or the backlog with Claude, and manage the roadmap: narrow broad work into tickets of the right size, agree each ticket's intended outcome in its exploration document, then hand over to explore-to-spec, which writes the specs and marks the ticket Ready."
 disable-model-invocation: true
-argument-hint: "[ticket id | idea | backlog]"
+argument-hint: "[ticket id … | idea | ideas | backlog]"
 ---
 
-# Exploring work until it is Ready
+# Exploring and shaping roadmap work
 
-This skill takes work from an idea or a roadmap ticket to **Ready**: understood, decided, divided into units that can each be implemented and verified on their own, and handed over so that a fresh context could implement it. You investigate and recommend; the user makes the decisions; nothing becomes Ready unless both of you agree and the handover would stand on its own.
+This skill narrows work, step by step, until each piece has an **agreed intended outcome** and is the right size to specify. A broad idea becomes roadmap tickets; a ticket is investigated, challenged and, where its outcome is still too broad, split again; each decision is recorded in the ticket's **exploration document** as it is agreed; and once a ticket's outcome is sized for implementation and the user approves that document, it is handed to the `explore-to-spec` skill. You investigate, challenge and recommend; the user decides, and agrees every roadmap change before you make it.
 
-**What you own:** the process. What to investigate, what to ask and in what order, when to propose decomposing, when the work is ready, and the conversation throughout.
+## The split with `explore-to-spec`
+`/explore` decides *what* the work should achieve and how the roadmap is scoped. `explore-to-spec` decides *how* an agreed outcome becomes implementation specs, and takes the ticket to Ready.
 
-**What `project-docs` owns:** everything written, and how it is read. Where information goes, the format of tickets and specs, ids, statuses and dependencies, the conditions for Ready, and the lifecycle of tickets and their documents. Load the `project-docs` skill as soon as you know which project the work is in, before you read its roadmap: you need its rules to interpret statuses, dependencies and lifecycles, not only to write. Follow it and the references it points to. Don't work from a remembered version of its rules: when you're unsure what something means, should look like or where it goes, read the reference.
+| | `/explore` | `explore-to-spec` |
+|---|---|---|
+| Decides | Intended outcomes, scope, ticket boundaries and dependencies | How one ticket's agreed outcome divides into specs, and what each spec changes |
+| Writes | The roadmap: tickets, entries, dependencies. The ticket's `<id>.explore.md` and the decisions in it, including resolving and removing the items returned from specification. The ideas document | The ticket's `<id>.spec-a.md`, `<id>.spec-b.md`, … and their **Spec:** links. Items appended to the exploration document's *Returned from specification* section |
+| Statuses | Opened and Blocked, both ways. Ready back to Opened when intent is reopened. Decision tickets and parents to Needs docs | Opened to Ready |
 
-**What you don't do:** implement anything, even once the work is Ready. Ready is approval to implement, not an instruction to start: implementation begins only when the user asks for it. Don't start subagents; do the investigation yourself.
+**What you don't do:**
+
+- implement anything, even once the work is Ready. Ready is approval for implementation, not an instruction to start automatically, and implementation begins only when the user asks for it;
+- move an implementation ticket to Ready or Needs docs;
+- update the authoritative documents, or complete a ticket: that is `write-doc`'s. Agreed decisions stay in the exploration document until they are built;
+- delete a ticket in Needs docs or Done, even when asked. The [roadmaps rule](../../rules/roadmaps-and-specs.md#deleting-a-ticket-or-its-folder) says which tickets you may delete, and when;
+- write specs, or plan how the work divides into them;
+- change the roadmap without the user's agreement: a split, a new ticket or a dependency is a recommendation first;
+- start subagents: do the investigation yourself.
 
 ## Finding the work
-Identify the project, read its `CLAUDE.md`, and load `project-docs`. The `CLAUDE.md` documentation map says where the roadmap, the specs and the authoritative documents are, and its rules constrain every direction you propose. Then `$ARGUMENTS` says where to start:
+Identify the project and read its `CLAUDE.md`. Its documentation map says where the roadmaps, the ideas document and the authoritative documents are, and its rules constrain every direction you propose. Where it states exceptions to the shared conventions, for example in what a ticket's statuses mean, they replace what this skill says, throughout. Then read what defines the documents you work with:
 
-- **One or more ticket ids:** find each ticket in the project's roadmaps. Read its entry, its parent's entry if it has one, and its documents in `docs/implementation-specs/` (its own spec and its parent's shared context), if they exist. If the ticket is Opened, or Blocked with recorded state, resume from what is recorded rather than starting over. A Blocked ticket can be investigated and prepared in full; it just can't move to its next status until it is unblocked.
-- **An idea in words:** first check whether a ticket or an idea in the ideas document already covers it, and continue from that if so. Otherwise, once the idea is understood, the user decides whether it becomes a ticket, an idea or nothing.
-- **`backlog`, or nothing:** read the roadmap and propose which tickets to explore next and in what order, with a reason for each. The user chooses.
+- **The conventions,** which never load by themselves: [`roadmaps.md`](../../docs/roadmaps.md) (tickets, ids, statuses, dependencies, when a decision is available, completing a ticket, the ticket's folder of documents), [`exploration-documents.md`](../../docs/exploration-documents.md) (how a decision is recorded, and its states), and [`project-documentation.md`](../../docs/project-documentation.md) (what belongs where, the ideas document).
+- **The constraints:** the workspace rules `.claude/rules/roadmaps-and-specs.md` (who changes what, and when a ticket may be deleted) and `.claude/rules/documentation.md`. They load when a matching file is opened with the Read tool. If they aren't in context, read them before going on.
 
-If the roadmap still uses the earlier status model, follow `project-docs`, *Roadmaps written before these conventions*: its status values, its tickets and its working documents stay as they are, and readiness is marked there without changing a status. Don't ask the user how to translate between the two models.
+A project without a `CLAUDE.md` can still be explored: work from its README, its documentation and its code.
+
+**If the project has no roadmap,** say so before exploring, and ask the user how to record the work. The roadmap workflow is optional, and running `/explore` doesn't opt the project in. Explain the two choices:
+
+- **Start a roadmap.** The project then uses the whole workflow: tickets and their statuses, exploration documents, specs, and the conventions for them. Create it as [*Starting a roadmap*](references/changing-a-roadmap.md#starting-a-roadmap) describes.
+- **Use a working document.** The investigation, the agenda and the decisions work the same way, with each decision marked **Agreed**, **Proposed** or **Open**, but everything is recorded in one temporary document. There are no tickets, no statuses and no handover to `explore-to-spec`, so whatever this skill says about those doesn't apply. Once the user has agreed the outcome, stop: implementation starts only when they ask for it.
+
+Create neither until the user has chosen. A ticket id can't be found in a project without a roadmap: say so, and ask what the user wants to explore.
+
+Then `$ARGUMENTS` says where to start:
+
+- **One or more ticket ids:** find each ticket in the project's roadmaps. Read its entry and its parent's, its folder `docs/implementation-spec/<id>/` if it exists, and what the entry links, the decisions of other tickets among them. Then go by what is recorded:
+  - **The exploration document is marked as not agreed, or a decision in it is Proposed or Open:** resume from the recorded state rather than starting over. The **Agreed** decisions stand.
+  - **The exploration document is approved, and its *Returned from specification* section has items:** specification handed them back. Resume from them, as [*Resolving returned items*](#resolving-returned-items) describes, rather than handing over again.
+  - **The exploration document is approved, nothing is returned, and the ticket is Opened or Blocked:** say so. If it's an Opened implementation ticket, hand over to `explore-to-spec`, unless the user wants to reopen the intent. If it's Blocked, see [*Handing over*](#handing-over) for what has to happen first. If it's a decision ticket, see [*Decision tickets*](#decision-tickets).
+  - **The ticket is Ready:** say so, and explore it again only if the user wants to reopen it. Reopening returns it to Opened.
+  - **The ticket is in Needs docs:** there is nothing to explore, unless the user wants to reopen a decision that needed no building. Do what is left for you, as [*After a ticket is implemented*](references/changing-a-roadmap.md#after-a-ticket-is-implemented) describes, and direct the user to `write-doc`, which completes it. If the user asks you to delete it, explain that a ticket in Needs docs is never deleted, and direct them to `write-doc`.
+  - **The ticket is Done:** there is nothing to explore. Further work gets a new ticket.
+
+  A Blocked ticket can be explored in full, and its decisions are recorded as they are agreed. Its status withholds them from other tickets until it's unblocked. With several tickets, keep one agenda across them and label each decision with its ticket.
+- **An idea in words:** first check whether a ticket or an entry in the ideas document already covers it, and continue from that if so.
+- **An idea from the ideas document,** by its heading, or **`ideas`** to choose one: read the idea, and with `ideas`, propose which ideas are worth exploring and why. The user chooses. Whether an idea becomes work is part of what you agree. Once it does, it becomes a ticket, and its entry leaves the ideas document.
+- **`backlog`, or nothing:** read the roadmap and propose which tickets to explore next and in what order, with a reason for each. Leave out work that is already Ready or Done, and decision tickets whose exploration document is approved, because other tickets build those. Mention any ticket in Needs docs: it waits for `write-doc`. The user chooses.
 
 ## Investigating before asking
 Establish the facts yourself, from the ticket's references, the authoritative documents and the code, and by running things where reading isn't enough. Never ask the user something you can find out.
 
 - **Verify, don't trust.** Check what the ticket and its documents claim against the code. Where the code, a document or the ticket disagree, report the mismatch and ask which is intended; don't pick a side.
-- **Challenge the work itself:** is the problem real, is the intended outcome the right one, does an assumption fail, is part of it already done, does a constraint rule out the obvious approach?
-- **Know how you know.** For every fact, keep track of whether you read it in the code, observed it by running something, or found it in a document, so it can be written down with its source.
-- **Investigate in proportion:** as far as the decisions and the handover need. Early, broad questions rarely need the module boundaries in depth; the handover always does, so investigate them once the direction is clear enough to know which ones matter.
+- **Challenge the work itself.** Is the problem real? Is the intended outcome the right one? Does an assumption fail, is part of the work already done, does a constraint rule out the obvious approach? Challenge proposals in the same way, including your own and those already recorded in the ticket.
+- **Know how you know.** For every fact, keep track of whether you read it in the code, observed it by running something, or found it in a document, so that it can be recorded with its source.
+- **Investigate in proportion,** as far as the decisions and the sizing need. How the work divides into specs, and exactly what each changes, is for `explore-to-spec` to establish. Go into that depth here only when a decision or the sizing depends on it.
+
+## Sizing and splitting
+Narrow the work until each ticket's intended outcome is the right size to specify. As a guide, a ticket should need about **one to four implementation specs** ([`implementation-specs.md`, *What a spec is*](../../docs/implementation-specs.md#what-a-spec-is)). Estimate it from the parts that could each be implemented and verified on their own: typically one per owning component or contract surface that changes, or per piece of behaviour with an outcome of its own. If the outcome would need substantially more, recommend splitting it.
+
+This is a guideline, not a limit. Keep work together when its boundaries belong together: two surfaces that must change together, a part that couldn't be verified on its own, or a split that would leave the project broken in between. Don't split only because the work is large, and don't split a ticket into pieces too small to have an outcome of their own.
+
+Two kinds of division are easy to confuse:
+
+- **Splitting the scope** is yours. A ticket, or a broad idea such as "tighten module boundaries", contains several outcomes that can be agreed independently, or that depend on different things. Each becomes a ticket of its own.
+- **Dividing the implementation** of one agreed outcome into specs is `explore-to-spec`'s. If you see how it might divide, record it as a note for specification, without deciding it.
+
+To split, recommend the tickets: each one's outcome, how it serves the goal, and its dependencies, including which of them need only a decision. Say which one to explore first. The user decides, and then you change the roadmap (see [*Changing the roadmap*](#changing-the-roadmap)). When the user only wants a broad idea mapped into tickets, that division is the whole result: the tickets are left to be explored later.
 
 ## The briefing and the agenda
 Open with a short briefing:
@@ -38,65 +84,95 @@ Open with a short briefing:
 - what the work is for, and where it fits;
 - what is established, and how you know;
 - what doesn't hold: wrong claims, failed assumptions, inconsistencies;
-- **the agenda:** the decisions that need the user, in the order they should be taken (a decision that others depend on comes first), and what you will settle by investigation instead.
+- whether the work looks the right size, or should be split, and how;
+- **the agenda:** the decisions that need the user, in the order they should be taken (a decision that others depend on comes first); what you will settle by investigation instead; and what you propose to leave to specification and implementation, and within which boundaries, so the user can object early.
 
-The agenda is a list in the conversation, not a document. It is what keeps the discussion bounded: the user can see how much is left. Show it again whenever it changes: when a question is added, dropped, moved to another ticket or answered by investigation.
+The agenda is a list in the conversation, not a document. It keeps the discussion bounded, because the user can see how much is left. Show it again whenever it changes: when a question is added, dropped, moved to another ticket, deferred, or answered by investigation.
 
 ## Working through decisions
-Take one decision at a time. For each:
+Take each decision that carries weight on its own. Give:
 
-- the context the user needs to judge it, in a few sentences;
+- the context the user needs to judge it, in a few sentences, with how each fact is known;
 - the options that are genuinely viable;
-- your recommendation, and why;
-- what follows from each option: what it makes easy, what it rules out, what it costs.
+- what follows from each: what it makes easy, what it rules out, what it costs;
+- your recommendation, and why.
 
-End the message with the question, and wait for the answer. Auto Mode encourages working on without stopping for questions; this skill depends on them, so don't decide on the user's behalf and don't continue on an assumption. Ask in prose; use the `AskUserQuestion` tool only for a crisp choice between options that need no explanation.
+End the message with the question, and wait for the answer. For example:
 
-- **Ask only what is the user's to decide:** what the work should achieve, its scope, behaviour, contracts, trade-offs, and the approach where it matters. Not what investigation can establish, and not what the project's conventions already settle.
-- **Keep the kinds of statement apart** in everything you say: what is established and how, what you recommend, what is agreed, and what is still open.
-- **When the user takes your recommendations for the rest,** record them as agreed and say which ones you took.
-- **A question that belongs elsewhere** goes elsewhere: to another ticket, or to the ideas document if nobody is committing to it. Tell the user where it went.
+> **Decision 2 of 4: the page size of an exported PDF.** Reports are laid out to the screen's width today (read in `render/layout.rs`), and nothing in the export contract mentions paper.
+>
+> - **Always A4.** Simplest, and no contract changes. US users print on A4 and get wider margins.
+> - **A user setting.** Matches local paper, but adds a field to the preferences contract that the frontend must show.
+>
+> I recommend A4 for now. Nobody has asked for Letter, and a setting can be added later without breaking existing exports.
+>
+> A4 only, or a setting now?
 
-## Recording as you go
-Record each result when it is reached, so the session can stop at any point and a fresh session can resume from what is written. Through `project-docs`:
+Decisions that are small, independent of the rest and have a clear recommendation can go together in one message: a line or two each, with your recommendation, asking the user to accept them or pick out any to discuss. This keeps the exploration from turning into an interrogation. Never group a decision that changes a contract, or that others depend on.
 
-- **A decision with lasting meaning** (behaviour, a contract, architecture) is recorded in its authoritative document as **Planned** as soon as it is agreed. The exception is the decision of a Blocked decision ticket: its agreed answer waits in the ticket's own document until the ticket is unblocked.
-- **Implementation-local decisions, the facts the implementation relies on and the open decisions** go to the ticket's spec, once the ticket needs one; `project-docs` says when it does. Context several children share goes to the parent's shared context.
-- **An agreed decomposition** goes to the roadmap straight away.
-- **The ticket's status** changes as `project-docs` defines: Opened once its exploration has recorded state, except that a Blocked ticket stays Blocked, and a roadmap not yet migrated keeps its status values.
+Auto Mode encourages working on without stopping for questions, but this skill depends on them, so don't decide on the user's behalf and don't continue on an assumption. Ask in prose. Use the `AskUserQuestion` tool only for a crisp choice between options that need no explanation.
 
-Write the current state, not the discussion: no transcript, no history, and no rejected alternative unless `project-docs` allows it.
+- **Ask only what is the user's to decide:** what the work should achieve, its scope, its behaviour, its contracts, its trade-offs, and the approach where it matters. Not what investigation can establish, and not what the project's conventions already settle.
+- **Keep the kinds of statement apart** in everything you say: what is established and how you know, what you recommend, what is agreed, and what is still open.
+- **Record each decision as soon as it's agreed,** with its reason, in the ticket's exploration document and before taking the next one, as [*Recording an exploration as it goes*](references/changing-a-roadmap.md#recording-an-exploration-as-it-goes) describes, which also covers an idea with no ticket yet. The first one creates the document. Tell the user where it was recorded, and quote the wording when it changes a contract.
+- **Reopen a decision before discussing a new answer,** as [*Reopening a decision*](references/changing-a-roadmap.md#reopening-a-decision) describes. Otherwise an interrupted session leaves a decision marked **Agreed** that no longer is, and other tickets go on relying on it. Only that decision is withdrawn.
+- **When the user takes your recommendations for the rest,** treat them as agreed, record them as above, and say which ones you took. That never authorises deleting a ticket, which needs an explicit request of its own.
+- **A question that belongs elsewhere goes elsewhere:** to another ticket, or to the ideas document if nobody is committing to it. Tell the user where it went.
+- **A decision that can't be settled yet,** but that the work depends on, can be deferred by agreement to a decision ticket of its own. Propose it, with the decision dependency it creates, and add it once the user agrees.
 
-## Decomposing
-Propose decomposing when the evidence shows that the work divides:
+## Changing the roadmap
+You own the roadmap's structure and the exploration statuses. Make each change only once the user has agreed to it, and follow [references/changing-a-roadmap.md](references/changing-a-roadmap.md) for how. How an entry is written is in [`roadmaps.md`, *Writing a ticket entry*](../../docs/roadmaps.md#writing-a-ticket-entry).
 
-- its decisions don't depend on each other;
-- parts of it can be implemented and verified separately;
-- its parts have different owning components;
-- its parts depend on different things.
+- **add** tickets, from a broad idea or an entry in the ideas document;
+- **decompose, split, merge, reorder or move** tickets;
+- **delete** a ticket, only as the [roadmaps rule](../../rules/roadmaps-and-specs.md#deleting-a-ticket-or-its-folder) allows;
+- **rewrite** a ticket's entry as understanding changes: its *Why*, its references and its open decisions;
+- **dependencies:** propose each one you find, saying whether it needs the other ticket's work or only a decision, and which decision, and record it once agreed: *Depends on*, *Needs* and *Needed by* across roadmaps, or **Blocked by** for a blocker that isn't a ticket;
+- **decisions between tickets:** transfer one to the ticket that will build it, when its own ticket is divided, deleted or completed, or is Blocked while another needs the decision;
+- **statuses:** Not started to Opened once the exploration records something; to Blocked when an unresolved dependency or a named blocker appears, always with its reason, and back when it's resolved; Ready to Opened when the user reopens the intent of a Ready ticket; a decision ticket or a parent to Needs docs when it's due.
 
-Keep parts together when a documented constraint couples them, for example two surfaces that must change together, or when a part couldn't be verified on its own. Don't decompose only because the work is large. A decision that has to precede the implementation, and that other work depends on, can become a decision ticket of its own.
+## Reaching agreement
+When a ticket's agenda is empty and its outcome is the right size, take these steps in order.
 
-Present the proposed division: each child's outcome, how it serves the parent's goal, and its dependencies, including which of them need only a decision. The user decides. Then record it as `project-docs` describes for decomposing a ticket.
+1. **Complete the exploration document,** `docs/implementation-spec/<id>/<id>.explore.md`, as [`exploration-documents.md`](../../docs/exploration-documents.md#its-sections) describes. The decisions are already there; add the purpose, scope, behaviour, facts and whatever else the work needs. It records the intended outcome so that it stands without the conversation: `explore-to-spec` builds on it, and so does any later session. Write it in proportion: a small change takes a few lines. Keep it marked as not agreed until the user approves it.
+2. **Check that it adds up.** The decisions must form one coherent direction, not merely a list of answered questions. Check it against the project's critical reminders and contracts. Then check it as `explore-to-spec` will: could someone tell done from not done, is the behaviour clear in every case the work touches, is every contract change named and covered by a decision, is every decision it relies on from another ticket named and available, and is it clear what stays unchanged? None of its own decisions may still be **Proposed** or **Open**. A question of intent that `explore-to-spec` would have to send back is cheaper to settle now.
+3. **Give your own judgement.** Say plainly whether you consider the problem understood, the outcome sound and the ticket the right size, and if not, what is missing. Don't agree to be agreeable.
+4. **Ask the user to approve the document as written.** Link it, and summarise it in a few sentences, so that the approval is to its substance. If the user changes it, update the document. A change that reopens a decision goes back on the agenda. Once the user approves it, remove the not-agreed marker. From then on the document is the authoritative record of the ticket's agreed intent, and it changes only through `/explore`, with the user's approval. The exceptions are in the [roadmaps rule](../../rules/roadmaps-and-specs.md#the-exploration-document), the items `explore-to-spec` returns among them (see [*Resolving returned items*](#resolving-returned-items)).
 
-## Reaching Ready
-When the agenda of an implementation ticket is empty, take these steps in order.
+## Handing over
+When the user approves the exploration document of an implementation ticket and the ticket is Opened, invoke the `explore-to-spec` skill yourself, straight away, with the Skill tool, passing the ticket ids. Don't wait for the user to ask for it, and don't start writing specs yourself.
 
-1. **Synthesise.** Turn the agreed answers into one implementation direction. Complete the spec, or, if the ticket doesn't need one, confirm that the ticket and the documents it links carry the whole direction. Answering every question isn't enough: the answers must add up to work that can be carried out. Check the direction against the project's critical reminders and contracts.
-2. **Simulate a fresh context.** Reread only what the handover consists of: the ticket, its spec, its parent's shared context, the sections of the authoritative documents they link, and the code they point to. Deliberately set aside everything else from this conversation. List every point where an implementing context would have to guess what was intended, or make a decision that is the user's: about the behaviour in a case, the scope, what must stay unchanged, a contract, significant architecture, how the work is verified or what counts as done. Resolve each point: write the answer into the handover, or put it to the user as a question. Technical choices within the boundaries the handover sets, and facts the implementer can readily find in the code, are the implementation's: leave them open. The aim is a handover with no open intent, not an exhaustive plan. Report what you found. Be honest about what this is: you did the exploration, so you aren't a fresh context. The simulation narrows the gaps; it doesn't prove there are none.
-3. **Give your own judgement.** Say plainly whether you consider the investigation, the decisions and the direction complete enough, and if not, what is missing. Your agreement is one of the conditions for Ready, so don't give it to be agreeable.
-4. **Ask the user to agree.** Summarise the direction in a few sentences, so that the agreement is to its substance, and ask whether it is right and the work sufficiently understood.
+If the ticket isn't Opened, don't hand over. Say what has to happen before specification can start. For a Blocked ticket, that is which dependency or blocker it waits for, and what would resolve it. When an `/explore` session later finds the last blocker resolved, it checks the agreed decisions, moves the ticket back to Opened ([*Unblocking a ticket*](references/changing-a-roadmap.md#unblocking-a-ticket)) and hands over then.
 
-When the user agrees, check the other conditions in `project-docs` (*When a ticket is Ready*), then mark the ticket Ready, or, in a roadmap not yet migrated, add the readiness marker `project-docs` describes. If a dependency is still unresolved, the ticket stays Blocked with its handover agreed; say what it is waiting for. When it is unblocked it returns to Opened, and the Ready conditions are checked again against the starting point as it is then.
+`explore-to-spec` runs in this conversation, so the user doesn't need to repeat anything. It works from the approved exploration document. When specification meets something it doesn't own, it appends an item to the document's *Returned from specification* section and returns here, leaving the ticket's status as it is. That might be a question of intent or scope, a fact that no longer holds, a missing dependency or blocker, or a scope that should be split. In a later session, it asks the user to run `/explore <id>` instead. Appending the item is its only change to the document.
 
-A decision ticket ends differently: its outcome is the decision, recorded as **Planned** in its authoritative document. It never becomes Ready, and while it is Blocked its decision can be prepared but not recorded. Before closing it, show the user the recorded wording, and check that it answers what each of its dependants needs from it. Then complete the ticket as `project-docs` describes.
+### Resolving returned items
+Each item in *Returned from specification* joins the agenda. An item says what stopped specification and what needs resolving, not the answer: investigate it yourself, and settle it as you would any other decision. Then:
 
-## Ending a session
-End every session, whether or not anything became Ready, with a handover message:
+- agree the change to the document with the user. If it takes more than one step to settle, reopen the decision it concerns first;
+- update the exploration document and, where needed, the roadmap, including any status change that a dependency or blocker brings, and check the tickets that rely on a decision that changed;
+- remove the item. If the document was marked as not agreed on the way, ask the user to approve it again.
 
-- what is Ready, and its spec if it has one;
-- what is still Opened or Blocked, with what remains open or what blocks it;
-- what was recorded where: the **Planned** notes, the specs, the roadmap changes;
-- for Ready work, the user's options: implement it now in this context, or later in a fresh session that starts from the ticket id, for example "Implement `dp-c2mg5-e`".
+Once no item is left and the ticket is Opened, hand back to `explore-to-spec`. It checks the specs already written against the change before carrying on. If the ticket is now Blocked, say what it waits for, as above.
 
-If the session has to stop early, record what has been agreed before you stop.
+## Decision tickets
+A decision ticket's outcome is its decisions, which other tickets build. No specs and no `explore-to-spec` follow.
+
+- **Before asking for approval,** check that each decision answers what the tickets that refer to it need, and that each one names the ticket that builds it. If no ticket does, propose adding one. Otherwise the decision ticket would stay Opened with nothing to finish it.
+- **After approval it stays Opened,** and its decisions stay available, until everything it decided is built. Its document is kept that long, because the tickets that build it work from it.
+- **Then it moves to Needs docs.** When nothing in it needs building, that is straight after approval: a decision to leave something as it is, for example, or one about scope or order, which you record in the roadmap itself. `write-doc` documents and completes it, as with any ticket.
+
+## Work that isn't pursued
+- **An idea that is kept** goes to, or stays in, the ideas document.
+- **Work that isn't wanted:** if it has a ticket, say that it can be deleted, and delete it when the user explicitly asks, as [references/changing-a-roadmap.md](references/changing-a-roadmap.md#changing-a-roadmap) describes. Where the reasoning has lasting value, record it with the decision it concerns.
+
+## Saving the state
+The agreed decisions and the agreed roadmap changes are written as the exploration goes. The rest lives in the conversation until it is saved. When the user pauses, stops, or asks to save progress before the outcome is agreed, add what a fresh session needs to resume without repeating the discussion:
+
+- the established facts, with their sources;
+- the decisions not agreed yet, marked **Proposed** or **Open**, with their options and your recommendations;
+- any proposed roadmap change the user hasn't agreed to yet.
+
+Write them to the ticket's exploration document, which stays marked as not agreed. Write the current state, not the discussion.
+
+Then end with a short message: what is agreed, what is open, what changed in the roadmap, where it is recorded, and how to resume (`/explore <id>`).

@@ -1,6 +1,6 @@
 # depend-frontend: architecture
 
-This document explains how the frontend is built and why. It covers the information the workspace shows and how each kind is identified, how the project view is composed, how workspace state refers to things, and the decisions behind collapsing folders, the visibility switches and pointing at connectors. It describes what exists today. Agreed design that isn't built yet is marked **Planned**, with the id of the [roadmap](roadmap.md) ticket that will deliver it.
+This document explains how the frontend is built and why. It covers the information the workspace shows and how each kind is identified, how the project view is composed, how workspace state refers to things, and the decisions behind collapsing folders, the visibility switches and pointing at connectors. It describes what exists today. Design that was agreed earlier but isn't built yet is marked **Planned**, with the id of the [roadmap](roadmap.md) ticket that will deliver it. Newer agreed decisions are in their tickets' exploration documents until they are built.
 
 Related documents:
 

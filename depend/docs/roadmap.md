@@ -6,20 +6,77 @@ It covers everything except the frontend's own implementation: Rust, the CLI, th
 
 ## How this roadmap works
 
-The conventions are the workspace's, in the `project-docs` skill ([`roadmaps.md`](../../.claude/skills/project-docs/references/roadmaps.md)). In short:
+The conventions are the workspace's, in [`.claude/docs/roadmaps.md`](../../.claude/docs/roadmaps.md), except where [*Exceptions to the shared conventions*](#exceptions-to-the-shared-conventions) says otherwise. In short:
 
 - **Ids are permanent.** Every ticket has an id, such as `dp-ypuyg-b`, which never changes and is never reused. References from anywhere, including *Depends on*, *Needs* and *Needed by*, use ids. The labels (`2`, `2.b`) only organise this document, and may change when it is reorganised.
 - **The id format is depend's, for the whole project:** `dp-` followed by five characters from `23456789abcdefghjkmnpqrstuvwxyz` (no `0`, `o`, `1`, `l` or `i`). A step that is traced on its own has its feature's id plus a letter. The same namespace covers this roadmap, the frontend's, and the decisions that need an id. Before assigning an id, check that it is unused: search the repository and `git log --all -S'<id>'`.
-- **Ready means "investigate and plan", never "implement".** A ticket is implemented only after its plan has been reviewed and approved.
-- **Completed tickets leave.** Their lasting outcomes go to the documents that own them, and their ids are removed from every *Depends on*.
+- **Ready means "investigate and plan", never "implement".** A ticket is implemented only after its plan has been reviewed and approved ([*What the statuses mean*](#what-the-statuses-mean)).
+- **Completed tickets leave.** Their lasting outcomes go to the documents that own them, and their ids are removed from every *Depends on*. `write-doc` marks a completed ticket Done, and `/explore` then deletes it ([*Completing and deleting a ticket*](#completing-and-deleting-a-ticket)).
+
+## Exceptions to the shared conventions
+
+*Transitional: this section goes once both roadmaps have been migrated.*
+
+This roadmap and the [frontend's](../depend-frontend/docs/roadmap.md) were written before the workspace's current conventions, and follow an earlier status model. They keep it until a coordinated migration switches their status values, their tickets and their conventions together. Exploring a ticket never migrates anything early.
+
+Until then, this section replaces the shared conventions wherever the two differ, in the workspace's rules, documents and skills alike. Where it says nothing, they apply. It also overrides a ticket's entry, or another of depend's documents, that still says a new decision will be recorded as **Planned**.
+
+### What the statuses mean
+
+- **Ready:** there is enough information to begin a meaningful investigation and produce a concrete proposal: an implementation plan or, for a ticket whose purpose is a decision, a decision proposal. It is never approval for implementation.
+- **Needs decisions:** missing information, or an unresolved prerequisite decision, prevents that. The ticket says what is missing.
+- **Blocked:** an external dependency, or a prerequisite that has to exist first, prevents progress. The ticket names it.
+- **Done:** the work is implemented and documented, and the ticket can be deleted from the roadmap. This is the only status taken from the shared workflow.
+
+Existing status values aren't translated or updated, whatever happens to the ticket, except that `write-doc` sets Done when it completes one. Don't ask the user how to translate between the two models.
+
+A new ticket gets the status whose meaning above fits it. One that `write-doc` adds for a mismatch between the code and a document is Needs decisions, names what is missing, and is never Ready.
+
+### Tickets and their documents
+
+- **Tickets and working documents stay as they are.** Their fields aren't converted, and content isn't moved out of them. A ticket's existing proposals, and a working document's section about it, are linked from its exploration document and reused, never copied or moved.
+- **A ticket's state can be in several places:** its folder, the proposals in its own entry, **Planned** notes (search for its id), or a working document it links. Feature `dp-c2mg5`'s is in [`project-outcomes-investigation.md`](project-outcomes-investigation.md). Resume from what is recorded there, whatever the ticket's status says.
+- **A ticket's folder** is created in `docs/implementation-spec/`, as for any ticket, and its documents are linked from the ticket's entry with a **Spec:** line. That line is the only addition to the entry before readiness.
+- **An agreed division** is recorded in the ticket's exploration document. Adding the children to the roadmap is left to the migration.
+
+### Decisions
+
+- **New decisions** go to the ticket's exploration document, also when one changes what a **Planned** note says. The note is then changed only to link to that decision. Nothing new is marked **Planned**.
+- **Existing Planned notes stay** in the authoritative documents until the migration moves them. One counts as an agreed decision, and is referred to where it stands. It doesn't describe what the code does. For unbuilt content without that label, ask. Don't move or relabel either as a side effect of other work. When its work is implemented, the note becomes current text.
+- **A decision is available** to other tickets when it is **Agreed** in an exploration document, or recorded in an existing **Planned** note, and nothing blocks its ticket: no unresolved dependency and no **Blocked by** line. The ticket's status isn't used for this.
+- **A decision ticket isn't explored** until the migration, because its status can't show how far the decision has come. Say so, and propose the migration.
+
+### From exploration to implementation
+
+- **Handing over to `explore-to-spec`,** and writing specs, requires an approved exploration document and that nothing blocks the ticket: no unresolved dependency and no **Blocked by** line. The ticket's status isn't used for this. A ticket that already has the marker below needs no more specification.
+- **Readiness is a marker.** When a ticket meets every condition in the shared [*When a ticket is Ready*](../../.claude/docs/roadmaps.md#when-a-ticket-is-ready), its status stays as it is, and `implementation-ready, agreed` is added beside its **Spec:** line. The marker, not the status, means what Ready means in the shared conventions:
+  - the user and Claude have agreed;
+  - the specs are the approved implementation plan, so no other plan is written;
+  - it is approval for implementation, not an instruction to start automatically.
+- **A ticket that is blocked** gets no marker until it's unblocked and checked again.
+- **Reopening a marked ticket's intent** removes the marker, and the status stays as it is.
+
+### Completing and deleting a ticket
+
+**Completing.** The work is implemented once every spec is built, or the outcome in its entry if it has no specs, and the checks pass. No status shows this, so the ticket keeps the status it had, but from then on dependencies on it are resolved. `write-doc` then documents its lasting outcome, deletes its folder, if it has one, with the **Spec:** line, and marks the ticket Done. It doesn't remove the ticket.
+
+**Deleting.** Only `/explore` deletes tickets:
+
+- **Done:** `/explore` deletes it, because completed tickets don't stay on depend's roadmaps. It may propose this itself, and does it once the user agrees. It removes the row, the entry and the ticket's id from every *Depends on* and *Needs*, and re-evaluates the tickets that depended on it. A feature goes with its last ticket.
+- **Implemented but not Done:** `/explore` never deletes the ticket or its folder, even when explicitly asked. It explains this and directs the user to `write-doc`.
+- **Not implemented, or only partly:** `/explore` deletes it only when the user explicitly asks.
+
+For a ticket that isn't Done, `/explore` checks its specs and the code first. If it can't tell whether the work is implemented, it doesn't delete the ticket. The shared [conditions for deleting a folder](../../.claude/rules/roadmaps-and-specs.md#deleting-a-ticket-or-its-folder) apply unchanged.
+
+Where the shared guidance decides by whether a ticket is waiting for its documentation, depend decides by whether its work is implemented.
 
 ## What this roadmap owns
 
-It owns which work is planned, its order, each ticket's status and its dependencies, and each ticket's open decisions: the options, and any proposal made so far, marked **Proposed**. A proposal isn't a decision: a decision is recorded in the document that owns its subject, and the ticket links to it. The roadmap doesn't hold the definitions the work rests on. Tickets link to them:
+It owns which work is planned, its order, each ticket's status and its dependencies, and each ticket's open decisions: the options, and any proposal made so far, marked **Proposed**. A proposal isn't a decision: a new decision is recorded in the ticket's exploration document until it's built, and then in the document that owns its subject ([*Decisions*](#decisions)). The roadmap doesn't hold the definitions the work rests on. Tickets link to them:
 
 | What | Where it lives |
 |---|---|
-| Behaviour: `depend.json`, analysis, commands, including agreed behaviour that isn't built yet, marked **Planned** | [`doc.design.md`](doc.design.md) |
+| Behaviour: `depend.json`, analysis, commands, including behaviour agreed earlier that isn't built yet, marked **Planned** | [`doc.design.md`](doc.design.md) |
 | The HTTP contract of `config-server` | [`doc.config-server-api.md`](doc.config-server-api.md) |
 | How the code is organised and why | [`doc.architecture.md`](doc.architecture.md) |
 | Ideas nobody has committed to | [`future-ideas.md`](future-ideas.md) |

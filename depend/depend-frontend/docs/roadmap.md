@@ -4,7 +4,7 @@ This is the frontend's backlog of unfinished work that it intends to implement: 
 
 It covers the frontend's own implementation: the workspace, its layers and interactions, and editing in the workspace. Backend, API and cross-cutting work is in depend's [root roadmap](../../docs/roadmap.md), which also states the id format the whole project uses and how the roadmaps work. A feature that needs both is split along that boundary: the waiting ticket says *Needs* with the other ticket's id, and the other ticket says *Needed by* with the id of the waiting one.
 
-Ready means "investigate and plan", never "implement": a ticket is implemented only after its plan has been reviewed and approved.
+Ready means "investigate and plan", never "implement": a ticket is implemented only after its plan has been reviewed and approved. This and the other differences from the workspace's conventions are in the root roadmap's [*Exceptions to the shared conventions*](../../docs/roadmap.md#exceptions-to-the-shared-conventions), which apply here too.
 
 ## What this roadmap owns
 
@@ -12,7 +12,7 @@ It owns which frontend work is planned, its order, each ticket's status and its 
 
 | What | Where it lives |
 |---|---|
-| How the frontend is built and why, including agreed design that isn't built yet, marked **Planned** | [`doc.architecture.md`](doc.architecture.md) |
+| How the frontend is built and why, including design agreed earlier that isn't built yet, marked **Planned** | [`doc.architecture.md`](doc.architecture.md) |
 | The workspace's open design questions and proposals | The [editor plan](architecture-editor-plan.md), a working document |
 | The frontend's working rules | [`CLAUDE.md`](../CLAUDE.md) |
 | What depend's concepts mean, and what the editing operations do | [`doc.design.md`](../../docs/doc.design.md) |

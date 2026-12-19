@@ -2,7 +2,7 @@
 
 This document specifies what `depend` does: the meaning of `depend.json`, how namespaces and rules are evaluated, which imports are analysed, and how each command behaves. The HTTP contract of `depend config-server` is in `docs/doc.config-server-api.md`. How the code is organised is in `docs/doc.architecture.md`.
 
-Behaviour that has been agreed but isn't built yet is marked **Planned**, and names by id the [roadmap](roadmap.md) ticket that delivers it. Everything else describes what `depend` does today.
+Some behaviour that was agreed earlier but isn't built yet is marked **Planned**, and names by id the [roadmap](roadmap.md) ticket that delivers it. Newer agreed decisions are in their tickets' exploration documents until they are built. Everything else describes what `depend` does today.
 
 ## Principles
 
